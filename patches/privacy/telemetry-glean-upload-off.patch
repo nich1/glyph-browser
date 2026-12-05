@@ -1,0 +1,67 @@
+Glyph: Glean neither records nor uploads. glean-core reports upload as
+disabled whatever the data-collection switch says, and the gkrust
+glean_disable_upload feature (fake-success uploader,
+toolkit/components/glean/src/init/viaduct_uploader.rs:46-51) is always on.
+
+This edits vendored glean-core, so scripts/apply-fixups.py rewrites the two
+files' entries in third_party/rust/glean-core/.cargo-checksum.json after the
+patches are applied; without that, cargo refuses the crate.
+
+From LibreWolf 161.0.1-1 (https://codeberg.org/librewolf/source, commit 20ab89daf0db65407314a4da4f3d02b92f983864),
+patches/disable-data-reporting-at-compile-time.patch (glean-core and
+gkrust-features.mozbuild parts), MPL 2.0. Changed: LibreWolf builds with
+MOZILLA_OFFICIAL and so inverts the condition on glean_disable_upload; Glyph
+adds the feature unconditionally, so it holds whether or not MOZILLA_OFFICIAL
+is set. The glean-core hunks are byte-identical to LibreWolf's, so the fixed
+checksums equal the ones LibreWolf's scripts/patch.sh hard-codes.
+---
+diff --git a/third_party/rust/glean-core/src/core/mod.rs b/third_party/rust/glean-core/src/core/mod.rs
+index 7acb55c..6a799f6 100644
+--- a/third_party/rust/glean-core/src/core/mod.rs
++++ b/third_party/rust/glean-core/src/core/mod.rs
+@@ -880,7 +880,8 @@ impl Glean {
+     ///
+     /// When upload is disabled, no data will be recorded.
+     pub fn is_upload_enabled(&self) -> bool {
+-        self.upload_enabled
++        _ = self.upload_enabled;
++       false
+     }
+ 
+     /// Check if a ping is enabled.
+diff --git a/third_party/rust/glean-core/src/lib.rs b/third_party/rust/glean-core/src/lib.rs
+index eba8010..6265bb0 100644
+--- a/third_party/rust/glean-core/src/lib.rs
++++ b/third_party/rust/glean-core/src/lib.rs
+@@ -935,6 +935,7 @@ pub extern "C" fn glean_enable_logging() {
+ /// **DEPRECATION NOTICE**:
+ /// This API is deprecated. Use `set_collection_enabled` instead.
+ pub fn glean_set_upload_enabled(enabled: bool) {
++    let enabled = false;
+     if !was_initialize_called() {
+         return;
+     }
+@@ -970,6 +971,8 @@ pub fn glean_set_upload_enabled(enabled: bool) {
+ ///
+ /// This replaces `set_upload_enabled`.
+ pub fn glean_set_collection_enabled(enabled: bool) {
++    // Redundant currently
++    let enabled = false;
+     glean_set_upload_enabled(enabled)
+ }
+ 
+diff --git a/toolkit/library/rust/gkrust-features.mozbuild b/toolkit/library/rust/gkrust-features.mozbuild
+index 44206cc..8e31f39 100644
+--- a/toolkit/library/rust/gkrust-features.mozbuild
++++ b/toolkit/library/rust/gkrust-features.mozbuild
+@@ -57,8 +57,8 @@ if CONFIG["MOZ_WEBRTC"]:
+ # We need to tell Glean it is being built with Gecko.
+ gkrust_features += ["glean_with_gecko"]
+ 
+-if not CONFIG["MOZILLA_OFFICIAL"]:
+-    gkrust_features += ["glean_disable_upload"]
++# Glyph: never upload Glean pings, whether or not MOZILLA_OFFICIAL is set.
++gkrust_features += ["glean_disable_upload"]
+ 
+ if CONFIG["MOZ_ENABLE_DBUS"]:
+     gkrust_features += ["with_dbus"]

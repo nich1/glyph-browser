@@ -16,7 +16,7 @@ marked planned.
 | `.github/` | `build-linux.yml` builds Linux x64 (about 80 minutes); `checks.yml` runs `scripts/check.sh` | In use |
 | `docs/` | `PLAN.md` (milestones), `DECISIONS.md` (product decisions, authoritative), this map | In use |
 | `.claude/` | Agent roles (`agents/`) and procedures (`skills/`) | In use |
-| `patches/` | One small patch per change: `branding/`, `privacy/`, `ui/` | Planned (M1) |
+| `patches/` | One small patch per change: `branding/`, `privacy/`, `ui/`. `privacy/` has the compile-time telemetry removal (Health Report, Normandy, Telemetry recording, Glean upload, mach telemetry, pingsender) and the no-op `runtime.setUninstallURL`; `scripts/apply-fixups.py` runs after them | In use: `privacy/`; `branding/` and `ui/` planned (M1) |
 | `settings/` | `glyph.cfg` preferences and `policies.json` enterprise policies | Planned (M1, track C) |
 | `branding/` | Glyph names, icons, installer art | Planned (M1) |
 | `extensions/` | Pinned uBlock Origin version and its checksum | Planned (M1) |
