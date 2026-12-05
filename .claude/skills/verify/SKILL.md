@@ -14,6 +14,13 @@ description: Prove a change works and collect the evidence a pull request needs.
    tree.
    *Check:* the failure is the one the change is meant to fix, not a typo or
    a missing tool.
+   **If the change adds or changes a check** (in `scripts/check.sh`, a
+   script, or CI), also feed it input it should reject but might not parse:
+   a format variant (spacing, missing or extra column, indentation), an empty
+   field, a value decorated with backticks. A check that skips what it cannot
+   parse passes everything it cannot read. Where the check is a script, add
+   those inputs as a selftest, as `scripts/ledger.py selftest` does.
+   *Check:* each malformed input fails with the message for its own rule.
 
 2. **Show it passes with the change.**
    *Check:* the same command, now passing.
