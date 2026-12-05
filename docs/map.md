@@ -11,7 +11,7 @@ marked planned.
 |---|---|---|
 | `version` | The pinned Firefox release version | In use: 161.0.1 |
 | `keys/` | Mozilla's release signing key, used to verify the source | In use |
-| `scripts/` | `fetch.sh` downloads and verifies the Firefox source; `check.sh` is the one verification command | In use |
+| `scripts/` | `fetch.sh` downloads and verifies the Firefox source; `fetch-extensions.py` downloads and verifies the pinned extensions; `check.sh` is the one verification command | In use |
 | `build/` | `mozconfig`, the Firefox build options | In use: stock Firefox, unofficial branding |
 | `.github/` | `build-linux.yml` builds Linux x64 (about 80 minutes); `checks.yml` runs `scripts/check.sh` | In use |
 | `docs/` | `PLAN.md` (milestones), `DECISIONS.md` (product decisions, authoritative), this map | In use |
@@ -19,7 +19,7 @@ marked planned.
 | `patches/` | One small patch per change: `branding/`, `privacy/`, `ui/` | Planned (M1) |
 | `settings/` | `glyph.cfg` preferences and `policies.json` enterprise policies | Planned (M1, track C) |
 | `branding/` | Glyph names, icons, installer art | Planned (M1) |
-| `extensions/` | Pinned uBlock Origin version and its checksum | Planned (M1) |
+| `extensions/` | `extensions.json` pins each bundled extension (uBlock Origin 1.77.4): download URLs, size, SHA-256. `scripts/fetch-extensions.py` downloads and verifies it; `scripts/apply.sh` ships it as `distribution/extensions/<id>.xpi`; `scripts/check-package.py --run` checks it is installed, enabled and has its lists | In use |
 | `tests/` | `compat/`, the top-sites smoke test | Planned (M2) |
 
 ## Milestones

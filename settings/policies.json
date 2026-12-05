@@ -28,6 +28,11 @@
     "ExtensionSettings": {
       "*": {
         "installation_mode": "allowed"
+      },
+      "uBlock0@raymondhill.net": {
+        "installation_mode": "normal_installed",
+        "private_browsing": true,
+        "default_area": "navbar"
       }
     }
   }
