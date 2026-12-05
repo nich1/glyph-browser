@@ -62,7 +62,7 @@ jobs:
               run="$INPUT_RUN"
             else
               run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-linux.yml \
-                --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+                --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
               if [ -z "$run" ]; then
                 echo "No successful Build (Linux x64) run on main." >&2
                 exit 1
@@ -73,8 +73,15 @@ jobs:
             conclusion="$(field conclusion)"
             sha="$(field headSha)"
             branch="$(field headBranch)"
+            event="$(field event)"
             if [ "$name" != "Build (Linux x64)" ] || [ "$conclusion" != "success" ]; then
               echo "Run $run is \"$name\" with conclusion \"$conclusion\"; need a successful Build (Linux x64) run." >&2
+              exit 1
+            fi
+            # Only main's own builds: a fork's pull request can also have a
+            # head branch called main, so the event must be a push.
+            if [ "$branch" != "main" ] || [ "$event" != "push" ]; then
+              echo "Run $run is a $event build of $branch; need a push build of main." >&2
               exit 1
             fi
             echo "Run $run built $sha on $branch."

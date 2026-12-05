@@ -243,12 +243,12 @@ def visit(browser, site, timeout, shots, settle=0):
     if site.get("note"):
         r["note"] = site["note"]
 
-    browser.send("Marionette:SetContext", {"value": "content"})
-    browser.send("WebDriver:SetTimeouts", {"pageLoad": int(timeout * 1000), "script": 30000})
     since = time.time() * 1000
     start = time.monotonic()
     nav_ok = False
     try:
+        browser.send("Marionette:SetContext", {"value": "content"})
+        browser.send("WebDriver:SetTimeouts", {"pageLoad": int(timeout * 1000), "script": 30000})
         browser.send("WebDriver:Navigate", {"url": site["url"]})
         nav_ok = True
     except RuntimeError as e:
@@ -278,6 +278,11 @@ def visit(browser, site, timeout, shots, settle=0):
     # "complete"), bad certificate. After a timeout the page read above can
     # still be the previous about:blank, so any navigation error means not loaded.
     r["loaded"] = nav_ok and r["ready_state"] == "complete" and r["final_url"] != "about:blank"
+    # A 4xx/5xx page (often a bot challenge for CI's datacenter addresses)
+    # renders, but it isn't the site working.
+    if r["loaded"] and isinstance(r["status"], int) and r["status"] >= 400:
+        r["loaded"] = False
+        r["error"] = r["error"] or f"HTTP {r['status']}"
 
     try:
         browser.send("Marionette:SetContext", {"value": "content"})
