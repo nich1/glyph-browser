@@ -105,6 +105,19 @@ zizmor) catch some of these; the rest only you can check.
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test
   of the behaviour.
+- **A Firefox component Glyph starts shipping is audited first.** Before a
+  change ships a part of Firefox that Glyph did not ship before (the
+  installer, the uninstaller, a helper program), grep all of its source for
+  network calls (`http`, `https://`, `/http`, `Post`, `Get`, `ExecShell`,
+  `URL`, the plugin or API that sends) and for Firefox's own names and keys
+  (`Firefox`, `Mozilla\Firefox`). List each hit in the description as removed,
+  allowed by `docs/DECISIONS.md`, or left with an issue. The installer was
+  shipped with an install ping and a key under Firefox's name (#34).
+- **Generated files are read back from the build.** A file the change writes
+  for the build to pick up (a manifest, a pref file, a resource) is checked
+  in the built package or binary by a CI step, not only in `firefox-src/`:
+  `build-windows.yml` greps `glyph.exe` for its manifest. Wiring that no test
+  reads can break silently (#33, #34).
 - **No conflict with other open pull requests.** For each one
   (`gh pr list`), after `git fetch origin`:
   `git merge-tree --write-tree --name-only HEAD origin/<their-branch>`

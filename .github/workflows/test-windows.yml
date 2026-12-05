@@ -150,14 +150,49 @@ jobs:
             echo "package=$(basename "${pkgs[0]}")"
           } >> "$GITHUB_OUTPUT"
 
+      # Builds since #34 upload the settings they were made from. A pull
+      # request's build checks out its merge with main, which the run does not
+      # record, so its head sha below would give the pull request's own
+      # settings, not the merged ones. Older builds have no such artifact.
+      - name: Download the settings the build used
+        id: settings
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: glyph-windows-x64-settings
+          path: ${{ runner.temp }}/build-settings
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+
       # check-package.py compares the package with settings/ and
-      # extensions/extensions.json, so use them as of the build's commit. A
-      # file the build's commit did not have is removed: nothing to check.
+      # extensions/extensions.json, so use the ones the build used: from the
+      # build's settings artifact, or for older builds as of the build's head
+      # commit. A file the build did not have is removed: nothing to check.
       - name: Settings the build was made with
         env:
           SHA: ${{ steps.build.outputs.sha }}
+          FROM_ARTIFACT: ${{ steps.settings.outcome == 'success' }}
         run: |
           set -euo pipefail
+          if [ "$FROM_ARTIFACT" = true ]; then
+            saved="$(cygpath -u "$RUNNER_TEMP")/build-settings"
+            for f in settings/glyph.cfg settings/policies.json extensions/extensions.json; do
+              if [ -f "$saved/$f" ]; then
+                cp "$saved/$f" "$f"
+              else
+                echo "::notice::The build had no $f; nothing to check for it."
+                rm -f "$f"
+              fi
+            done
+            if [ -f "$saved/settings/glyph.cfg" ]; then
+              cp "$saved/settings/glyph.cfg" "$RUNNER_TEMP/glyph.cfg"
+            else
+              : > "$RUNNER_TEMP/glyph.cfg"
+            fi
+            echo "Settings from the build's settings artifact."
+            exit 0
+          fi
+          echo "::notice::Run has no settings artifact; using settings as of $SHA (for a pull request's build, its head, not the merge it built)."
           # A commit no branch holds any more (a squash-merged pull request's)
           # is not in the clone; fetch it by id.
           if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then

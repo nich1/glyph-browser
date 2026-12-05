@@ -16,8 +16,10 @@ Glyph's own branding and patches come in milestone M1 (`docs/PLAN.md`).
 | 5. Package | `MOZCONFIG=<abs path>/build/mozconfig ./mach package` | Writes `obj-glyph/dist/glyph-*.tar.*` (top folder `glyph/`, executable `glyph`) |
 | 6. Check | `python3 ../scripts/check-package.py obj-glyph/dist/glyph-*.tar.* --run` | Confirms `glyph.cfg`, `defaults/pref/glyph-autoconfig.js` (inside `omni.ja`) and `distribution/policies.json` are in the package, then starts the browser headless and reads back every `lockPref` and policy |
 
-Steps 3 to 6 run inside `firefox-src/`. There are no patches on `main` yet,
-so step 2 currently only installs the settings.
+Steps 3 to 6 run inside `firefox-src/`. Step 2 first applies the patches in
+`patches/branding/` (Glyph's names) and then `patches/privacy/` (telemetry
+and other pings off); the header of `scripts/apply.sh` lists everything else
+it does, such as the branding, the extensions and the Windows app manifest.
 
 `build/mozconfig` in brief: release, optimised, no debug build, **no debug
 symbols**, no tests, no crash reporter, no updater, sccache as the compiler
@@ -86,6 +88,7 @@ own artifact:
 |---|---|---|
 | `glyph-windows-x64` | `glyph-<version>.en-US.win64.zip` | The browser in a `glyph/` folder; run `glyph\glyph.exe` from anywhere |
 | `glyph-windows-x64-installer` | `glyph-<version>.en-US.win64.installer.exe` | The full installer: installs into `C:\Program Files\Glyph` with a Start menu entry and an uninstaller (Settings > Apps). `/S` installs silently. Unsigned: code signing is not set up yet |
+| `glyph-windows-x64-settings` | `settings/`, `extensions/extensions.json` | The settings the build was made from, which `test-windows.yml` compares the package with |
 
 The installer comes from the same `./mach package`: on a Windows target it
 builds `setup.exe` with NSIS (`makensis`, which configure bootstraps) and packs

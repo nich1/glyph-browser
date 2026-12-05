@@ -221,16 +221,22 @@ if [[ "$app_name" != firefox ]]; then
   ours="$src/browser/app/$app_name.exe.manifest"
   [[ -f "$stock" ]] || die "browser/app/firefox.exe.manifest is missing from the Firefox source: update the manifest step in scripts/apply.sh."
   [[ ! -e "$ours" ]] || die "browser/app/$app_name.exe.manifest already exists in firefox-src/. Run scripts/fetch.sh for a clean tree."
-  sed -e 's/^        name="Firefox"$/        name="Glyph"/' \
-      -e 's|^<description>Firefox</description>$|<description>Glyph</description>|' \
-      "$stock" > "$ours"
+  # The two whole lines that name Firefox; scripts/try-checks.py reads these
+  # two assignments and checks each new Firefox release still has them.
+  exe_manifest_name='        name="Firefox"'
+  exe_manifest_description='<description>Firefox</description>'
+  awk -v a="$exe_manifest_name" -v b="$exe_manifest_description" '
+    $0 == a { sub(/Firefox/, "Glyph") }
+    $0 == b { sub(/Firefox/, "Glyph") }
+    { print }
+  ' "$stock" > "$ours"
   # Each name is replaced exactly once, and no other "Firefox" is left.
-  for line in '        name="Glyph"' '<description>Glyph</description>'; do
+  for line in "${exe_manifest_name/Firefox/Glyph}" "${exe_manifest_description/Firefox/Glyph}"; do
     count="$(grep -cxF "$line" "$ours" || true)"
     if [[ "$count" != 1 ]] || grep -q Firefox "$ours"; then
       rm -f "$ours"
       die "browser/app/firefox.exe.manifest no longer has the lines scripts/apply.sh renames
-(        name=\"Firefox\" and <description>Firefox</description>, once each).
+('$exe_manifest_name' and '$exe_manifest_description', once each, and no other Firefox).
 Firefox's app manifest changed: update the manifest step in scripts/apply.sh."
     fi
   done

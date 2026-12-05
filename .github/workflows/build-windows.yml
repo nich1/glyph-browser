@@ -82,6 +82,16 @@ jobs:
       - name: Apply Glyph patches and settings
         run: bash scripts/apply.sh
 
+      # The installer and uninstaller must not send Mozilla pings
+      # (patches/privacy/installer-no-telemetry-pings.patch). Checked here on
+      # the patched source, before the two-hour build, and again in the smoke
+      # test on the sources makensis compiled.
+      - name: Check the installer sources send no pings
+        run: >-
+          python3 -I scripts/try-checks.py pings
+          firefox-src/browser/installer/windows
+          firefox-src/toolkit/mozapps/installer/windows
+
       - name: Turn off mach's own build telemetry
         run: |
           mkdir -p ~/.mozbuild
@@ -155,6 +165,14 @@ jobs:
           # exit before the writer finishes and fail the step (SC2337).
           grep -q 'PE32+ executable.*x86-64' <<<"$(file "$check/glyph/glyph.exe")"
           grep -q 'PE32+ executable.*x86-64' <<<"$(file "$check/glyph/xul.dll")"
+          # glyph.exe embeds Glyph's app manifest, the glyph.exe.manifest that
+          # scripts/apply.sh writes (config/create_rc.py embeds
+          # <binary>.manifest); a missing one would leave Windows without it.
+          if ! grep -aqF '<description>Glyph</description>' "$check/glyph/glyph.exe" \
+             || grep -aqF '<description>Firefox</description>' "$check/glyph/glyph.exe"; then
+            echo "glyph.exe does not embed Glyph's app manifest" >&2
+            exit 1
+          fi
           grep -E '^(Name|Version|BuildID)=' "$check/glyph/application.ini"
           grep -qx "Version=$(tr -d '[:space:]' < version)" <<<"$(tr -d '\r' < "$check/glyph/application.ini")"
 
@@ -171,6 +189,11 @@ jobs:
           installer="$(scripts/ci/one-file.sh "$OBJDIR/dist/glyph-*.win64.installer.exe")"
           file "$installer"
           python3 scripts/ci/check-installer.py "$installer" "$zip" --7z "$HOME/.mozbuild/7zz/7zz"
+          # The NSIS sources makensis compiled setup.exe from
+          # (browser/installer/windows/Makefile.in, CONFIG_DIR = instgen).
+          # setup.exe holds the compiled script, which a text search cannot
+          # read reliably, so the staged sources are what is checked.
+          python3 -I scripts/try-checks.py pings "$OBJDIR/browser/installer/windows/instgen"
 
       - name: Failure diagnostics
         if: failure()
@@ -218,5 +241,20 @@ jobs:
         with:
           name: glyph-windows-x64-installer
           path: firefox-src/obj-glyph-win64/dist/glyph-*.win64.installer.exe
+          retention-days: 7
+          if-no-files-found: error
+
+      # The settings this build was made from, for test-windows.yml to compare
+      # the package with. A pull request's build checks out its merge with
+      # main, a commit the run does not record (the run's head sha is the
+      # pull request's head), so the files themselves are kept.
+      - name: Upload the settings the build used
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-windows-x64-settings
+          path: |
+            settings/glyph.cfg
+            settings/policies.json
+            extensions/extensions.json
           retention-days: 7
           if-no-files-found: error

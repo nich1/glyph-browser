@@ -1,0 +1,54 @@
+Write the uninstaller's "reinstalled" marker under Glyph's key, not Firefox's.
+
+The uninstaller writes HKCU Software\Mozilla\Firefox Uninstalled-<channel> =
+"True" (browser/installer/windows/nsis/uninstaller.nsi:739-744), and at
+startup ReinstallCheck.sys.mjs reads and deletes that value
+(browser/components/ReinstallCheck.sys.mjs:29-40) to offer a profile reset
+after a reinstall. Uninstalling Glyph therefore wrote into Firefox's key, and
+could make Firefox offer a reset.
+
+Both sides now use Software\Mozilla\<app name>, the key the installer already
+uses for the app (Software\Mozilla\${AppName}\TaskBarIDs, uninstaller.nsi:489):
+${AppName} in the uninstaller and Services.appinfo.name in the browser, which
+is application.ini's Name (toolkit/xre/nsAppRunner.cpp:1083-1097). Both are
+Glyph (patches/branding/040-installer-names-glyph.patch, build/mozconfig).
+---
+diff --git a/browser/components/ReinstallCheck.sys.mjs b/browser/components/ReinstallCheck.sys.mjs
+index eb97d70..efb9288 100644
+--- a/browser/components/ReinstallCheck.sys.mjs
++++ b/browser/components/ReinstallCheck.sys.mjs
+@@ -27,14 +27,17 @@ function readAndClearUninstalledValue() {
+     ).UpdateUtils.UpdateChannel;
+   } catch (ex) {}
+   if (updateChannel) {
++    // Glyph: the uninstaller writes this under Software\Mozilla\${AppName}
++    // (uninstaller.nsi), and AppName is application.ini's Name.
++    let appKey = `Software\\Mozilla\\${Services.appinfo.name}`;
+     let uninstalledValue = lazy.WindowsRegistry.readRegKey(
+       Ci.nsIWindowsRegKey.ROOT_KEY_CURRENT_USER,
+-      "Software\\Mozilla\\Firefox",
++      appKey,
+       `Uninstalled-${updateChannel}`
+     );
+     let removalSuccessful = lazy.WindowsRegistry.removeRegKey(
+       Ci.nsIWindowsRegKey.ROOT_KEY_CURRENT_USER,
+-      "Software\\Mozilla\\Firefox",
++      appKey,
+       `Uninstalled-${updateChannel}`
+     );
+     return removalSuccessful && uninstalledValue == "True";
+diff --git a/browser/installer/windows/nsis/uninstaller.nsi b/browser/installer/windows/nsis/uninstaller.nsi
+index 7a39e2f..92b6413 100644
+--- a/browser/installer/windows/nsis/uninstaller.nsi
++++ b/browser/installer/windows/nsis/uninstaller.nsi
+@@ -741,7 +741,9 @@ Section "Uninstall"
+   ; subsequently deleted after checking. If the value is found during startup
+   ; the browser will offer to Reset Firefox. We use the UpdateChannel to match
+   ; uninstalls of Firefox-release with reinstalls of Firefox-release, for example.
+-  WriteRegStr HKCU "Software\Mozilla\Firefox" "Uninstalled-${UpdateChannel}" "True"
++  ; Glyph: under the app's own key, which browser/components/ReinstallCheck.sys.mjs
++  ; reads as Software\Mozilla\<application.ini Name>.
++  WriteRegStr HKCU "Software\Mozilla\${AppName}" "Uninstalled-${UpdateChannel}" "True"
+ 
+ !ifdef MOZ_MAINTENANCE_SERVICE
+   ; Get the path the allowed cert is at and remove it
