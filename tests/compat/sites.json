@@ -1,0 +1,17 @@
+{
+  "comment": "Top sites for the smoke test (tests/compat/run.py). Public pages only: no logins, no DRM playback. Keep names short; they become screenshot file names.",
+  "sites": [
+    {"name": "Claude", "url": "https://claude.ai/"},
+    {"name": "Spotify", "url": "https://open.spotify.com/"},
+    {"name": "YouTube", "url": "https://www.youtube.com/"},
+    {"name": "Google Docs", "url": "https://docs.google.com/document/", "note": "redirects to Google sign-in when logged out"},
+    {"name": "GitHub", "url": "https://github.com/"},
+    {"name": "Reddit", "url": "https://www.reddit.com/"},
+    {"name": "Wikipedia", "url": "https://en.wikipedia.org/wiki/Main_Page"},
+    {"name": "BBC News", "url": "https://www.bbc.com/news"},
+    {"name": "The Guardian", "url": "https://www.theguardian.com/international"},
+    {"name": "AP News", "url": "https://apnews.com/"},
+    {"name": "Chase", "url": "https://www.chase.com/", "note": "a bank's public home page"},
+    {"name": "Netflix", "url": "https://www.netflix.com/", "note": "public landing page, no playback"}
+  ]
+}
