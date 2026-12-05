@@ -6,8 +6,17 @@ ac_add_options --enable-application=browser
 ac_add_options --enable-release
 ac_add_options --enable-optimize
 ac_add_options --disable-debug
+# Debug symbols are on by default and make the final link much heavier;
+# with them, free runners lost contact during the libxul link.
+# Crash reports aren't symbolicated yet, so nothing uses them.
+ac_add_options --disable-debug-symbols
 ac_add_options --disable-tests
 ac_add_options --disable-crashreporter
 ac_add_options --disable-updater
+
+# Cache compiler output (C, C++ and Rust) with sccache, which mach bootstrap
+# installs in ~/.mozbuild/sccache. Results are keyed on the compiler, flags and
+# exact inputs, so a cache hit gives the same object a fresh compile would.
+ac_add_options --with-ccache=sccache
 
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-glyph
