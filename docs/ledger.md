@@ -1,0 +1,62 @@
+# Factory ledger
+
+One row for every problem found in a pull request after its author called it
+done: a verifier finding, a CI failure that needed another push, a merge
+conflict, something found after merging. The ledger turns them into process
+fixes and shows whether the factory is getting better.
+
+Whoever merges a pull request adds its rows before merging (the `merge`
+skill). `scripts/ledger.py stats` summarises the table, `fixes` lists
+process fixes whose pull request has not merged, and `scripts/check.sh`
+checks it.
+
+## The rule
+
+Each row has a **pattern**: a short kebab-case name for the kind of mistake,
+reused whenever the same kind comes back. Use an existing pattern if one fits.
+
+When a pattern appears a **second time**, the newest row for it must name a
+process fix, as high on the trust ladder as it fits (`AGENTS.md`, "When
+something goes wrong"): a check in `scripts/check.sh` or CI, then a script, a
+skill step, a role line, and last an `AGENTS.md` rule. `scripts/check.sh`
+fails if it names none.
+
+## Columns
+
+| Column | What goes in it |
+|---|---|
+| Date | When it was found, `YYYY-MM-DD` |
+| PR | `#n`: the pull request it was found in; for a problem found after merging, the one that fixed it |
+| Pattern | kebab-case name for the kind of mistake |
+| What went wrong | One sentence a later reader understands without the session |
+| Caught by | Where it was found: `check`, `preflight`, `verifier`, `ci-build`, `merge-conflict`, `owner`, `after-merge` |
+| Earliest | The earliest of those that could have found it, the same words. Where it was caught minus where it could have been caught is the cost |
+| Class | `wrong`, `unguarded`, `observation` (the verifier's classes), or `friction` for process problems such as conflicts |
+| Process fix | What stops it coming back, naming the pull request that adds it (`#n`), or the bare word none. A fix counts once that pull request merges |
+
+## Entries
+
+| Date | PR | Pattern | What went wrong | Caught by | Earliest | Class | Process fix |
+|---|---|---|---|---|---|---|---|
+| 2026-12-05 | #13 | main-builds-cancelled | `cancel-in-progress: true` let each merge cancel the running Linux build on main, so after a few merges main had no build | after-merge | check | wrong | none |
+| 2026-12-05 | #18 | main-builds-cancelled | The Windows workflow from #2 copied the old concurrency setting, so Windows builds on main were cancelled the same way | after-merge | check | wrong | `scripts/check.sh` checks every build workflow for the same `cancel-in-progress`, `paths-ignore` and `persist-credentials` (#20) |
+| 2026-12-05 | #2 | glob-matches-many | The smoke test's `firefox-*.zip` also matched `firefox-*.win64.xpt_artifacts.zip`, failing only after a two-hour build (run 47506387313) | ci-build | check | wrong | `scripts/ci/one-file.sh` fails when a glob does not match exactly one file (#20) |
+| 2026-12-05 | #15 | untrusted-artifact | `compat.yml` could have tested build artifacts from a pull request from a fork | verifier | check | unguarded | zizmor runs on every workflow in CI (#20) |
+| 2026-12-05 | #15 | http-error-counted-loaded | The compat test counted a page that answered with HTTP 400 or above as loaded | verifier | verifier | wrong | none |
+| 2026-12-05 | #13 | shared-hot-file | `docs/map.md` conflicted with main and needed a manual merge (cb369c8) | merge-conflict | merge-conflict | friction | none |
+| 2026-12-05 | #15 | shared-hot-file | `docs/map.md` conflicted with main twice (ebbf0ae, a50d3ac) | merge-conflict | merge-conflict | friction | none |
+| 2026-12-05 | #16 | shared-hot-file | `docs/map.md`, `scripts/apply.sh` and `scripts/check-package.py` conflicted with parallel tracks and needed a manual merge (23f0ce6) | merge-conflict | merge-conflict | friction | `apply.sh` and `check-package.py` split into one file per feature (#21); `docs/map.md` still needs a fix (one row file per area, or rows only for top-level folders) |
+| 2026-12-05 | #20 | wrong-comment | The reason given for zizmor's `dangerous-triggers` exception in `compat.yml` described the wrong trigger | verifier | verifier | observation | none |
+| 2026-12-05 | #25 | ledger-row-unverified | A seed row said #2 conflicted in three shared files; #2 touched none of them and merged cleanly. The row was written from memory | verifier | verifier | wrong | The `merge` skill's step 2 asks for the evidence (commit, run, `git merge-tree`) behind each row (#25) |
+| 2026-12-05 | #25 | validator-accepts-bad-input | `ledger.py check` passed a ledger with no separator line, an indented row, a fix written `` `none` ``, a fix naming no pull request, an impossible date, or Earliest later than Caught by | verifier | check | unguarded | none |
+| 2026-12-05 | #25 | validator-accepts-bad-input | The first fixes loosened the date check (`20261205` passed) and still skipped rows without a leading pipe and empty fixes | verifier | check | wrong | `ledger.py selftest` runs every bad ledger the check once missed, from `scripts/check.sh` (#25) |
+| 2026-12-05 | #24 | doc-command-unrun | The manual checklist said to run `glyph --ProfileManager`; the executable is still `firefox` | verifier | verifier | wrong | none |
+| 2026-12-05 | #24 | citation-unchecked-condition | The checklist named the Google Docs intervention as the fix for broken menus; on 161 it only applies when a preference that defaults to true is false | verifier | verifier | observation | none |
+| 2026-12-05 | #24 | stale-map | `docs/map.md` did not mention the new `MANUAL.md` and `site-interventions.md`; `check_map` only checks top-level folders | verifier | check | observation | none |
+| 2026-12-05 | #25 | validator-accepts-bad-input | The selftest covered only past misses: removing 12 other guards in `ledger.py` (PR, stage, class, cell count, header, separator, newest-by-date, escaped pipes and more) still passed it | verifier | check | unguarded | every guard in `ledger.py` has its own selftest case that expects its own message, and removing any one fails the selftest (#25) |
+| 2026-12-05 | #25 | shared-hot-file | `docs/map.md` conflicted with main again when #24 landed: both added a file to the `docs/` row (merge-tree of a85be56 and fb6ea6c) | merge-conflict | merge-conflict | friction | map rows describe folders and their entry points, not every file, so adding a file no longer edits the map (#28) |
+| 2026-12-05 | #33 | noisy-signal | The compatibility test counted a site's Report-Only CSP warnings, which block nothing, as console errors, so Wikipedia showed 250 errors on Windows and 0 on Linux and sent us investigating (Windows runtime run 47545323025, compat run 47552424657) | owner | verifier | observation | none |
+| 2026-12-05 | #33 | crlf-from-windows-edit | Python's write_text on Windows wrote CRLF into tests/compat/run.py; check 1 caught it, but the push was chained with ; after check.sh and went out anyway (git normalized the commit to LF) | check | check | friction | none |
+| 2026-12-05 | #33 | stale-doc | `tests/compat/README.md` still said every error-level console message is counted after the count began leaving out report-only CSP | verifier | verifier | observation | none |
+| 2026-12-05 | #33 | untested-wiring | Replacing the line in `visit()` that stores the console summary with `pass` still passed every unit test: the run-loop tests never read the console fields | verifier | check | unguarded | the fake-browser run test asserts the console fields `visit()` stores (#33) |
+| 2026-12-05 | #33 | citation-unchecked-condition | The `report_only` docstring said `CSP_tooManyReports` is logged once; the flag that stops repeats resets every 2 s window (`nsCSPContext.cpp:1232`) | verifier | verifier | observation | AGENTS.md: claims about Firefox's behaviour are checked against the conditions around the cited lines (#33) |
