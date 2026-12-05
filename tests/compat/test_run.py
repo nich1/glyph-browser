@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Unit tests for the parts of run.py that need no browser.
+
+    python3 tests/compat/test_run.py
+"""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run  # noqa: E402
+
+
+def site(**kw):
+    r = {
+        "name": "Example", "url": "https://example.com/", "loaded": True,
+        "ready_state": "complete", "final_url": "https://example.com/", "status": 200,
+        "title": "Example", "seconds": 1.2, "console_errors": 0,
+        "console_errors_capped": False, "screenshot": "screenshots/example.png", "error": None,
+    }
+    r.update(kw)
+    return r
+
+
+class Cell(unittest.TestCase):
+    def test_escapes_table_syntax(self):
+        self.assertEqual(run.cell("a | b"), "a \\| b")
+        self.assertEqual(run.cell("<script>"), "&lt;script&gt;")
+        self.assertEqual(run.cell("one\ntwo\tthree"), "one two three")
+
+    def test_truncates(self):
+        self.assertEqual(run.cell("x" * 10, limit=5), "xxxx…")
+
+    def test_empty(self):
+        self.assertEqual(run.cell(None), "")
+        self.assertEqual(run.cell(""), "")
+
+
+class Report(unittest.TestCase):
+    def test_counts_and_rows(self):
+        results = {
+            "started": "2026-12-05 00:00 UTC", "timeout": 45, "source": "run 1",
+            "browser": {"name": "Glyph", "version": "161.0.1", "buildID": "1", "os": "Linux"},
+            "sites": [
+                site(name="Good | site", title="T|itle"),
+                site(name="Slow", loaded=False, ready_state="interactive", status=None,
+                     error="WebDriver:Navigate: timeout: Timeout loading page after 45000ms"),
+                site(name="Crashed", loaded=False, ready_state=None, console_errors=None,
+                     seconds=None, error="browser crashed or hung"),
+                site(name="Busy", console_errors=250, console_errors_capped=True),
+            ],
+            "prefs": [],
+        }
+        md = run.render_report(results)
+        self.assertIn("**2 of 4 sites loaded.**", md)
+        self.assertIn("| Good \\| site | yes | 200 | 1.2 s | 0 | T\\|itle |", md)
+        self.assertIn("| Slow | no (interactive) | n/a |", md)
+        self.assertIn("| Crashed | no (not read) | 200 |  | n/a |", md)
+        self.assertIn("| ≥250 |", md)
+        self.assertNotIn("Locked settings", md)
+        # Every table row has the header's column count.
+        for line in md.splitlines():
+            if line.startswith("| ") and "Site" not in line:
+                cols = len(line.replace("\\|", "")[1:-1].split("|"))
+                self.assertEqual(cols, 8, line)
+
+    def test_harness_error_shown(self):
+        md = run.render_report({"sites": [], "harness_error": "the browser did not start"})
+        self.assertIn("**0 of 0 sites loaded.**", md)
+        self.assertIn("**Harness error:** the browser did not start", md)
+
+
+class Prefs(unittest.TestCase):
+    def reading(self, name, value, locked, exists=True):
+        return {"name": name, "value": value, "locked": locked, "exists": exists}
+
+    def test_judge(self):
+        wanted = [("a.bool", False), ("a.int", 1), (run.FOCUS_PREF, False)]
+        start = [
+            self.reading("a.bool", False, True),
+            self.reading("a.int", 1, True),
+            self.reading(run.FOCUS_PREF, False, True),
+            self.reading("extra", True, False),
+        ]
+        end = [
+            self.reading("a.bool", False, True),
+            self.reading("a.int", True, True),  # bool True must not pass for int 1
+            self.reading(run.FOCUS_PREF, True, False),
+            self.reading("extra", True, False),
+        ]
+        rows = run.judge_prefs(wanted, start, end)
+        self.assertEqual(rows[0]["name"], run.FOCUS_PREF)
+        by = {r["name"]: r for r in rows}
+        self.assertTrue(by["a.bool"]["ok"])
+        self.assertFalse(by["a.int"]["ok"])
+        self.assertFalse(by[run.FOCUS_PREF]["ok"])
+        self.assertEqual(by[run.FOCUS_PREF]["at_start"], {"value": False, "locked": True})
+        self.assertNotIn("ok", by["extra"])
+        self.assertNotIn("at_start", by["a.bool"])
+
+        md = run.render_report({"sites": [], "prefs": rows})
+        self.assertIn(f"`{run.FOCUS_PREF}` = `true`, NOT locked.", md)
+        self.assertIn("1 of 3 `lockPref` lines of glyph.cfg in effect", md)
+        self.assertIn("was false, locked", md)
+
+    def test_no_cfg_still_reports_focus_pref(self):
+        rows = run.judge_prefs([], [self.reading(run.FOCUS_PREF, False, False)], None)
+        md = run.render_report({"sites": [], "prefs": rows})
+        self.assertIn(f"`{run.FOCUS_PREF}` = `false`, NOT locked.", md)
+        self.assertIn("No `lockPref` lines to check", md)
+
+    def test_end_missing_uses_start(self):
+        rows = run.judge_prefs([("a", 1)], [self.reading("a", 1, True)], None)
+        self.assertTrue(rows[0]["ok"])
+
+    def test_locked_prefs_parses_cfg(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d) / "glyph.cfg"
+            cfg.write_text(
+                '// comment\n'
+                'lockPref("x.bool", false);\n'
+                'defaultPref("y", 1);\n'
+                'lockPref("x.str", "data:,");\n'
+                '  lockPref("x.int", -3);\n'
+            )
+            self.assertEqual(
+                run.locked_prefs(cfg), [("x.bool", False), ("x.str", "data:,"), ("x.int", -3)]
+            )
+
+    def test_real_cfg_has_focus_pref(self):
+        names = [n for n, _ in run.locked_prefs()]
+        self.assertIn(run.FOCUS_PREF, names)
+
+
+class SiteList(unittest.TestCase):
+    def test_sites_json(self):
+        sites = json.loads((Path(run.HERE) / "sites.json").read_text(encoding="utf-8"))["sites"]
+        self.assertGreaterEqual(len(sites), 10)
+        names = [s["name"] for s in sites]
+        self.assertEqual(len(names), len(set(names)))
+        slugs = [run.slug(n) for n in names]
+        self.assertEqual(len(slugs), len(set(slugs)), "screenshot names would collide")
+        for s in sites:
+            self.assertTrue(s["url"].startswith("https://"), s)
+
+
+class FakeBrowser:
+    """Stands in for run.Browser: no process, scripted answers."""
+
+    start_fails_after = None  # fail the Nth start (1-based)
+
+    def __init__(self, exe, work):
+        self.starts = 0
+        self.url = "about:blank"
+
+    def start(self, wait=120):
+        self.starts += 1
+        if self.start_fails_after is not None and self.starts >= self.start_fails_after:
+            raise run.BrowserDied("did not start")
+
+    def send(self, command, params=None):
+        if command == "WebDriver:Navigate":
+            if params["url"] == "https://crash.example/":
+                raise run.BrowserDied("connection closed")
+            if params["url"] == "https://timeout.example/":
+                raise RuntimeError("WebDriver:Navigate: timeout: Navigation timed out")
+            self.url = params["url"]
+        if command == "WebDriver:TakeScreenshot":
+            return {"value": "iVBORw0KGgo="}
+        return {"value": None}
+
+    def script(self, context, script, args=None):
+        if script is run.READ_PREFS:
+            return {
+                "app": {"name": "Fake", "version": "1", "buildID": "1", "os": "Linux"},
+                "prefs": [{"name": n, "value": False, "locked": True, "exists": True} for n in args[0]],
+            }
+        if script is run.PAGE_STATE:
+            return {"readyState": "complete", "url": self.url, "title": "t", "status": 200}
+        return {"count": 2, "capped": False, "byCategory": {"content javascript": 2}, "samples": []}
+
+    def log_tail(self, chars=3000):
+        return ""
+
+    def stop(self):
+        pass
+
+
+class RunWithFakeBrowser(unittest.TestCase):
+    def go(self, sites, fails_after=None):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        (d / "sites.json").write_text(json.dumps({"sites": sites}))
+        FakeBrowser.start_fails_after = fails_after
+        real, run.Browser = run.Browser, FakeBrowser
+        try:
+            args = run.argparse.Namespace(
+                browser="x", sites=str(d / "sites.json"), out=str(d / "out"),
+                timeout=5, settle=0, only=None, source=None, cfg=str(run.CFG),
+            )
+            code = run.run(args)
+        finally:
+            run.Browser = real
+        results = json.loads((d / "out" / "results.json").read_text(encoding="utf-8"))
+        report = (d / "out" / "report.md").read_text(encoding="utf-8")
+        self.tmp.cleanup()
+        return code, results, report
+
+    def test_crash_then_restart_continues(self):
+        code, results, report = self.go([
+            {"name": "A", "url": "https://a.example/"},
+            {"name": "Crash", "url": "https://crash.example/"},
+            {"name": "Timeout", "url": "https://timeout.example/"},
+            {"name": "B", "url": "https://b.example/"},
+        ])
+        self.assertEqual(code, 0)
+        loaded = {s["name"]: s["loaded"] for s in results["sites"]}
+        self.assertEqual(loaded, {"A": True, "Crash": False, "Timeout": False, "B": True})
+        self.assertIn("browser crashed or hung", results["sites"][1]["error"])
+        self.assertTrue(results["prefs"])
+        self.assertIn("**2 of 4 sites loaded.**", report)
+
+    def test_restart_fails(self):
+        code, results, report = self.go(
+            [{"name": "Crash", "url": "https://crash.example/"}, {"name": "B", "url": "https://b.example/"}],
+            fails_after=2,
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual([s["name"] for s in results["sites"]], ["Crash"])
+        self.assertIn("could not be restarted", results["harness_error"])
+        self.assertIn("**Harness error:**", report)
+
+    def test_no_start(self):
+        code, results, report = self.go([{"name": "A", "url": "https://a.example/"}], fails_after=1)
+        self.assertEqual(code, 2)
+        self.assertIn("did not start", results["harness_error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

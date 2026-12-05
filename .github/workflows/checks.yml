@@ -32,6 +32,12 @@ jobs:
           GLYPH_CHECK_STRICT: "1"
         run: bash scripts/check.sh
 
+      # The smoke test reuses scripts/check-package.py's Marionette client, so
+      # its unit tests run here: a change that breaks it fails on the PR, not
+      # after the 80-minute build on main.
+      - name: Compatibility harness unit tests
+        run: python3 tests/compat/test_run.py
+
       # check.sh scans files; commit messages are checked here.
       - name: No AI attribution in commit messages
         if: github.event_name == 'pull_request'
