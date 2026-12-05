@@ -103,7 +103,10 @@ n=0
 for p in ${patches[@]+"${patches[@]}"}; do
   n=$((n + 1))
   echo "Applying [$n/${#patches[@]}] $p"
-  if ! out="$(cd "$src" && git apply --check -p1 "$root/$p" 2>&1)"; then
+  # core.autocrlf=false: Git for Windows (and GitHub's Windows runners) set
+  # autocrlf=true system-wide, which would rewrite patched files with CRLF.
+  if ! out="$(cd "$src" && git -c core.autocrlf=false apply --check -p1 "$root/$p" 2>&1)" \
+     || ! out="$(cd "$src" && git -c core.autocrlf=false apply -p1 "$root/$p" 2>&1)"; then
     {
       echo ""
       echo "apply.sh: FAILED to apply $p"
@@ -112,10 +115,10 @@ for p in ${patches[@]+"${patches[@]}"}; do
       echo "Nothing from this patch was applied. Patches applied before it: $((n - 1))."
       echo "Fix or refresh $p against Firefox $(tr -d '[:space:]' < version), then run"
       echo "scripts/fetch.sh and scripts/apply.sh again."
+      echo "(If the error mentions whitespace, check the patch has LF line endings.)"
     } >&2
     exit 1
   fi
-  (cd "$src" && git apply -p1 "$root/$p")
 done
 
 # --- 2. Settings --------------------------------------------------------------
@@ -175,12 +178,21 @@ if CONFIG["MOZ_BUILD_APP"] == "browser":
     DIRS += ["glyph"]
 EOF
 
+  # The lines go through a file, not awk -v: macOS's awk rejects a -v value
+  # that contains a newline.
   tmp="$manifest.glyph-tmp"
-  awk -v anchor="$anchor" -v lines="$(printf '%s\n' "${manifest_lines[@]}")" '
+  lines_file="$manifest.glyph-lines"
+  printf '%s\n' "${manifest_lines[@]}" > "$lines_file"
+  awk -v anchor="$anchor" -v lines_file="$lines_file" '
     { print }
-    $0 == anchor { print ""; print lines }
+    $0 == anchor {
+      print ""
+      while ((getline line < lines_file) > 0) print line
+      close(lines_file)
+    }
   ' "$manifest" > "$tmp"
   mv "$tmp" "$manifest"
+  rm "$lines_file"
 fi
 
 rm "$busy_marker"

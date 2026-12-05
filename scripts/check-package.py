@@ -265,7 +265,8 @@ def run_check(pkg_path, binary):
         bad = [
             f"{name}: locked={locked}, value={value!r}, want locked {want!r}"
             for (name, want), (_, locked, value) in zip(locks, got["prefs"])
-            if not locked or value != want
+            # type() too: in Python True == 1, so a bool pref would match lockPref(..., 1).
+            if not locked or type(value) is not type(want) or value != want
         ]
         if bad:
             fail("lockPref values from glyph.cfg not in effect:\n      " + "\n      ".join(bad))
