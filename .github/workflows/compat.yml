@@ -110,10 +110,11 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/browser"
           tar -xf "${pkgs[0]}" -C "$RUNNER_TEMP/browser"
-          exe="$(find "$RUNNER_TEMP/browser" -mindepth 2 -maxdepth 2 -type f -perm -u+x \
-            \( -name glyph -o -name firefox \) | sort | head -n 1)"
-          if [ -z "$exe" ]; then
-            echo "No glyph or firefox executable in ${pkgs[0]}." >&2
+          # The package's top folder and executable are both named by
+          # build/mozconfig's --with-app-name.
+          exe="$RUNNER_TEMP/browser/glyph/glyph"
+          if [ ! -x "$exe" ]; then
+            echo "No executable glyph/glyph in ${pkgs[0]}." >&2
             exit 1
           fi
           "$exe" --version

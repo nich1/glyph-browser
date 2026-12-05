@@ -8,11 +8,18 @@ ac_add_options --with-branding=browser/branding/glyph
 # application.ini's Name. With the vendor (Glyph, patches/branding/), it names
 # the profile folder, so Glyph never uses a Firefox profile.
 ac_add_options --with-app-basename=Glyph
-# The executable and package stay "firefox" (firefox-*.tar.xz, firefox.exe):
-# without this the name would follow the basename and become "glyph".
-ac_add_options --with-app-name=firefox
+# The executable, its folder and the package names: glyph, glyph.exe,
+# glyph-*.tar.xz, glyph-*.win64.zip and glyph-*.win64.installer.exe
+# (js/moz.configure, --with-app-name; toolkit/moz.configure, moz_pkg_appname
+# and moz_pkg_dir_default). Left unset it would also be glyph, the lowercase
+# basename; it is set so the name is written down once. Windows embeds the
+# executable's app manifest from browser/app/<name>.exe.manifest
+# (config/create_rc.py), which scripts/apply.sh makes for this name.
+ac_add_options --with-app-name=glyph
 # Linux window class and remote-control name, so a Glyph launch never hands
-# its URL to a running Firefox. The default is the executable name.
+# its URL to a running Firefox. Unset, it would be the executable name plus
+# the update channel ("glyph-default") on any channel but release
+# (toolkit/moz.configure, moz_app_remotingname).
 ac_add_options MOZ_APP_REMOTINGNAME=glyph
 
 ac_add_options --enable-release

@@ -1,9 +1,12 @@
 # Starts the Windows build on Windows. build-windows.yml cross-compiles on
-# Linux and can only inspect the zip; this job unpacks it on a Windows runner
-# and runs scripts/check-package.py --run, which starts the browser headless
-# and reads Glyph's settings, policies, extensions and telemetry state back
-# over Marionette. The compatibility smoke test then runs against the same
-# build for information only: it never fails the job.
+# Linux and can only inspect the zip and the installer; this job unpacks the
+# zip on a Windows runner and runs scripts/check-package.py --run, which
+# checks where a first start makes its profile (%APPDATA%\Glyph\Glyph), then
+# starts the browser headless and reads Glyph's settings, policies,
+# extensions and telemetry state back over Marionette. It then runs the
+# installer silently and checks the installed copy the same way. The
+# compatibility smoke test runs against the zip's build for information only:
+# it never fails the job.
 name: Windows runtime test
 
 on:
@@ -45,7 +48,7 @@ jobs:
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.event != 'pull_request')
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -104,6 +107,14 @@ jobs:
           run-id: ${{ steps.build.outputs.run }}
           github-token: ${{ github.token }}
 
+      - name: Download the installer
+        uses: actions/download-artifact@v7
+        with:
+          name: glyph-windows-x64-installer
+          path: ${{ runner.temp }}/installer
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+
       - name: Unpack
         id: unpack
         run: |
@@ -118,14 +129,14 @@ jobs:
           fi
           browser="$(cygpath -u "$RUNNER_TEMP")/browser"
           python -I -m zipfile -e "$(cygpath -w "${pkgs[0]}")" "$(cygpath -w "$browser")"
-          if [ ! -f "$browser/firefox/firefox.exe" ]; then
-            echo "No firefox/firefox.exe in ${pkgs[0]}." >&2
+          if [ ! -f "$browser/glyph/glyph.exe" ]; then
+            echo "No glyph/glyph.exe in ${pkgs[0]}." >&2
             exit 1
           fi
           # Windows paths for the Python scripts that get them.
           {
-            echo "install=$(cygpath -w "$browser/firefox")"
-            echo "exe=$(cygpath -w "$browser/firefox/firefox.exe")"
+            echo "install=$(cygpath -w "$browser/glyph")"
+            echo "exe=$(cygpath -w "$browser/glyph/glyph.exe")"
             echo "package=$(basename "${pkgs[0]}")"
           } >> "$GITHUB_OUTPUT"
 
@@ -157,9 +168,57 @@ jobs:
             : > "$RUNNER_TEMP/glyph.cfg"
           fi
 
+      # The first start of the job: check-package.py checks the profile
+      # folder before anything else has started Glyph on this runner.
       - name: Check the build at runtime
         env:
           INSTALL: ${{ steps.unpack.outputs.install }}
+        run: python scripts/check-package.py "$INSTALL" --run
+
+      # The full installer, silent (/S), as an administrator (the runner's
+      # account), so for all users into %ProgramFiles%\Glyph: InstallDir is
+      # $PROGRAMFILES64\${BrandFullName} (browser/installer/windows/nsis/installer.nsi)
+      # and BrandFullName is Glyph (branding/glyph/branding.nsi).
+      - name: Install with the installer
+        id: install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $found = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'installer') -Filter '*.win64.installer.exe')
+          if ($found.Count -ne 1) { throw "Expected one *.win64.installer.exe in the artifact, found $($found.Count)." }
+          $installer = $found[0].FullName
+          Write-Output "Installer: $($found[0].Name), $([math]::Round($found[0].Length / 1MB, 1)) MB"
+          $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer exited with $($p.ExitCode)." }
+          $dir = Join-Path $env:ProgramFiles 'Glyph'
+          $exe = Join-Path $dir 'glyph.exe'
+          # The self-extractor waits for setup.exe; allow a little longer anyway.
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $exe); $i++) { Start-Sleep -Seconds 5 }
+          if (-not (Test-Path $exe)) { throw "No $exe after the installer finished." }
+          Get-ChildItem $dir | Format-Table Name, Length -AutoSize | Out-String | Write-Output
+          if (Test-Path (Join-Path $dir 'firefox.exe')) { throw "firefox.exe is installed next to glyph.exe." }
+
+          # The uninstall entry (Settings > Apps) names Glyph and this folder.
+          $entries = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' |
+            Get-ItemProperty | Where-Object { $_.InstallLocation -and ($_.InstallLocation.TrimEnd('\') -eq $dir) })
+          if ($entries.Count -ne 1) { throw "Expected one uninstall entry for $dir, found $($entries.Count)." }
+          $entry = $entries[0]
+          Write-Output "Uninstall entry: $($entry.DisplayName); publisher $($entry.Publisher); $($entry.UninstallString)"
+          if ($entry.DisplayName -notlike 'Glyph *') { throw "The uninstall entry is named '$($entry.DisplayName)', not Glyph." }
+          if ("$($entry.DisplayName) $($entry.Publisher)" -match 'Firefox|Mozilla') { throw "The uninstall entry names Firefox or Mozilla." }
+
+          # The Start menu shortcut is named after the brand (BrandShortName).
+          $menus = @([Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('Programs'))
+          $lnk = @($menus | ForEach-Object { Join-Path $_ 'Glyph.lnk' } | Where-Object { Test-Path $_ })
+          if ($lnk.Count -lt 1) { throw "No Glyph.lnk in the Start menu ($($menus -join ', '))." }
+          Write-Output "Start menu shortcut: $($lnk[0])"
+          "install=$dir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Same checks on the installed copy. Its first start is not the
+      # runner's first any more, so the profile-folder check reports SKIP.
+      - name: Check the installed build at runtime
+        env:
+          INSTALL: ${{ steps.install.outputs.install }}
         run: python scripts/check-package.py "$INSTALL" --run
 
       - name: Compatibility smoke test (information only)

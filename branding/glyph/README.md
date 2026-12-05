@@ -62,7 +62,9 @@ The Windows tile colours are in `firefox.VisualElementsManifest.xml` and
 | Basename (`MOZ_APP_BASENAME`, application.ini `Name`) | Glyph | `build/mozconfig` |
 | Vendor (`MOZ_APP_VENDOR`, application.ini `Vendor`) | Glyph | `patches/branding/010-app-vendor-glyph.patch` |
 | Remoting name (`MOZ_APP_REMOTINGNAME`) | `glyph` | `build/mozconfig` |
-| Executable (`MOZ_APP_NAME`) | still `firefox` | `build/mozconfig` |
+| Executable and package (`MOZ_APP_NAME`) | `glyph`: `glyph.exe`, `glyph-*.tar.xz`, `glyph-*.win64.zip`, `glyph-*.win64.installer.exe` | `build/mozconfig` |
+| Windows app manifest | `glyph.exe.manifest`, Firefox's with the names changed | `scripts/apply.sh` |
+| Windows installer: folder, Start menu, Settings > Apps, publisher | Glyph (`C:\Program Files\Glyph`) | `branding.nsi`, `patches/branding/040-installer-names-glyph.patch` |
 | Name in the user agent (`MOZ_APP_UA_NAME`) | Firefox | `patches/branding/020-ua-name-firefox.patch` |
 
 Vendor and basename decide where the profile lives, so Glyph never shares

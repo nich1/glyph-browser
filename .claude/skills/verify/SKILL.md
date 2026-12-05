@@ -71,14 +71,15 @@ zizmor) catch some of these; the rest only you can check.
 - **Platform paths.** macOS: the app is `<Name>.app`, the executable is in
   `Contents/MacOS/`, Glyph's files (`glyph.cfg`, `distribution/`) in
   `Contents/Resources/` (`scripts/apply.sh`, step 3). Windows: executables
-  end in `.exe`, and the package zip holds a `firefox/` folder
+  end in `.exe`, the package zip holds a `glyph/` folder with `glyph.exe`,
+  and the installer is `glyph-*.win64.installer.exe` beside it
   (`build-windows.yml`, smoke test). Linux: files sit in the package's top
   folder beside the executable. Name the file in the Firefox source or the
   CI log that shows the layout you assume, for each platform you touch.
 - **A glob matches exactly one file.** A step that picks build output with a
-  glob (`ls dist/firefox-*.zip`, `ls -d *.app | head -1`) silently takes the
-  wrong file when a second one matches: on Windows, `firefox-*.zip` also
-  matched `firefox-*.win64.xpt_artifacts.zip`. Use
+  glob (`ls dist/glyph-*.zip`, `ls -d *.app | head -1`) silently takes the
+  wrong file when a second one matches: on Windows, `firefox-*.zip` (now
+  `glyph-*.zip`) also matched `firefox-*.win64.xpt_artifacts.zip`. Use
   `scripts/ci/one-file.sh '<glob>'`, which prints the one match or fails
   listing them all, or count the matches yourself and fail unless one.
 - **Bash 3.2 and BSD tools** for anything macOS CI runs (its `/bin/bash` is
