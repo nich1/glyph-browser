@@ -217,7 +217,7 @@ if refonly:
         w(f"- `{n}`: {', '.join('`'+p+'`' for p in ex[:3])}{' and %d more' % (len(ex)-3) if len(ex) > 3 else ''}")
     w("")
 w("<details><summary>Where each preference is defined</summary>\n")
-w("| Preference | Default defined in |")
+w("| Preference | Defined in (a default-prefs file; for new tab prefs, the new tab's lib/) |")
 w("|---|---|")
 for n in names:
     d = sorted(defined[n])
