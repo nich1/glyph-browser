@@ -135,6 +135,12 @@ jobs:
           SHA: ${{ steps.build.outputs.sha }}
         run: |
           set -euo pipefail
+          # A commit no branch holds any more (a squash-merged pull request's)
+          # is not in the clone; fetch it by id.
+          if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
+            git fetch --quiet --no-tags origin "$SHA"
+          fi
+          git cat-file -e "$SHA^{commit}"
           for f in settings/glyph.cfg settings/policies.json extensions/extensions.json; do
             if git cat-file -e "$SHA:$f" 2>/dev/null; then
               git show "$SHA:$f" > "$f"
