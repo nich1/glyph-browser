@@ -1,0 +1,29 @@
+Glyph: build without the Health Report service and the Normandy study runner.
+MOZ_SERVICES_HEALTHREPORT and MOZ_NORMANDY are project flags that only
+imply_option can set (build/moz.configure/util.configure:539), so a mozconfig
+cannot turn them off; this patch does. With them off, and telemetry reporting
+off (build/mozconfig), MOZ_DATA_REPORTING is off too unless the crash reporter
+is built (toolkit/moz.configure:3517-3530).
+
+From LibreWolf 161.0.1-1 (https://codeberg.org/librewolf/source, commit 20ab89daf0db65407314a4da4f3d02b92f983864),
+patches/disable-data-reporting-at-compile-time.patch (browser/moz.configure
+part), MPL 2.0. Unchanged apart from being split out.
+---
+diff --git a/browser/moz.configure b/browser/moz.configure
+index 8979a2e..70822ff 100644
+--- a/browser/moz.configure
++++ b/browser/moz.configure
+@@ -3,11 +3,11 @@
+ # file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ 
+ imply_option("MOZ_PLACES", True)
+-imply_option("MOZ_SERVICES_HEALTHREPORT", True)
++imply_option("MOZ_SERVICES_HEALTHREPORT", False)
+ imply_option("MOZ_SERVICES_SYNC", True)
+ imply_option("MOZ_DEDICATED_PROFILES", True)
+ imply_option("MOZ_BLOCK_PROFILE_DOWNGRADE", True)
+-imply_option("MOZ_NORMANDY", True)
++imply_option("MOZ_NORMANDY", False)
+ imply_option("MOZ_PROFILE_MIGRATOR", True)
+ 
+ 

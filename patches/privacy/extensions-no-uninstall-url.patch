@@ -1,0 +1,21 @@
+Glyph: runtime.setUninstallURL() does nothing, so an extension cannot open a
+page (and report the uninstall to its server) when the user removes it. The
+call still succeeds, so extensions that make it keep working.
+
+From LibreWolf 161.0.1-1 (https://codeberg.org/librewolf/source, commit 20ab89daf0db65407314a4da4f3d02b92f983864),
+patches/extensions-setUninstallURL.patch, MPL 2.0. Unchanged; refreshed
+against Firefox 161.0.1.
+---
+diff --git a/toolkit/components/extensions/parent/ext-runtime.js b/toolkit/components/extensions/parent/ext-runtime.js
+index abc30a2..22f03e9 100644
+--- a/toolkit/components/extensions/parent/ext-runtime.js
++++ b/toolkit/components/extensions/parent/ext-runtime.js
+@@ -354,7 +354,7 @@ this.runtime = class extends ExtensionAPIPersistent {
+         },
+ 
+         setUninstallURL: function (url) {
+-          if (url === null || url.length === 0) {
++          if (true) {
+             extension.uninstallURL = null;
+             return Promise.resolve();
+           }

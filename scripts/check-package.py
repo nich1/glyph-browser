@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that a packaged Glyph build carries Glyph's settings, and that they work.
+"""Check that a packaged Glyph build carries Glyph's settings and patches, and that they work.
 
     scripts/check-package.py PACKAGE [--run] [--binary NAME]
 
@@ -13,6 +13,8 @@ package where Firefox reads them:
   defaults/pref/glyph-autoconfig.js  inside omni.ja (or loose), pointing
                                      general.config.filename at glyph.cfg
   distribution/policies.json         identical to settings/policies.json
+  no pingsender                      patches/privacy/telemetry-remove-pingsender.patch
+                                     took it out (stock Firefox ships it)
 
 With --run, also starts the browser headless with a fresh profile, connects
 over Marionette (a minimal client is built in, no packages needed) and reads
@@ -22,7 +24,13 @@ back, in the browser's own chrome context:
     has that value;
   - the enterprise policy engine is active and every top-level policy in
     policies.json was accepted, and if DisableFirefoxStudies is set, studies
-    (the "Shield" feature) are disallowed.
+    (the "Shield" feature) are disallowed;
+  - telemetry is compiled out: Services.telemetry.canRecordBase and
+    canRecordExtended are false and stay false when set to true (stock
+    Firefox turns canRecordBase on at startup and lets chrome code set both;
+    patches/privacy/telemetry-recording-off.patch), AppConstants.MOZ_NORMANDY
+    is false (patches/privacy/telemetry-no-healthreport-normandy.patch), and
+    AppConstants.MOZ_TELEMETRY_REPORTING is false (build/mozconfig).
 
 A settings file missing from settings/ is not checked. Exits 1 on any failure.
 """
@@ -135,6 +143,15 @@ def check_files(pkg):
         print("SKIP  settings/policies.json does not exist")
 
 
+def check_telemetry_files(pkg):
+    names = ("pingsender", "pingsender.exe")
+    found = [n for n in names if pkg.read(n) is not None]
+    if found:
+        fail(f"{found[0]} is in the package: patches/privacy/telemetry-remove-pingsender.patch did not take effect")
+    else:
+        ok("pingsender is not in the package")
+
+
 # --- Runtime check over Marionette ---------------------------------------------
 
 
@@ -193,6 +210,27 @@ return {
   policyActive: Services.policies.ACTIVE,
   policies: Object.keys(Services.policies.getActivePolicies() || {}),
   shieldAllowed: Services.policies.isAllowed("Shield"),
+  telemetry: (() => {
+    const t = Services.telemetry;
+    const before = [t.canRecordBase, t.canRecordExtended];
+    let setError = null;
+    try {
+      t.canRecordBase = true;
+      t.canRecordExtended = true;
+    } catch (e) {
+      setError = String(e);
+    }
+    return { before, after: [t.canRecordBase, t.canRecordExtended], setError };
+  })(),
+  appConstants: (() => {
+    const { AppConstants } = ChromeUtils.importESModule(
+      "resource://gre/modules/AppConstants.sys.mjs"
+    );
+    return {
+      MOZ_NORMANDY: AppConstants.MOZ_NORMANDY,
+      MOZ_TELEMETRY_REPORTING: AppConstants.MOZ_TELEMETRY_REPORTING,
+    };
+  })(),
 };
 """
 
@@ -291,6 +329,20 @@ def run_check(pkg_path, binary):
                 else:
                     ok("DisableFirefoxStudies took effect: studies (Shield) are disallowed")
 
+        tel = got["telemetry"]
+        if tel["before"] != [False, False] or tel["after"] != [False, False]:
+            fail("Telemetry can record: canRecordBase/canRecordExtended were "
+                 f"{tel['before']} at startup and {tel['after']} after setting them to true"
+                 + (f" (setting threw {tel['setError']})" if tel["setError"] else ""))
+        else:
+            ok("Telemetry recording is compiled out: canRecordBase and canRecordExtended "
+               "are false and stay false when set to true")
+        for name, value in sorted(got["appConstants"].items()):
+            if value is False:
+                ok(f"AppConstants.{name} is false")
+            else:
+                fail(f"AppConstants.{name} is {value!r}, want false")
+
         try:
             client.send("Marionette:Quit", {"flags": ["eForceQuit"]})
         except (ConnectionError, OSError, RuntimeError):
@@ -310,11 +362,9 @@ def main():
     parser.add_argument("--binary", default="firefox", help="executable name in the package (default: firefox)")
     args = parser.parse_args()
 
-    if not CFG.is_file() and not POLICIES.is_file():
-        print("SKIP  no settings/glyph.cfg or settings/policies.json: nothing to check")
-        return 0
-
-    check_files(Package(args.package))
+    pkg = Package(args.package)
+    check_files(pkg)
+    check_telemetry_files(pkg)
     if args.run:
         run_check(args.package, args.binary)
 
