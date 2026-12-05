@@ -20,9 +20,12 @@ on:
       - "LICENSE"
   workflow_dispatch:
 
+# A newer push to a pull request replaces its running build. Builds on main
+# always finish: each one is the downloadable build and seeds the caches, and
+# cancelling them meant a run of merges left main with no build at all.
 concurrency:
   group: build-linux-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
