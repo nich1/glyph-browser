@@ -1,0 +1,97 @@
+# Spike S1: can a free GitHub-hosted runner build Firefox?
+# Builds the pinned Firefox release on Linux x64 and records time and disk use.
+name: Build (Linux x64)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          echo "Before:"; df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/share/swift /usr/local/share/powershell
+          sudo docker image prune --all --force > /dev/null
+          echo "After:"; df -h /
+
+      - name: Fetch and verify Firefox source
+        run: |
+          start=$(date +%s)
+          bash scripts/fetch.sh
+          echo "FETCH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Turn off mach's own build telemetry
+        run: |
+          mkdir -p ~/.mozbuild
+          printf '[build]\ntelemetry = false\n' > ~/.mozbuild/machrc
+
+      - name: Bootstrap toolchains
+        working-directory: firefox-src
+        run: |
+          start=$(date +%s)
+          ./mach --no-interactive bootstrap --application-choice browser
+          echo "BOOTSTRAP_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: firefox-src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig
+        run: |
+          start=$(date +%s)
+          ./mach build
+          echo "BUILD_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Package
+        working-directory: firefox-src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig
+        run: ./mach package
+
+      - name: Smoke test
+        working-directory: firefox-src
+        run: |
+          ./obj-glyph/dist/bin/firefox --version
+          timeout 120 ./obj-glyph/dist/bin/firefox --headless --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
+          test -s "$RUNNER_TEMP/about-blank.png"
+
+      - name: Record measurements
+        if: always()
+        run: |
+          {
+            echo "## S1 measurements"
+            echo ""
+            echo "| Step | Value |"
+            echo "|---|---|"
+            echo "| Firefox version | $(cat version) |"
+            echo "| Fetch and verify | $(( ${FETCH_SECONDS:-0} / 60 )) min |"
+            echo "| Bootstrap | $(( ${BOOTSTRAP_SECONDS:-0} / 60 )) min |"
+            echo "| Build | $(( ${BUILD_SECONDS:-0} / 60 )) min |"
+            echo "| Disk free at end | $(df -h / | awk 'NR==2 {print $4}') |"
+            echo "| Object directory | $(du -sh firefox-src/obj-glyph 2>/dev/null | cut -f1) |"
+            echo "| ~/.mozbuild | $(du -sh ~/.mozbuild 2>/dev/null | cut -f1) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: glyph-linux-x64
+          path: firefox-src/obj-glyph/dist/firefox-*.tar.*
+          retention-days: 7
+          if-no-files-found: error

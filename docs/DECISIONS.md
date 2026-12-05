@@ -1,0 +1,48 @@
+# Glyph: product decisions
+
+Decided on 2026-12-04. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+
+## Foundation
+
+- **Base:** fork Firefox (Gecko) as a patch set, cherry-picking LibreWolf's patches where they fit.
+- **Release train:** track Firefox's rapid releases; ship security releases within days, through automation.
+- **Platforms:** Windows, macOS, Linux.
+- **Build:** GitHub Actions.
+- **Name and licence:** Glyph, under MPL 2.0. No Firefox name or logo.
+
+## Philosophy
+
+- **Works by default, stricter on demand.** Mainstream sites (Claude, Spotify, Netflix) must work on first launch. A per-site shield lowers or raises protection, and a Strict switch adds resistFingerprinting.
+
+## Security
+
+- **Updates:** built-in auto-updater, with our own signing key and feed.
+- **Safe Browsing:** off. The README says so plainly. uBlock Origin's malware and phishing lists are on by default instead. Revisit if users ask for it.
+- **Certificate revocation:** CRLite.
+- **JIT:** on everywhere for v1. A hardened mode that turns it off for unfamiliar sites is a candidate for v2.
+- **Site isolation:** Firefox's per-site isolation, unchanged.
+- **Code signing:** later, on every platform, macOS included. Unsigned Mac builds need a one-time approval in System Settings, and the release notes explain how.
+
+## Privacy
+
+- **Telemetry:** none. No telemetry, studies or crash upload. Crash reports stay local, with a button to copy one for a GitHub issue.
+- **Ad and tracker blocking:** uBlock Origin, bundled.
+- **Fingerprinting:** randomize per site (Firefox's Fingerprinting Protection) in all windows. resistFingerprinting only through the Strict switch.
+- **Cookies:** partitioned per site (Total Cookie Protection). Clearing on exit is off by default.
+- **DNS:** DNS over HTTPS to a provider chosen at first run (Quad9 preselected), falling back to system DNS.
+- **Default search:** DuckDuckGo.
+
+## Background connections
+
+- **Keep:** update checks to Glyph's feed, CRLite and blocklists from Mozilla, extension update checks, uBlock Origin list updates, the captive portal check.
+- **On, with a first-run toggle:** search suggestions to DuckDuckGo.
+- **Only when needed:** the OpenH264 codec downloads when a site first needs it. Push notifications connect only once a site has permission.
+- **Location:** use the operating system's location services, only after a site is given permission.
+- **Off:** link prefetch and speculative connections.
+- **Removed:** telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions.
+
+## Usability
+
+- **DRM:** asks on the first site that needs it.
+- **Extensions:** on, anything from addons.mozilla.org.
+- **Sync:** none.
