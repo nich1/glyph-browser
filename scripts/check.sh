@@ -219,7 +219,8 @@ check_map() {
 }
 
 # 11. The factory ledger is well formed, and every pattern that came back twice
-#     names a process fix (docs/ledger.md, "The rule").
+#     names a process fix (docs/ledger.md, "The rule"). The selftest first
+#     proves the check still rejects each kind of bad ledger it once missed.
 check_ledger() {
   local name="docs/ledger.md is well formed and repeats have a process fix"
   if [[ -z "$python" ]]; then
@@ -227,7 +228,7 @@ check_ledger() {
     return
   fi
   local out
-  if out="$("$python" scripts/ledger.py check 2>&1)"; then
+  if out="$("$python" scripts/ledger.py selftest 2>&1 && "$python" scripts/ledger.py check 2>&1)"; then
     pass "$name"
   else
     local lines=()

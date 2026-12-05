@@ -6,7 +6,8 @@ conflict, something found after merging. The ledger turns them into process
 fixes and shows whether the factory is getting better.
 
 Whoever merges a pull request adds its rows before merging (the `merge`
-skill). `scripts/ledger.py stats` summarises the table; `scripts/check.sh`
+skill). `scripts/ledger.py stats` summarises the table, `fixes` lists
+process fixes whose pull request has not merged, and `scripts/check.sh`
 checks it.
 
 ## The rule
@@ -44,6 +45,11 @@ fails if it names none.
 | 2026-12-05 | #15 | http-error-counted-loaded | The compat test counted a page that answered with HTTP 400 or above as loaded | verifier | verifier | wrong | none |
 | 2026-12-05 | #13 | shared-hot-file | `docs/map.md` conflicted with main and needed a manual merge (cb369c8) | merge-conflict | merge-conflict | friction | none |
 | 2026-12-05 | #15 | shared-hot-file | `docs/map.md` conflicted with main twice (ebbf0ae, a50d3ac) | merge-conflict | merge-conflict | friction | none |
-| 2026-12-05 | #16 | shared-hot-file | `docs/map.md`, `scripts/apply.sh` and `scripts/check-package.py` conflicted with parallel tracks and needed manual merges | merge-conflict | merge-conflict | friction | `apply.sh` and `check-package.py` split into one file per feature (#21); `docs/map.md` still needs a fix (one row file per area, or rows only for top-level folders) |
+| 2026-12-05 | #16 | shared-hot-file | `docs/map.md`, `scripts/apply.sh` and `scripts/check-package.py` conflicted with parallel tracks and needed a manual merge (23f0ce6) | merge-conflict | merge-conflict | friction | `apply.sh` and `check-package.py` split into one file per feature (#21); `docs/map.md` still needs a fix (one row file per area, or rows only for top-level folders) |
 | 2026-12-05 | #20 | wrong-comment | The reason given for zizmor's `dangerous-triggers` exception in `compat.yml` described the wrong trigger | verifier | verifier | observation | none |
 | 2026-12-05 | #25 | ledger-row-unverified | A seed row said #2 conflicted in three shared files; #2 touched none of them and merged cleanly. The row was written from memory | verifier | verifier | wrong | The `merge` skill's step 2 asks for the evidence (commit, run, `git merge-tree`) behind each row (#25) |
+| 2026-12-05 | #25 | validator-accepts-bad-input | `ledger.py check` passed a ledger with no separator line, an indented row, a fix written `` `none` ``, a fix naming no pull request, an impossible date, or Earliest later than Caught by | verifier | check | unguarded | none |
+| 2026-12-05 | #25 | validator-accepts-bad-input | The first fixes loosened the date check (`20261205` passed) and still skipped rows without a leading pipe and empty fixes | verifier | check | wrong | `ledger.py selftest` runs every bad ledger the check once missed, from `scripts/check.sh` (#25) |
+| 2026-12-05 | #24 | doc-command-unrun | The manual checklist said to run `glyph --ProfileManager`; the executable is still `firefox` | verifier | verifier | wrong | none |
+| 2026-12-05 | #24 | citation-unchecked-condition | The checklist named the Google Docs intervention as the fix for broken menus; on 161 it only applies when a preference that defaults to true is false | verifier | verifier | observation | none |
+| 2026-12-05 | #24 | stale-map | `docs/map.md` did not mention the new `MANUAL.md` and `site-interventions.md`; `check_map` only checks top-level folders | verifier | check | observation | none |
