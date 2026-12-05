@@ -125,7 +125,7 @@ jobs:
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           ./mach package
-          ls -l obj-glyph-win64/dist/firefox-*.zip
+          ls -l obj-glyph-win64/dist/firefox-*.win64.zip
 
       # firefox.exe cannot run on this Linux host, so this only checks that
       # the package holds a 64-bit Windows executable and Gecko's main library.
@@ -133,7 +133,9 @@ jobs:
       - name: Smoke test
         run: |
           set -euo pipefail
-          zip=$(ls "$OBJDIR"/dist/firefox-*.zip)
+          # mach package also writes firefox-*.win64.xpt_artifacts.zip beside the
+          # installable zip, so the pattern ends in .win64.zip.
+          zip=$(ls "$OBJDIR"/dist/firefox-*.win64.zip)
           echo "Package: $zip ($(du -h "$zip" | cut -f1))"
           unzip -l "$zip" | grep -E ' firefox/(firefox\.exe|xul\.dll)$'
           check=$(mktemp -d)
@@ -173,7 +175,7 @@ jobs:
             echo "| Bootstrap | $(( ${BOOTSTRAP_SECONDS:-0} / 60 )) min |"
             echo "| Configure (Windows toolchains) | $(( ${CONFIGURE_SECONDS:-0} / 60 )) min |"
             echo "| Build | $(( ${BUILD_SECONDS:-0} / 60 )) min |"
-            echo "| Package size | $(du -h "$OBJDIR"/dist/firefox-*.zip 2>/dev/null | cut -f1) |"
+            echo "| Package size | $(du -h "$OBJDIR"/dist/firefox-*.win64.zip 2>/dev/null | cut -f1) |"
             echo "| Swap in use at end | $(free -h | awk '/^Swap/ {print $3}') |"
             echo "| Disk free at end | $(df -h / | awk 'NR==2 {print $4}') |"
             echo "| Object directory | $(du -sh "$OBJDIR" 2>/dev/null | cut -f1) |"
@@ -185,6 +187,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: glyph-windows-x64
-          path: firefox-src/obj-glyph-win64/dist/firefox-*.zip
+          path: firefox-src/obj-glyph-win64/dist/firefox-*.win64.zip
           retention-days: 7
           if-no-files-found: error
