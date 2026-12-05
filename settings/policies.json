@@ -1,0 +1,34 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableDefaultBrowserAgent": true,
+    "DisableFirefoxStudies": true,
+    "DisableRemoteImprovements": true,
+    "SearchEngines": {
+      "Default": "DuckDuckGo"
+    },
+    "FirefoxHome": {
+      "SponsoredTopSites": false,
+      "SponsoredStories": false,
+      "Stories": false,
+      "Locked": true
+    },
+    "FirefoxSuggest": {
+      "WebSuggestions": false,
+      "SponsoredSuggestions": false,
+      "OnlineEnabled": false,
+      "Locked": true
+    },
+    "UserMessaging": {
+      "MoreFromMozilla": false,
+      "FirefoxLabs": false,
+      "Locked": true
+    },
+    "IPProtectionAvailable": false,
+    "ExtensionSettings": {
+      "*": {
+        "installation_mode": "allowed"
+      }
+    }
+  }
+}
