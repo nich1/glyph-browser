@@ -151,7 +151,19 @@ SELFTEST = {
     "indented row": (GOOD_ROWS + "  " + LATER.replace("other-pattern", "Bad Pattern"), "is not kebab-case"),
     "row without a leading pipe": (GOOD_ROWS + LATER.lstrip("| "), "a row must start with |"),
     "table split by a blank line": (GOOD_ROWS + "\n" + LATER, "after the Entries table ends"),
+    "table split by a blank line, then an indented row": (GOOD_ROWS + "\n  " + LATER, "after the Entries table ends"),
+    "a heading right after the table ends it": (GOOD_ROWS + "## Next\n", None),
+    "escaped pipe in a cell": (GOOD_ROWS.replace("first time", r"a \| b"), None),
+    "PR not written #n": (GOOD_ROWS.replace("| #1 |", "| 1 |"), "is not #n"),
+    "unknown stage": (GOOD_ROWS.replace("| verifier | check |", "| review | check |"), "Caught by 'review' is not one of"),
+    "unknown class": (GOOD_ROWS.replace("| wrong | none |", "| bug | none |"), "class 'bug'"),
+    "empty What went wrong": (GOOD_ROWS.replace("first time", ""), "empty 'What went wrong'"),
+    "row with seven cells": (GOOD_ROWS.replace("| wrong | none |", "| none |"), "cells, expected 8"),
+    "repeat whose newest row by date is not the last line": (
+        GOOD_ROWS.replace("2026-12-01", "2026-12-09"), "has come back 2 times"),
 }
+BAD_HEADER = "| Date | PR | Pattern | What | Caught by | Earliest | Class | Process fix |\n"
+BAD_SEPARATOR = "| --- | foo |" + " --- |" * (len(COLUMNS) - 2) + "\n"
 
 
 def selftest():
@@ -164,20 +176,29 @@ def selftest():
             problems.append(f"selftest: {name}: expected no problems, got {got[0]}")
         elif expected is not None and not any(expected in g for g in got):
             problems.append(f"selftest: {name}: expected a problem containing '{expected}', got {got or 'none'}")
-    no_separator = header.replace(separator, "") + GOOD_ROWS
-    if not any("separator" in g for g in check_text(no_separator)):
-        problems.append("selftest: missing separator line: not rejected")
+    whole_table = {
+        "missing separator line": (header.replace(separator, "") + GOOD_ROWS, "separator"),
+        "one bad separator cell": (header.replace(separator, BAD_SEPARATOR) + GOOD_ROWS, "separator"),
+        "renamed column": ("## Entries\n\n" + BAD_HEADER + separator + GOOD_ROWS, "must have the columns"),
+    }
+    for name, (text, expected) in whole_table.items():
+        if not any(expected in g for g in check_text(text)):
+            problems.append(f"selftest: {name}: not rejected with '{expected}'")
     return problems
 
 
 def fixes(rows):
-    """Every pull request a process fix names must be merged, or be the row's own."""
+    """Every pull request a process fix names must be merged. Run it just before
+    merging: the pull request being merged is still open, so its own rows show."""
     problems = []
     for n, r in rows:
         if is_none(r["Process fix"]):
             continue
         for pr in sorted(set(re.findall(r"#(\d+)", r["Process fix"]))):
-            out = subprocess.run(["gh", "pr", "view", pr, "--json", "state"], capture_output=True, text=True)
+            try:
+                out = subprocess.run(["gh", "pr", "view", pr, "--json", "state"], capture_output=True, text=True)
+            except FileNotFoundError:
+                return ["fixes needs the GitHub CLI (gh), which is not installed"]
             if out.returncode:
                 problems.append(f"docs/ledger.md:{n}: cannot read #{pr}: {out.stderr.strip()[:120]}")
             elif json.loads(out.stdout)["state"] != "MERGED":
