@@ -25,6 +25,7 @@
     "DisableDefaultBrowserAgent": true,
     "DisableFirefoxStudies": true,
     "DisableRemoteImprovements": true,
+    "DisableSystemAddonUpdate": true,
     "SearchEngines": {
       "Default": "DuckDuckGo"
     },
