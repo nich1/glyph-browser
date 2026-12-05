@@ -387,6 +387,25 @@ check_ledger() {
   fi
 }
 
+# 12. The upstream trial's checks (scripts/try-checks.py) still reject every
+#     kind of bad input they should, on small trees they build themselves, and
+#     settings/glyph.cfg is in the one form they can read.
+check_try_checks() {
+  local name="scripts/try-checks.py selftest"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  local out
+  if out="$("$python" -I scripts/try-checks.py selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 check_workflows
 check_scripts
 check_version
@@ -398,6 +417,7 @@ check_map
 check_build_workflows
 check_exec_bits
 check_ledger
+check_try_checks
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"
