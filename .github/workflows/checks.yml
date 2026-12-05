@@ -1,0 +1,45 @@
+# Runs the one verification command, scripts/check.sh, on every pull request.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Ubuntu's Python is marked as system-managed, so pip needs the flag.
+      - name: Install PyYAML
+        run: python3 -m pip install --user --break-system-packages pyyaml
+
+      # On CI a check that cannot run is a failure, not a skip.
+      - name: Run scripts/check.sh
+        env:
+          GLYPH_CHECK_STRICT: "1"
+        run: bash scripts/check.sh
+
+      # check.sh scans files; commit messages are checked here.
+      - name: No AI attribution in commit messages
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          pattern='^[[:space:]]*co-authored-by:.*(claude|anthropic|copilot|chatgpt|openai|gemini|cursor)|generated with \[?claude code|noreply@anthropic\.com'
+          if git log --format=%B "origin/$BASE..HEAD" | grep -inE "$pattern"; then
+            echo "A commit message credits an AI tool; reword it." >&2
+            exit 1
+          fi

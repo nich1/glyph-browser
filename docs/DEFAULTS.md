@@ -1,0 +1,345 @@
+# Glyph defaults
+
+How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked against the pinned Firefox source, **Firefox 161.0.1**.
+
+- [`settings/glyph.cfg`](../settings/glyph.cfg) holds preferences (Firefox autoconfig). `defaultPref` sets a default the user can change. `lockPref` is used only where a decision says a feature is removed.
+- [`settings/policies.json`](../settings/policies.json) holds enterprise policies, for things a policy does better than a preference.
+
+Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
+
+Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 10 top-level policies.
+
+## Summary by decision
+
+| Section | Decision | How | Details |
+|---|---|---|---|
+| Foundation | Base: Firefox patch set, LibreWolf patches where they fit | Not a setting | Build track |
+| Foundation | Release train | Not a setting | Build and release automation |
+| Foundation | Platforms: Windows, macOS, Linux | Not a setting | Each preference below notes any platform guard |
+| Foundation | Build: GitHub Actions | Not a setting | Build track |
+| Foundation | Name and licence | Not a setting | Branding track |
+| Philosophy | Works by default, stricter on demand | Preferences, plus a patch for the UI | [Philosophy](#philosophy-works-by-default-stricter-on-demand) |
+| Security | Updates: own auto-updater, key and feed | Needs a patch or later track | [Needs a patch](#needs-a-patch-or-later-track) |
+| Security | Safe Browsing: off | Preferences | [Safe Browsing](#security-safe-browsing-off) |
+| Security | Certificate revocation: CRLite | Preferences (upstream default, pinned) | [CRLite](#security-certificate-revocation-crlite) |
+| Security | JIT: on everywhere for v1 | Upstream default, nothing set | [JIT and site isolation](#security-jit-and-site-isolation) |
+| Security | Site isolation: unchanged | Upstream default, nothing set | [JIT and site isolation](#security-jit-and-site-isolation) |
+| Security | Code signing: later | Not a setting | Release track |
+| Privacy | Telemetry: none; no studies or crash upload; crash reports stay local | Preferences and policies; crash copy button needs a patch | [Telemetry](#privacy-telemetry), [Studies](#privacy-telemetry-studies), [Crash reports](#privacy-telemetry-crash-reports) |
+| Privacy | Ad and tracker blocking: uBlock Origin, bundled | Not a setting here | Extension bundling track; Firefox's own tracking protection stays at upstream defaults |
+| Privacy | Fingerprinting: randomize per site in all windows | Preferences | [Fingerprinting](#privacy-fingerprinting) |
+| Privacy | Cookies: partitioned per site, clearing on exit off | Preferences (upstream defaults, pinned) | [Cookies](#privacy-cookies) |
+| Privacy | DNS: DoH, Quad9 preselected, system DNS fallback | Preferences; first-run choice needs a patch | [DNS](#privacy-dns) |
+| Privacy | Default search: DuckDuckGo | Policy | [Search](#privacy-default-search-and-background-connections-search-suggestions) |
+| Background connections | Keep: update checks, CRLite, blocklists, extension updates, uBlock lists, captive portal | Upstream defaults, nothing removed | [Keep](#background-connections-keep) |
+| Background connections | On, with a first-run toggle: search suggestions | Preferences; toggle needs a patch | [Search](#privacy-default-search-and-background-connections-search-suggestions) |
+| Background connections | Only when needed: OpenH264, push | Needs a patch | [Needs a patch](#needs-a-patch-or-later-track) |
+| Background connections | Location: OS services, after permission | Preference | [Location](#background-connections-location) |
+| Background connections | Off: link prefetch and speculative connections | Preferences | [Prefetch](#background-connections-off-prefetch-and-speculative-connections) |
+| Background connections | Removed: telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions | Preferences and policies | [Removed](#background-connections-removed) |
+| Usability | DRM: asks on the first site | Preference (Firefox's own prompt) | [DRM](#usability-drm) |
+| Usability | Extensions: anything from addons.mozilla.org | Policy and preferences | [Extensions](#usability-extensions) |
+| Usability | Sync: none | Preference | [Mozilla account and Sync](#mozilla-account-and-sync) |
+
+## Philosophy: works by default, stricter on demand
+
+The defaults below stay inside Firefox's "Standard" Enhanced Tracking Protection category, which is the one Mozilla tests for site compatibility. Glyph changes default values, not user values, and `ContentBlockingPrefs` decides the category by looking only for user values (`browser/components/protections/ContentBlockingPrefs.sys.mjs:275`, `:364`). So the browser still reports "Standard" with Fingerprinting Protection on in all windows.
+
+`policies.json` does not use the `Cookies` or `EnableTrackingProtection` policies, because either one forces the category to "Custom" (`ContentBlockingPrefs.sys.mjs:407`).
+
+The per-site shield and the Strict switch are new UI: see [Needs a patch](#needs-a-patch-or-later-track).
+
+## Security: Safe Browsing off
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.safebrowsing.malware.enabled` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:2001` |
+| `browser.safebrowsing.phishing.enabled` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:2007` |
+| `browser.safebrowsing.downloads.enabled` | `defaultPref` false | true | `modules/libpref/init/all.js:3358` |
+| `browser.safebrowsing.downloads.remote.enabled` | `defaultPref` false | true | `modules/libpref/init/all.js:3359` |
+
+The README must say this plainly: **turning Safe Browsing off also turns off download reputation checks.** The download protection feature is only active when both `browser.safebrowsing.downloads.enabled` and `browser.safebrowsing.malware.enabled` are true (`toolkit/components/url-classifier/SafeBrowsing.sys.mjs:81-84`), and the remote lookup of unknown executables to Google is `browser.safebrowsing.downloads.remote.enabled`. With the features off, the list manager does not register Google's tables, so no list updates go to Google either: each feature's update flag defaults to its enabled flag (`SafeBrowsing.sys.mjs:40-56`, `:496-523`).
+
+`browser.safebrowsing.globalCache.enabled` and `browser.safebrowsing.realTime.enabled` default to on only in Nightly builds (`modules/libpref/init/StaticPrefList.yaml:2013`, `:2019`); Glyph pins them false so an upstream change shows up.
+
+These are `defaultPref`, not `lockPref`, because the decision is "off, revisit if users ask", not "removed". Mozilla's own tracking protection lists (shavar) and `browser.safebrowsing.blockedURIs.enabled` stay at upstream defaults.
+
+## Security: Certificate revocation (CRLite)
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `security.pki.crlite_mode` | `defaultPref` 2 (enforce) | 2 | `modules/libpref/init/StaticPrefList.yaml:19576` |
+| `security.remote_settings.crlite_filters.enabled` | `defaultPref` true | true | `modules/libpref/init/all.js:58` |
+
+Firefox 161 already enforces CRLite. Glyph pins both values so that a change in a future Firefox shows up when the pin is reviewed. Mode 2 means Firefox does not fetch OCSP for DV certificates chaining to the Mozilla root store; OCSP stays at upstream defaults for the rest (`StaticPrefList.yaml:19569-19574`).
+
+## Security: JIT and site isolation
+
+Left at upstream defaults on purpose. Glyph sets nothing for them.
+
+| Preference | Upstream | Verified at |
+|---|---|---|
+| `javascript.options.baselinejit` | true | `modules/libpref/init/StaticPrefList.yaml:9806` |
+| `javascript.options.ion` | true | `modules/libpref/init/StaticPrefList.yaml:9812` |
+| `fission.autostart` | true | `modules/libpref/init/StaticPrefList.yaml:6918` |
+
+## Privacy: Telemetry
+
+All locked, because the decision removes telemetry.
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `datareporting.healthreport.uploadEnabled` | `lockPref` false | true | `modules/libpref/init/all.js:3739` (compiled default false at `StaticPrefList.yaml:2571`) |
+| `datareporting.policy.dataSubmissionEnabled` | `lockPref` false | true | `modules/libpref/init/all.js:3723` |
+| `datareporting.usage.uploadEnabled` | `lockPref` false | true | `modules/libpref/init/all.js:3740` |
+| `toolkit.telemetry.enabled` | `lockPref` false | false on release, true on the "default" channel of unofficial builds; set and locked in C++ | `modules/libpref/Preferences.cpp:4546`, `:4622-4627` |
+| `toolkit.telemetry.unified` | `lockPref` false | true | `modules/libpref/init/all.js:525` |
+| `toolkit.telemetry.server` | `lockPref` `data:,` | `https://incoming.telemetry.mozilla.org` | `modules/libpref/init/all.js:521` |
+| `toolkit.telemetry.archive.enabled` | `lockPref` false | true | `browser/app/profile/firefox.js:2683` |
+| `toolkit.telemetry.newProfilePing.enabled` | `lockPref` false | true | `browser/app/profile/firefox.js:2693` |
+| `toolkit.telemetry.shutdownPingSender.enabled` | `lockPref` false | true | `browser/app/profile/firefox.js:2685` |
+| `toolkit.telemetry.firstShutdownPing.enabled` | `lockPref` false | true | `browser/app/profile/firefox.js:2691` |
+| `toolkit.telemetry.bhrPing.enabled` | `lockPref` false | true | `browser/app/profile/firefox.js:2695` |
+| `toolkit.telemetry.user_characteristics_ping.opt-out` | `lockPref` true | false | `modules/libpref/init/all.js:551` |
+| `browser.newtabpage.activity-stream.feeds.telemetry` | `lockPref` false | true | Defined in code: feed `telemetry` at `browser/extensions/newtab/lib/ActivityStream.sys.mjs:2717`, prefixed `feeds.` at `:2863`, branch `browser.newtabpage.activity-stream.` at `browser/extensions/newtab/lib/ActivityStreamPrefs.sys.mjs:28` |
+| `browser.newtabpage.activity-stream.telemetry` | `lockPref` false | true | Defined in code: `browser/extensions/newtab/lib/ActivityStream.sys.mjs:1006` |
+| `default-browser-agent.enabled` (Windows) | `lockPref` false | true | `browser/app/profile/firefox.js:3659` (inside `#ifdef XP_WIN`) |
+
+The newtab preferences are defined in code rather than a prefs file. The newtab code keeps any default that autoconfig has already set (`browser/extensions/newtab/lib/ActivityStreamPrefs.sys.mjs:76-87`), so `lockPref` works for them.
+
+| Policy | Value | What it does | Verified at |
+|---|---|---|---|
+| `DisableTelemetry` | true | Locks the three upload prefs and `toolkit.telemetry.archive.enabled` off, blocks `about:telemetry` | Schema `browser/components/enterprisepolicies/schemas/policies-schema.json:1704`; code `browser/components/enterprisepolicies/Policies.sys.mjs:1456` |
+| `DisableDefaultBrowserAgent` | true | Windows: the default browser agent reads this itself and does nothing | Schema `policies-schema.json:1383`; code `Policies.sys.mjs:1223` |
+
+DAP telemetry (`toolkit/components/dap/DAPTelemetrySender.sys.mjs:26`) and personalised extension recommendations (`browser.discovery.enabled`, gated on the upload pref at `toolkit/mozapps/extensions/content/aboutaddons-utils.mjs:75-77`) both check `datareporting.healthreport.uploadEnabled`, so locking it turns them off without further prefs.
+
+## Privacy: Telemetry (studies)
+
+| Policy | Value | What it does | Verified at |
+|---|---|---|---|
+| `DisableFirefoxStudies` | true | Disallows Shield (Normandy and Nimbus studies) and locks CFR extension and feature recommendations off | Schema `policies-schema.json:1462`; code `Policies.sys.mjs:1296-1308` |
+| `DisableRemoteImprovements` | true | Disallows Nimbus rollouts | Schema `policies-schema.json:1611`; code `Policies.sys.mjs:1398-1401` |
+| `UserMessaging.FirefoxLabs` | false | Disallows Firefox Labs, the last Nimbus feature still enabled | Schema `policies-schema.json:4331`; code `Policies.sys.mjs:3931-3932` |
+
+Nimbus counts as enabled while any of studies, rollouts or Labs is allowed (`toolkit/components/nimbus/ExperimentAPI.sys.mjs:503-519`), so all three are needed to stop it fetching. Firefox itself treats rollouts as part of the studies opt-out: a user who turned studies off also gets rollouts turned off (`toolkit/components/nimbus/lib/Migrations.sys.mjs:117-123`).
+
+## Privacy: Telemetry (crash reports)
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.tabs.crashReporting.sendReport` | `lockPref` false | true | `browser/app/profile/firefox.js:2931` |
+| `browser.crashReports.unsubmittedCheck.enabled` | `lockPref` false | false on release, true on Nightly | `browser/app/profile/firefox.js:3067`, `:3069` |
+| `browser.crashReports.unsubmittedCheck.autoSubmit2` | `lockPref` false | false | `browser/app/profile/firefox.js:3077` |
+| `browser.crashReports.onDemand` | `lockPref` false | true | `modules/libpref/init/StaticPrefList.yaml:1543` |
+
+These stop every in-browser path that sends a crash report: the tab-crash page checkbox, the unsubmitted-reports notification, automatic submission, and developer-requested crash pulls. Dumps are still written and listed in `about:crashes`. The crash reporter client that appears after a full browser crash and the Submit buttons in `about:crashes` send to the server URL compiled into `application.ini` (`build/application.ini.in:50`, from `MOZ_CRASHREPORTER_URL` at `toolkit/moz.configure:3416`); see [Needs a patch](#needs-a-patch-or-later-track).
+
+## Privacy: Fingerprinting
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `privacy.fingerprintingProtection` | `defaultPref` true | false | `modules/libpref/init/StaticPrefList.yaml:18670` |
+| `privacy.fingerprintingProtection.pbmode` | `defaultPref` true | true | `modules/libpref/init/StaticPrefList.yaml:18676` |
+| `privacy.resistFingerprinting` | `defaultPref` false | false | `modules/libpref/init/StaticPrefList.yaml:18654` |
+| `privacy.resistFingerprinting.pbmode` | `defaultPref` false | false | `modules/libpref/init/StaticPrefList.yaml:18662` |
+
+Upstream turns Fingerprinting Protection on only in private windows; Glyph turns it on in all windows. Its default target set includes per-site canvas randomization (`toolkit/components/resistfingerprinting/RFPTargetsDefault.inc:8-9`). `privacy.fingerprintingProtection.overrides` (`modules/libpref/init/all.js:796`) is left empty, and Mozilla's remote webcompat overrides stay on so sites keep working. resistFingerprinting stays off until the Strict switch exists.
+
+## Privacy: Cookies
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `network.cookie.cookieBehavior` | `defaultPref` 5 (partition foreign, Total Cookie Protection) | 5 | `browser/app/profile/firefox.js:2701` (compiled default 0 at `StaticPrefList.yaml:15020`) |
+| `network.cookie.cookieBehavior.pbmode` | `defaultPref` 5 | 5 | `browser/app/profile/firefox.js:2704` (`StaticPrefList.yaml:15033`) |
+| `privacy.sanitize.sanitizeOnShutdown` | `defaultPref` false | false | `modules/libpref/init/StaticPrefList.yaml:18871` |
+
+All three are upstream defaults, pinned.
+
+## Privacy: DNS
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `network.trr.mode` | `defaultPref` 2 (DoH first, system DNS fallback) | 0 (off) | `modules/libpref/init/StaticPrefList.yaml:16456` |
+| `network.trr.uri` | `defaultPref` `https://dns.quad9.net/dns-query` | empty | `modules/libpref/init/all.js:3244` |
+| `network.trr.custom_uri` | `defaultPref` `https://dns.quad9.net/dns-query` | empty | `modules/libpref/init/all.js:3247` |
+| `network.trr.default_provider_uri` | `defaultPref` `https://dns.quad9.net/dns-query` | `https://mozilla.cloudflare-dns.com/dns-query` | `modules/libpref/init/StaticPrefList.yaml:16462` |
+
+`network.trr.mode` takes precedence over the DoH rollout's `doh-rollout.mode` whenever it is not 0 (`netwerk/dns/TRRServiceBase.cpp:128-143`), and a non-empty `network.trr.uri` takes precedence over the rollout URI and the default provider (`TRRServiceBase.cpp:98-111`). Quad9 is not in Firefox's built-in provider list, so the settings page shows it as a custom provider. `default_provider_uri` is set as well so that the "default" choice is also Quad9. The `DNSOverHTTPS` policy is not used because the user must be able to change the provider.
+
+The first-run provider choice is a later track.
+
+## Privacy: Default search and Background connections: search suggestions
+
+| Policy | Value | What it does | Verified at |
+|---|---|---|---|
+| `SearchEngines.Default` | `"DuckDuckGo"` | Sets the default engine once per change of the policy value; the user can pick another engine afterwards | Schema `policies-schema.json:3952` (available on release since Firefox 139); code `Policies.sys.mjs:3441-3443` |
+
+The engine name matches Firefox's built-in search configuration, where DuckDuckGo is available in every region and locale and has a suggestions URL (`services/settings/dumps/main/search-config-v2.json:757`, suggestions at `:770`).
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.search.suggest.enabled` | `defaultPref` true | true | `modules/libpref/init/all.js:3436` |
+| `browser.urlbar.suggest.searches` | `defaultPref` true | true | `browser/app/profile/firefox.js:500` |
+
+The `SearchSuggestEnabled` policy is not used because it locks both prefs (`Policies.sys.mjs:3519`), and the decision wants a user toggle. The first-run toggle itself is a later track.
+
+## Background connections: Keep
+
+Nothing is set; these are left at upstream defaults so they keep working.
+
+| Connection | Preference that keeps it on | Upstream | Verified at |
+|---|---|---|---|
+| Captive portal check | `network.captive-portal-service.enabled` | true | `browser/app/profile/firefox.js:1506`; URL `captivedetect.canonicalURL` at `modules/libpref/init/all.js:3263` |
+| CRLite | `security.remote_settings.crlite_filters.enabled` | true | `modules/libpref/init/all.js:58` |
+| Extension update checks | `extensions.update.enabled`, `extensions.update.autoUpdateDefault` | true, true | `browser/app/profile/firefox.js:236`, `:55` (pinned in `glyph.cfg`) |
+| Blocklists from Mozilla, uBlock Origin list updates | Remote settings and the extension's own fetches | on | Not changed |
+| Update checks to Glyph's feed | Updater | n/a | Later track |
+
+## Background connections: Location
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `geo.provider.network.url` | `defaultPref` empty | Google Location Service URL on macOS and Linux; not defined on Windows | `modules/libpref/init/all.js:3068` (inside `#if !defined(ANDROID) && !defined(XP_WIN)`) |
+
+The OS providers stay at upstream defaults: `geo.provider.ms-windows-location` (`all.js:3082`), `geo.provider.use_corelocation` (`all.js:3077`) and `geo.provider.use_geoclue` (`StaticPrefList.yaml:7394`), chosen in `toolkit/components/geolocation/GeolocationService.cpp:85-125`. With the network URL empty, the network provider refuses to send a request (`dom/system/NetworkGeolocationProvider.sys.mjs:484-490`), which also stops the GeoClue provider's network fallback on Linux (`dom/system/linux/GeoclueLocationProvider.cpp:14`). Sites still need permission first, which is Firefox's normal behaviour.
+
+## Background connections: Off (prefetch and speculative connections)
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `network.prefetch-next` | `defaultPref` false | true | `modules/libpref/init/all.js:1337` |
+| `network.dns.disablePrefetch` | `defaultPref` true | false | `modules/libpref/init/StaticPrefList.yaml:16119` |
+| `network.dns.disablePrefetchFromHTTPS` | `defaultPref` true | false | `modules/libpref/init/StaticPrefList.yaml:15946` |
+| `network.http.speculative-parallel-limit` | `defaultPref` 0 | 20 | `modules/libpref/init/all.js:1217` |
+| `browser.urlbar.speculativeConnect.enabled` | `defaultPref` false | true | `browser/app/profile/firefox.js:448` |
+| `browser.places.speculativeConnect.enabled` | `defaultPref` false | true | `browser/app/profile/firefox.js:1675` |
+| `network.preconnect` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:15842` |
+| `network.early-hints.preconnect.enabled` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:15874` |
+
+There is no `network.predictor.*` switch to set in 161: the only remaining predictor pref, `network.predictor.enable-hover-on-ssl`, is already false (`StaticPrefList.yaml:15585`). The `NetworkPrediction` policy is not used because it locks the DNS prefetch prefs (`Policies.sys.mjs:2585`), and "off" is a default, not a removal.
+
+Not fully off: the search bar and the new-tab search box call `speculativeConnect` without a pref gate (`browser/components/search/content/searchbar.js:618`, `browser/actors/ContentSearchParent.sys.mjs:504`). With `speculative-parallel-limit` at 0 no socket opens, but when ECH is on an HTTPS-record DNS query is still sent to the resolver first (`netwerk/protocol/http/nsHttpConnectionMgr.cpp:3853-3858`). Removing that needs a patch.
+
+## Background connections: Removed
+
+### Telemetry, studies, crash upload
+
+See [Telemetry](#privacy-telemetry), [Studies](#privacy-telemetry-studies) and [Crash reports](#privacy-telemetry-crash-reports).
+
+### Pocket
+
+Firefox 161 no longer ships Pocket's save button or `extensions.pocket.*` prefs (none appear in `browser/app/profile/firefox.js` or `modules/libpref/init/all.js`), and the `DisablePocket` policy is deprecated and does nothing (`browser/components/enterprisepolicies/content/aboutPolicies.js:446`; no handler in `Policies.sys.mjs`). What remains of Pocket is the new tab stories feed, formerly "Recommended by Pocket", which `FirefoxHome.Stories` locks off:
+
+| Policy | Value | Pref it sets (locked) | Upstream | Verified at |
+|---|---|---|---|---|
+| `FirefoxHome.Stories` | false | `browser.newtabpage.activity-stream.feeds.section.topstories` | true (`browser/extensions/newtab/lib/ActivityStream.sys.mjs:198`, `:1066`) | Schema `policies-schema.json:2347`; code `Policies.sys.mjs:2079-2084` |
+
+### Sponsored content
+
+| Setting | Value | Pref it sets (locked) | Upstream | Verified at |
+|---|---|---|---|---|
+| Policy `FirefoxHome.SponsoredTopSites` | false | `browser.newtabpage.activity-stream.showSponsoredTopSites` | true (`ActivityStream.sys.mjs:714`) | `Policies.sys.mjs:2058-2063` |
+| Policy `FirefoxHome.SponsoredStories` | false | `browser.newtabpage.activity-stream.showSponsored` | true (`ActivityStream.sys.mjs:699`) | `Policies.sys.mjs:2093-2098` |
+| (same policy, both sponsored keys locked) | | `browser.newtabpage.activity-stream.showSponsoredCheckboxes` locked false | true (`ActivityStream.sys.mjs:2531`) | `Policies.sys.mjs:2099-2113` |
+| `lockPref` | false | `browser.topsites.contile.enabled` (sponsored tiles service) | true | `browser/app/profile/firefox.js:1965` |
+
+### Firefox Suggest
+
+| Policy | Value | Pref it sets (locked) | Upstream | Verified at |
+|---|---|---|---|---|
+| `FirefoxSuggest.WebSuggestions` | false | `browser.urlbar.suggest.quicksuggest.all`; from Firefox 146 this turns Suggest off completely (schema note) | false, sticky; Suggest turns itself on by region | `firefox.js:584`; code `Policies.sys.mjs:2142-2146` |
+| `FirefoxSuggest.SponsoredSuggestions` | false | `browser.urlbar.suggest.quicksuggest.sponsored` | false, sticky | `firefox.js:596`; code `Policies.sys.mjs:2149-2153` |
+| `FirefoxSuggest.OnlineEnabled` | false | `browser.urlbar.quicksuggest.online.enabled` | true | `firefox.js:617`; code `Policies.sys.mjs:2156-2160` |
+
+Schema at `policies-schema.json:2465`. A policy is used instead of `glyph.cfg` because Firefox Suggest rewrites its own default-branch prefs at startup according to the user's region (`browser/components/urlbar/QuickSuggest.sys.mjs:104-111`, `:980-983`), which would override autoconfig defaults. The policy applies after Suggest's initialisation (`Policies.sys.mjs:2140`).
+
+`glyph.cfg` also sets `lockPref("browser.urlbar.quicksuggest.enabled", false)` (upstream false, `firefox.js:620`). Suggest's region rewrite (`QuickSuggest.sys.mjs:980-983`) writes the default branch, and Firefox ignores default-branch writes to a locked pref (`modules/libpref/Preferences.cpp:905-908`), so the component stays off and does not sync its data. Not yet confirmed in a running build; the compatibility-test track should read the pref back after startup.
+
+### Mozilla account
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `identity.fxaccounts.enabled` | `lockPref` false | true | `browser/app/profile/firefox.js:2565` |
+
+This is a preference, not the `DisableAccounts` or `DisableFirefoxAccounts` policy, because both policies also lock `browser.aboutwelcome.enabled` to false (`Policies.sys.mjs:1120-1128`, `:1268-1282`), which would block the first-run screen Glyph needs for its DNS and search-suggestion choices.
+
+### VPN and Relay promotions
+
+| Setting | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.vpn_promo.enabled` | `lockPref` false | true | `browser/app/profile/firefox.js:2825` |
+| `browser.promo.relay.enabled` | `lockPref` false | true | `browser/app/profile/firefox.js:2835` |
+| `browser.contentblocking.report.hide_vpn_banner` | `lockPref` true | false | `browser/app/profile/firefox.js:2837` |
+| `identity.fxaccounts.toolbar.pxiToolbarEnabled` (VPN, Relay and Monitor cards in the account menu) | `lockPref` false | true | `browser/app/profile/firefox.js:3225` |
+| `signon.firefoxRelay.feature` (Relay email masks in the password manager) | `lockPref` `"disabled"` | `"available"` | `browser/app/profile/firefox.js:3040` (values listed at `:3035-3039`) |
+| Policy `UserMessaging.MoreFromMozilla` false (locks `browser.preferences.moreFromMozilla`, upstream true at `firefox.js:1541`) | locked false | true | Schema `policies-schema.json:4331`; code `Policies.sys.mjs:3924-3929` |
+| Policy `IPProtectionAvailable` false (locks `browser.ipProtection.enabled`, the built-in VPN, upstream false at `firefox.js:3843` but switchable remotely) | locked false | false | Schema `policies-schema.json:2830`; code `Policies.sys.mjs:2456-2463` |
+
+## Usability: DRM
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `media.eme.enabled` | `defaultPref` false (never locked) | true on Windows and macOS, false on Linux | `modules/libpref/init/StaticPrefList.yaml:12775` |
+
+**How Firefox behaves with EME off.** When a page requests a DRM key system and `media.eme.enabled` is false, Gecko rejects the request and, *unless the pref is locked*, tells the browser with status `api-disabled` (`dom/media/eme/MediaKeySystemAccessManager.cpp:425-433`). The browser shows a notification bar ("You must enable DRM to play some audio or video on this page.", `browser/locales/en-US/browser/browser.ftl:1261`) with an "Enable DRM" button (`browser/actors/EncryptedMediaParent.sys.mjs:93-104`, `:142-148`). The button sets `media.eme.enabled` to true, also re-enables Widevine if it was disabled, and reloads the page (`EncryptedMediaParent.sys.mjs:16-27`). This is the behaviour Firefox already ships on Linux, where the pref's comment describes it (`StaticPrefList.yaml:12777-12783`). So "asks on the first site that needs it" needs no patch, provided:
+
+- `media.eme.enabled` is never locked, by autoconfig or by the `EncryptedMediaExtensions` policy with `Locked`;
+- the build keeps `MOZ_WIDEVINE_EME`, because `browser.eme.ui.enabled`, which gates the bar, is true only in that case (`browser/app/profile/firefox.js:242-246`, read at `EncryptedMediaParent.sys.mjs:13`).
+
+The choice is global once made: after the user enables DRM, other sites play without asking. A per-site prompt would need a patch.
+
+**GMP and Widevine download.** All `media.gmp-*` prefs are left at upstream defaults: `media.gmp-manager.url` (`modules/libpref/init/all.js:3460`), `media.gmp-provider.enabled` (`firefox.js:2698`), `media.gmp-widevinecdm.visible` and `.enabled` (`firefox.js:2631-2632`, inside `#ifdef MOZ_WIDEVINE_EME`). While EME is off, the install manager treats Widevine as hidden and does not download it (`toolkit/modules/GMPUtils.sys.mjs:32-38`). After the user clicks "Enable DRM", the next EME request reports `cdm-not-installed`, which triggers an immediate GMP check (`EncryptedMediaParent.sys.mjs:71-72`, `toolkit/mozapps/extensions/internal/GMPProvider.sys.mjs:636-637`), and the browser shows "installing" until Widevine arrives.
+
+## Usability: Extensions
+
+| Setting | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| Policy `ExtensionSettings` `{"*": {"installation_mode": "allowed"}}` | Installs allowed | Allowed | Schema `policies-schema.json:2111`; code `Policies.sys.mjs:1813`, `:1837-1840` |
+| `xpinstall.signatures.required` | `defaultPref` true | true on desktop | `browser/app/profile/firefox.js:77` (false in `all.js:3099`) |
+| `extensions.update.enabled` | `defaultPref` true | true | `browser/app/profile/firefox.js:236` |
+| `extensions.update.autoUpdateDefault` | `defaultPref` true | true | `browser/app/profile/firefox.js:55` |
+
+Requiring signatures means anything signed by addons.mozilla.org installs. The policy states the default explicitly and gives the uBlock Origin bundling track a place to add its own entry. `install_sources` is not set, so self-hosted extensions signed by Mozilla also install; restricting to addons.mozilla.org only would be a stricter reading of the decision.
+
+## Mozilla account and Sync
+
+Sync needs a Mozilla account; `identity.fxaccounts.enabled` locked false (see [Mozilla account](#mozilla-account)) removes both.
+
+## Needs a patch or later track
+
+| Decision | Why preferences cannot do it | What is needed |
+|---|---|---|
+| Philosophy: per-site shield that lowers or raises protection | New UI | A patch adding the shield to the site identity panel, built on Firefox's per-site exceptions (tracking protection allow list, `privacy.fingerprintingProtection.overrides` per site). |
+| Philosophy: Strict switch that adds resistFingerprinting | New UI | A patch adding a Strict switch that sets `privacy.resistFingerprinting` (and Firefox's Strict tracking protection category). |
+| Security: updates with Glyph's own key and feed | The update URL is not a preference since Firefox 70 (`browser/app/profile/firefox.js:164`); the signing key is compiled in. The current `build/mozconfig` also has `--disable-updater`. | Build config for the update URL and channel, Glyph's MAR signing certificates in the updater, and a feed server. The `AppUpdateURL` policy exists in the 161 schema but would only redirect the feed, not change the key. |
+| Privacy: crash reports stay local, with a button to copy one for a GitHub issue | The crash reporter client and `about:crashes` submit to the URL compiled into `application.ini` (`build/application.ini.in:50`). | Build with an empty `MOZ_CRASHREPORTER_URL` or patch out submission in the client and in `about:crashes`, then add the copy button. Note that `build/mozconfig` currently has `--disable-crashreporter`, which stops crash dumps being written at all; that would conflict with "crash reports stay local". |
+| Privacy: DNS provider chosen at first run | First-run UI | A first-run page that sets `network.trr.uri` / `network.trr.custom_uri`. Quad9 is the default until then. |
+| Background connections: search suggestions first-run toggle | First-run UI | A first-run page that sets `browser.search.suggest.enabled`. |
+| Background connections: OpenH264 only when a site first needs it | Firefox downloads OpenH264 in an idle task after every startup check (`browser/components/BrowserGlue.sys.mjs:1218-1226`), whether or not a site needs it. Setting `media.gmp-gmpopenh264.enabled` (`firefox.js:2654`) to false would stop WebRTC H.264 entirely. | A patch that skips OpenH264 in the startup check and installs it on the first H.264 WebRTC request. |
+| Background connections: push connects only once a site has permission | Push connects to `dom.push.serverURL` (`modules/libpref/init/all.js:3185`) at startup, also to receive Remote Settings broadcasts (`dom/push/PushService.sys.mjs:262-274`). `dom.push.connection.enabled` (`all.js:3202`) would turn push off entirely. | A patch that opens the push connection only when a push subscription or a granted notification permission exists. Remote Settings then falls back to polling, which still keeps CRLite and blocklists updated. |
+| Privacy: uBlock Origin, bundled | An extension has to be shipped in the package. | The extension-bundling track: the pinned XPI in the package, plus an `ExtensionSettings` entry so it can't be removed. |
+| Security: uBlock Origin's lists instead of Safe Browsing | uBlock Origin's own settings, not Firefox prefs. | The same track: turn on the malware and phishing lists through uBlock Origin's managed storage (the `3rdparty` policy). |
+| Not decided: region lookup | Firefox asks `location.services.mozilla.com` for the user's region on first run when none is stored (`toolkit/modules/Region.sys.mjs:189-194`) and on a timer (`browser.region.update.enabled`, `all.js:3092`; URL `browser.region.network.url`, `all.js:3087`). It drives the default search engine and Suggest by region. DECISIONS.md doesn't cover it. | Owner decision: keep it, or set `browser.region.update.enabled` false and `browser.region.network.url` empty. |
+| Default search: DuckDuckGo | Works as a policy. DuckDuckGo receives Firefox's partner code `ffab` from the built-in search configuration (`search-config-v2.json:757-768`). | Decide whether Glyph should send Firefox's partner code; changing it needs a search configuration patch. |
+
+## How the files get installed (later track)
+
+The wiring belongs to the build track; this section only records how Firefox 161 loads the files.
+
+**Autoconfig (`glyph.cfg`).**
+
+1. Ship a defaults file in `defaults/pref/` of the installation (for example `defaults/pref/autoconfig.js`) containing:
+
+   ```js
+   pref("general.config.filename", "glyph.cfg");
+   pref("general.config.obscure_value", 0);
+   ```
+
+2. Ship `glyph.cfg` in the installation directory (the GRE directory, next to the executable; on macOS, `Contents/Resources`).
+
+Firefox reads `general.config.filename` from the default branch (`extensions/pref/autoconfig/src/nsReadConfig.cpp:158`) and clears any user value first, so a profile cannot redirect it (`nsReadConfig.cpp:131-135`, `:165-167`). It loads the file from the GRE directory (`nsReadConfig.cpp:252`). `general.config.obscure_value` defaults to 13 (`modules/libpref/init/all.js:69`), which would make Firefox subtract 13 from every byte (`nsReadConfig.cpp:297-299`), so it must be set to 0 for a plain-text file. The first line of the file is skipped (`nsReadConfig.cpp:203` passes `isEncoded` = true, used as `skipFirstLine` in `extensions/pref/autoconfig/src/nsJSConfigTriggers.cpp:96`), which is why `glyph.cfg` starts with a comment. On the beta and release update channels the file runs in a sandbox that offers only the preference functions (`nsReadConfig.cpp:152-156`); `glyph.cfg` uses only `defaultPref` and `lockPref`, so it works either way.
+
+**Policies (`policies.json`).** Ship it as `distribution/policies.json` in the installation directory (`XREAppDist`, read at `toolkit/components/enterprisepolicies/EnterprisePoliciesParent.sys.mjs:797-799`). On Linux builds with system policies enabled, `/etc/<app>/policies/policies.json` takes precedence (`EnterprisePoliciesParent.sys.mjs:778-786`).
+
+When any policy is active, Firefox's settings page shows the "Your browser is being managed by your organization" notice (`browser/components/preferences/preferences.js:1202-1207`). Removing that notice for Glyph would need a small patch.

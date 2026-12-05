@@ -26,13 +26,34 @@ concurrency:
 
 permissions:
   contents: read
+  # Lets the job delete its own superseded compiler-cache entries, so repeat
+  # runs don't fill the repository's 10 GB cache allowance with copies.
+  actions: write
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    env:
+      # Compiler cache (sccache, enabled in build/mozconfig). The cache lives on
+      # local disk and moves between runs with actions/cache as one archive:
+      # sccache's GitHub Actions backend stores one cache entry per object
+      # file, and a Firefox build makes thousands, past the repository's limit
+      # of 200 cache uploads a minute. SCCACHE_DIR itself is set in the
+      # "Prepare cache keys" step because it needs $HOME.
+      # 3G keeps main's entry, the toolchain cache (~1.6 GB) and a couple of
+      # pull-request entries under the repository's 10 GB cache limit, so a
+      # pull request's save doesn't evict main's.
+      SCCACHE_CACHE_SIZE: 3G
+      # Mach only stops the sccache server in Mozilla's automation. Keep it
+      # running so the stats step after the build can read its counters.
+      SCCACHE_IDLE_TIMEOUT: "0"
     steps:
+      # No token left on disk: this job has actions: write, and later steps run
+      # downloaded code (bootstrap toolchains, crates' build scripts).
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Free disk space
         run: |
@@ -57,11 +78,35 @@ jobs:
           sudo swapon /swapfile-build
           free -h
 
+      - name: Prepare cache keys
+        id: keys
+        run: |
+          echo "version=$(tr -d '[:space:]' < version)" >> "$GITHUB_OUTPUT"
+          echo "home=$HOME" >> "$GITHUB_OUTPUT"
+          echo "SCCACHE_DIR=$HOME/.cache/sccache" >> "$GITHUB_ENV"
+
       - name: Fetch and verify Firefox source
         run: |
           start=$(date +%s)
           bash scripts/fetch.sh
           echo "FETCH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # Toolchains mach bootstrap downloads (clang, sysroot, cbindgen, node,
+      # sccache...). Firefox pins them per release, so the key is the Firefox
+      # version. Bootstrap still runs every time and replaces anything that
+      # doesn't match the pinned toolchain, so a stale restore can't change
+      # the build. Rust comes from rustup (~/.rustup) and is not cached.
+      - name: Restore Firefox toolchains
+        id: mozbuild-cache
+        uses: actions/cache/restore@v6
+        with:
+          key: mozbuild-linux-x64-${{ steps.keys.outputs.version }}
+          restore-keys: mozbuild-linux-x64-
+          path: |
+            ${{ steps.keys.outputs.home }}/.mozbuild
+            !${{ steps.keys.outputs.home }}/.mozbuild/toolchains
+            !${{ steps.keys.outputs.home }}/.mozbuild/srcdirs
+            !${{ steps.keys.outputs.home }}/.mozbuild/machrc
 
       - name: Turn off mach's own build telemetry
         run: |
@@ -69,13 +114,34 @@ jobs:
           printf '[build]\ntelemetry = false\n' > ~/.mozbuild/machrc
 
       - name: Bootstrap toolchains
+        id: bootstrap
         working-directory: firefox-src
         run: |
           start=$(date +%s)
           ./mach --no-interactive bootstrap --application-choice browser
           echo "BOOTSTRAP_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
 
+      # sccache keys every result on the compiler, its flags and the exact
+      # source and header contents, so entries from an older Firefox version or
+      # an older Glyph change are only reused where nothing differs. Each run
+      # saves under a new key. The key includes a hash of build/mozconfig, so
+      # after a flag change (which makes every entry miss) a pull request
+      # restores main's fresh entry rather than its own stale one. Each prefix
+      # restores the newest entry this ref can see: its own, then the base
+      # branch's. There is no bare fallback, so a Firefox version bump starts
+      # a fresh cache and the size stays bounded.
+      - name: Restore compiler cache
+        id: sccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          key: sccache-linux-x64-${{ steps.keys.outputs.version }}-${{ hashFiles('build/mozconfig') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            sccache-linux-x64-${{ steps.keys.outputs.version }}-${{ hashFiles('build/mozconfig') }}-
+            sccache-linux-x64-${{ steps.keys.outputs.version }}-
+          path: ${{ steps.keys.outputs.home }}/.cache/sccache
+
       - name: Build
+        id: build
         working-directory: firefox-src
         env:
           MOZCONFIG: ${{ github.workspace }}/build/mozconfig
@@ -83,6 +149,76 @@ jobs:
           start=$(date +%s)
           ./mach build
           echo "BUILD_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Compiler cache statistics
+        id: sccache-stats
+        if: always() && steps.build.outcome != 'skipped'
+        run: |
+          sccache="$HOME/.mozbuild/sccache/sccache"
+          "$sccache" --version
+          stats="$("$sccache" --show-stats)"
+          echo "$stats"
+          rate="$(awk '/^Cache hits rate[[:space:]]+[0-9.]+ %/ {print $4 " %"; exit}' <<<"$stats")"
+          misses="$(awk '/^Cache misses[[:space:]]+[0-9]+/ {print $3; exit}' <<<"$stats")"
+          hits="$(awk '/^Cache hits[[:space:]]+[0-9]+/ {print $3; exit}' <<<"$stats")"
+          {
+            echo "SCCACHE_HIT_RATE=${rate:-n/a}"
+            echo "SCCACHE_HITS=${hits:-0}"
+            echo "SCCACHE_MISSES=${misses:-0}"
+          } >> "$GITHUB_ENV"
+          echo "misses=${misses:-0}" >> "$GITHUB_OUTPUT"
+          # Stop the server so every result is on disk before the cache is saved.
+          "$sccache" --stop-server > /dev/null || true
+
+      # Saved even when a later step fails: sccache only stores results of
+      # compiles that succeeded, and a partial cache still speeds up the retry.
+      # configure's test compiles always miss (about 60 even on a warm build),
+      # so main saves whenever anything new compiled, but a pull request saves
+      # only when it compiled a lot that main's cache lacks (more than 300
+      # misses). That keeps the number of full-size copies down.
+      - name: Save compiler cache
+        id: sccache-save
+        if: >-
+          always() && steps.sccache-stats.outputs.misses != '' &&
+          (github.event_name == 'pull_request'
+            && fromJSON(steps.sccache-stats.outputs.misses) > 300
+            || github.event_name != 'pull_request'
+            && steps.sccache-stats.outputs.misses != '0')
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ steps.sccache-restore.outputs.cache-primary-key }}
+          path: ${{ steps.keys.outputs.home }}/.cache/sccache
+
+      # Each saved entry holds the whole cache, so older entries from this same
+      # ref are now redundant. Entries of the base branch are left alone.
+      # Pull requests from forks get a read-only token; that only skips this.
+      - name: Delete superseded compiler caches
+        if: always() && steps.sccache-save.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEW_KEY: ${{ steps.sccache-restore.outputs.cache-primary-key }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key sccache-linux-x64- --limit 100 \
+            --json id,key --jq '.[] | select(.key != env.NEW_KEY) | .id' |
+            while read -r id; do
+              echo "Deleting cache entry $id"
+              gh cache delete "$id"
+            done
+
+      # Saved from main only: a pull request (a version bump, say) would
+      # otherwise leave its own 1.6 GB copy that nothing deletes.
+      - name: Save Firefox toolchains
+        if: always() && github.event_name != 'pull_request' && steps.bootstrap.outcome == 'success' && steps.mozbuild-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ steps.mozbuild-cache.outputs.cache-primary-key }}
+          path: |
+            ${{ steps.keys.outputs.home }}/.mozbuild
+            !${{ steps.keys.outputs.home }}/.mozbuild/toolchains
+            !${{ steps.keys.outputs.home }}/.mozbuild/srcdirs
+            !${{ steps.keys.outputs.home }}/.mozbuild/machrc
 
       - name: Package
         working-directory: firefox-src
@@ -106,6 +242,9 @@ jobs:
 
       - name: Record measurements
         if: always()
+        env:
+          SCCACHE_MATCHED: ${{ steps.sccache-restore.outputs.cache-matched-key }}
+          MOZBUILD_MATCHED: ${{ steps.mozbuild-cache.outputs.cache-matched-key }}
         run: |
           {
             echo "## S1 measurements"
@@ -120,6 +259,10 @@ jobs:
             echo "| Disk free at end | $(df -h / | awk 'NR==2 {print $4}') |"
             echo "| Object directory | $(du -sh firefox-src/obj-glyph 2>/dev/null | cut -f1) |"
             echo "| ~/.mozbuild | $(du -sh ~/.mozbuild 2>/dev/null | cut -f1) |"
+            echo "| Compiler cache hit rate | ${SCCACHE_HIT_RATE:-n/a} (${SCCACHE_HITS:-0} hits, ${SCCACHE_MISSES:-0} misses) |"
+            echo "| Compiler cache restored from | ${SCCACHE_MATCHED:-nothing (cold)} |"
+            echo "| Compiler cache size | $(du -sh "$SCCACHE_DIR" 2>/dev/null | cut -f1) |"
+            echo "| Toolchain cache | ${MOZBUILD_MATCHED:-miss} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build
