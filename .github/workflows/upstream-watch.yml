@@ -98,7 +98,9 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: $/.github/workflows/upstream-trial.yml
+    # zizmor prefers GitHub's newer "$/..." form, but the pinned actionlint
+    # rejects it; keep "./..." until actionlint accepts "$/".
+    uses: ./.github/workflows/upstream-trial.yml # zizmor: ignore[self-repository]
     with:
       version: ${{ needs.watch.outputs.latest }}
       issue: ${{ needs.watch.outputs.issue }}
