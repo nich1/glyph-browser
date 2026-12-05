@@ -33,6 +33,19 @@ procedure for the step you are on: `task` to take an issue, `verify` before a
 pull request, `open-pr` to open one, `handoff` when you stop part way,
 `papercut` when something gets in your way.
 
+## Adding a feature
+
+Add files; don't edit the middle of shared ones, so parallel work merges
+cleanly:
+
+- a stage `scripts/apply.d/<NN>-<feature>.sh` for what the build installs
+  (contract in the header of `scripts/apply.sh`);
+- a module `scripts/checks/<feature>.py` for what `scripts/check-package.py`
+  checks in the package (contract in its docstring);
+- a row per new path in `docs/map.md`.
+
+Details: [docs/BUILDING.md](docs/BUILDING.md), "Adding a build step".
+
 ## Commands
 
 | Command | What it does |

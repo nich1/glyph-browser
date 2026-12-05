@@ -10,11 +10,11 @@ Glyph's own branding and patches come in milestone M1 (`docs/PLAN.md`).
 | Step | Command | What happens |
 |---|---|---|
 | 1. Fetch | `bash scripts/fetch.sh` | Downloads `firefox-<version>.source.tar.xz` and its `.asc` for the version in `version` from archive.mozilla.org into `downloads/`. Imports `keys/mozilla-software-releases.asc` into a throwaway keyring, checks the key's fingerprint, then checks the signature. Only then deletes `firefox-src/` and unpacks the source into it |
-| 2. Apply | `bash scripts/apply.sh` | Applies every `patches/**/*.patch` with `git apply -p1`, in byte-wise sorted path order. Installs `settings/glyph.cfg` and `settings/policies.json` (each only if present) through a generated `firefox-src/glyph/moz.build`, a `DIRS += ["glyph"]` block appended to `firefox-src/moz.build`, and a short block of entries in `browser/installer/package-manifest.in` |
+| 2. Apply | `bash scripts/apply.sh` | Runs the stages in `scripts/apply.d/` in name order: applies every `patches/**/*.patch` with `git apply -p1` in byte-wise sorted path order and runs `scripts/apply-fixups.py`, installs `branding/glyph/`, installs `settings/glyph.cfg` and `settings/policies.json` (each only if present), and downloads, verifies and installs the extensions pinned in `extensions/extensions.json`. Files for the package go through a generated `firefox-src/glyph/moz.build`, a `DIRS += ["glyph"]` block appended to `firefox-src/moz.build`, and a short block of entries in `browser/installer/package-manifest.in` |
 | 3. Toolchains | `./mach --no-interactive bootstrap --application-choice browser` | Mozilla's pinned clang, sysroot, cbindgen, node, sccache and so on, into `~/.mozbuild` |
 | 4. Build | `MOZCONFIG=<abs path>/build/mozconfig ./mach build` | Compiles with the options in `build/mozconfig` into `firefox-src/obj-glyph/` |
 | 5. Package | `MOZCONFIG=<abs path>/build/mozconfig ./mach package` | Writes `obj-glyph/dist/firefox-*.tar.*` |
-| 6. Check | `python3 ../scripts/check-package.py obj-glyph/dist/firefox-*.tar.* --run` | Confirms `glyph.cfg`, `defaults/pref/glyph-autoconfig.js` (inside `omni.ja`) and `distribution/policies.json` are in the package, then starts the browser headless and reads back every `lockPref` and policy |
+| 6. Check | `python3 ../scripts/check-package.py obj-glyph/dist/firefox-*.tar.* --run` | Runs the checks in `scripts/checks/`: the branding, settings, extensions and telemetry removal are in the package, then starts the browser headless and reads back every `lockPref`, policy, extension state and telemetry switch |
 
 Steps 3 to 6 run inside `firefox-src/`. There are no patches on `main` yet,
 so step 2 currently only installs the settings.
@@ -70,9 +70,31 @@ Notes:
   object directory lives inside it (`MOZ_OBJDIR=@TOPSRCDIR@/obj-glyph`). Re-
   fetching therefore throws away the object directory; the next build starts
   from scratch, helped only by sccache. The tarball in `downloads/` is reused.
-- `scripts/apply.sh` is safe to re-run with the same patches, settings and
-  `apply.sh` (it does nothing). After changing any of them, run
-  `bash scripts/fetch.sh` again for a clean tree first.
+- `scripts/apply.sh` is safe to re-run with the same inputs (it does
+  nothing): the driver, every stage in `scripts/apply.d/` and every file a
+  stage declares in its `stage_inputs` (patches, `scripts/apply-fixups.py`,
+  `scripts/fetch-extensions.py`, branding, settings, extension pins, `version`).
+  After changing any of them, run `bash scripts/fetch.sh` again for a clean
+  tree first.
+
+## Adding a build step
+
+`scripts/apply.sh` is a driver; each feature is a stage file in
+`scripts/apply.d/` (`10-patches.sh`, `20-fixups.sh`, `30-branding.sh`,
+`40-settings.sh`, `50-extensions.sh`), run in name order. To add one, add a
+file with a free number; do not edit the driver or another stage. A stage
+defines `stage_inputs` (prints every repository file it reads, for the
+repeat-run fingerprint; it calls `uses PATH` before reading one, which fails
+if the path was not declared), optionally `stage_prepare` (runs before any
+stage changes `firefox-src/`: downloads, validation) and `stage_apply`. To
+ship a file in the package it calls `install_glyph_file DEST [SOURCE]`, which
+adds the `glyph/moz.build` and packaging-manifest lines for it. The contract
+and the helpers are in the header of `scripts/apply.sh`.
+
+`scripts/check-package.py` works the same way: each feature's checks are a
+module in `scripts/checks/` with `static_checks`, and optionally `READ_BACK`
+(JavaScript run in the browser), `read_back_args` and `runtime_checks`. The
+contract is in the core's docstring.
 
 ## Windows and macOS
 

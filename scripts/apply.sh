@@ -3,48 +3,57 @@
 #
 #   scripts/apply.sh
 #
-# 1. Applies every patches/**/*.patch, in byte-wise sorted order of its path
-#    (so patches/branding/ before patches/privacy/ before patches/ui/, and
-#    within a folder by file name: prefix names with 010-, 020-... when order
-#    matters). Patches are -p1 diffs against the Firefox source root, as made
-#    by `git diff` or `diff -ru a/ b/`. The first patch that does not apply
-#    stops the script with its name. Then scripts/apply-fixups.py repairs
-#    what the patches leave inconsistent (cargo checksums of patched vendored
-#    crates) and makes every Glean ping obey the data-collection switch.
+# This file is only the driver. The work is done by the stages in
+# scripts/apply.d/, one file per feature, run in byte-wise sorted order of
+# their names (10-patches.sh before 20-fixups.sh before 30-branding.sh ...).
+# Each stage's header says what it does. A new feature adds a stage file; it
+# does not edit this driver or another stage.
 #
-# 2. Copies the branding directory branding/glyph/ to browser/branding/glyph/,
-#    where build/mozconfig's --with-branding points. Two macOS files can only
-#    be made on a Mac (Assets.car, dsstore); while branding/glyph/ has none,
-#    Firefox's unofficial ones (browser/branding/unofficial/) are used.
+# A stage is a bash file the driver sources. It defines:
 #
-# 3. Installs settings/glyph.cfg and settings/policies.json, each only if it
-#    exists, so that `./mach package` ships them where Firefox reads them on
-#    Linux, Windows and macOS:
+#   stage_inputs    required. Prints, one per line, every repository file the
+#                   stage reads (paths relative to the repository root). They
+#                   go into the repeat-run fingerprint. Before reading one, the
+#                   stage calls `uses PATH...`, which stops the run if PATH (or
+#                   a file under it, for a directory) was not declared.
+#   stage_prepare   optional. Runs before any stage changes firefox-src/: for
+#                   downloads and checks that must not leave a half-changed
+#                   tree when they fail.
+#   stage_apply     optional. Changes firefox-src/.
 #
-#      glyph.cfg                          next to the executable (the GRE dir;
-#                                         Contents/Resources on macOS)
-#      defaults/pref/glyph-autoconfig.js  points autoconfig at glyph.cfg; the
-#                                         packager puts it inside omni.ja
-#      distribution/policies.json         enterprise policies
+# Phases: every stage's stage_inputs, then the repeat-run check, then every
+# stage_prepare, then every stage_apply, then the driver's finish (below).
+# Stages share the driver's shell: prefix any global a stage sets with its
+# feature name. The driver gives them:
 #
-#    The files go into a new firefox-src/glyph/ directory whose moz.build
-#    copies them into dist/bin, and three lines are added to
-#    browser/installer/package-manifest.in so the packager includes them.
-#    Stock Firefox only packages distribution/ in Mozilla's own builds
-#    (#if defined(BUILT_BY_MOZILLA)), and the packager fails on a manifest
-#    line whose file is missing, so lines are added only for files present.
+#   $root, $src             the repository and firefox-src/ (absolute)
+#   die MSG                 print "apply.sh: MSG" and stop
+#   need_python REASON      set $python to a working python3 or python
+#   list_files DIR [GLOB]   the files under DIR (matching GLOB), sorted
+#   uses PATH...            assert PATH is among the stage's declared inputs
+#   install_glyph_file DEST [SOURCE]
+#                           ship a file in the package at DEST (relative to
+#                           the installation directory, e.g.
+#                           distribution/policies.json): copies SOURCE, or
+#                           stdin, into firefox-src/glyph/ and adds its
+#                           moz.build and packaging-manifest lines
+#   add_final_target_file DIR NAME, add_manifest_line LINE
+#                           the two halves of install_glyph_file
+#   add_summary TEXT        a phrase for the closing "Applied ..." line
 #
-# 4. If extensions/extensions.json exists, runs scripts/fetch-extensions.py to
-#    download each pinned extension into downloads/extensions/ and verify its
-#    size and SHA-256 (any mismatch stops the script), then installs each one
-#    the same way as
+# Files shipped through install_glyph_file go into a new firefox-src/glyph/
+# directory whose generated moz.build copies them into dist/bin; the driver
+# adds `DIRS += ["glyph"]` to firefox-src/moz.build and the manifest lines to
+# browser/installer/package-manifest.in, after the anchor line below, so the
+# packager includes them. Stock Firefox only packages distribution/ in
+# Mozilla's own builds (#if defined(BUILT_BY_MOZILLA)), and the packager fails
+# on a manifest line whose file is missing, so stages add only files present.
 #
-#      distribution/extensions/<id>.xpi   Firefox copies it into every new
-#                                         profile at first launch
+# Re-running on a tree this script already finished with the same driver,
+# stages and inputs does nothing. Anything else on an already-touched tree is
+# an error: run scripts/fetch.sh again for a clean tree.
 #
-# Re-running on a tree this script already finished with the same patches,
-# branding, settings and extension pins does nothing. Anything else on an
-# already-touched tree is an error: run scripts/fetch.sh again for a clean tree.
+# Portable to bash 3.2 and BSD tools: macOS CI runs it.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,64 +62,94 @@ cd "$root"
 src="$root/firefox-src"
 done_marker="$src/.glyph-applied"
 busy_marker="$src/.glyph-applying"
+stage_dir="scripts/apply.d"
 
 die() {
   echo "apply.sh: $*" >&2
   exit 1
 }
 
+# A Python that really runs. On Windows, python3 can be a Store placeholder.
+python=""
+need_python() {
+  [[ -n "$python" ]] && return 0
+  local candidate
+  for candidate in python3 python; do
+    if command -v "$candidate" > /dev/null 2>&1 && "$candidate" -c 'import sys' > /dev/null 2>&1; then
+      python="$candidate"
+      return 0
+    fi
+  done
+  die "$1 needs python3, and no working python3 or python was found."
+}
+
+# The files under $1 (optionally only names matching $2), one per line, in
+# byte-wise sorted order. Nothing if $1 does not exist.
+list_files() {
+  [[ -d "$1" ]] || return 0
+  find "$1" -type f -name "${2:-*}" -print0 | LC_ALL=C sort -z | tr '\0' '\n'
+}
+
 if [[ ! -f "$src/mach" ]]; then
   die "no Firefox source in firefox-src/. Run scripts/fetch.sh first."
 fi
 
-# The patches, in the order they are applied.
-patches=()
-if [[ -d patches ]]; then
-  while IFS= read -r -d '' p; do
-    patches+=("$p")
-  done < <(find patches -type f -name '*.patch' -print0 | LC_ALL=C sort -z)
-fi
+stages=()
+while IFS= read -r f; do
+  [[ -n "$f" ]] && stages+=("$f")
+done < <(list_files "$stage_dir" '*.sh')
+((${#stages[@]})) || die "no stages in $stage_dir/."
 
-settings=()
-for f in settings/glyph.cfg settings/policies.json; do
-  [[ -f "$f" ]] && settings+=("$f")
+# Sources stage $1 fresh, so it can only define its own stage_* functions.
+current_stage=""
+load_stage() {
+  unset -f stage_inputs stage_prepare stage_apply 2> /dev/null || true
+  current_stage="$1"
+  # shellcheck source=/dev/null
+  . "$root/$1"
+  declare -F stage_inputs > /dev/null || die "$1 defines no stage_inputs function."
+}
+
+# --- Inputs --------------------------------------------------------------------
+
+# "stage<TAB>input" lines, for `uses`.
+tab=$'\t'
+nl=$'\n'
+declared=""
+inputs=(scripts/apply.sh)
+for stage in "${stages[@]}"; do
+  load_stage "$stage"
+  inputs+=("$stage")
+  stage_out="$(stage_inputs)" || die "$stage: stage_inputs failed."
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    [[ -f "$f" ]] || die "$stage declares $f as an input, but it is not a file."
+    inputs+=("$f")
+    declared="$declared$stage$tab$f$nl"
+  done <<<"$stage_out"
 done
 
-branding=()
-if [[ -d branding/glyph ]]; then
-  while IFS= read -r -d '' f; do
-    branding+=("$f")
-  done < <(find branding/glyph -type f -print0 | LC_ALL=C sort -z)
-fi
-# Mac-only branding files taken from Firefox's unofficial branding when
-# branding/glyph/ doesn't have them.
-mac_fallbacks=(Assets.car dsstore)
-# Extensions to bundle, pinned by extensions/extensions.json.
-extension_ids=()
-pins=()
-if [[ -f extensions/extensions.json ]]; then
-  pins=(extensions/extensions.json)
-  python=""
-  for candidate in python3 python; do
-    if command -v "$candidate" > /dev/null 2>&1 && "$candidate" -c 'import sys' > /dev/null 2>&1; then
-      python="$candidate"
-      break
+# Stops the run unless every file at the given paths was declared by the
+# current stage's stage_inputs.
+uses() {
+  local p f
+  for p in "$@"; do
+    if [[ -d "$p" ]]; then
+      while IFS= read -r f; do
+        [[ -n "$f" ]] && uses "$f"
+      done < <(list_files "$p")
+    elif ! grep -qxF "$current_stage$tab$p" <<<"$declared"; then
+      die "$current_stage reads $p but its stage_inputs does not list it, so a change to it would go unnoticed on a re-run."
     fi
   done
-  [[ -n "$python" ]] || die "extensions/extensions.json needs python3 to run scripts/fetch-extensions.py."
-  ids="$("$python" scripts/fetch-extensions.py --ids | tr -d '\r')" \
-    || die "extensions/extensions.json is not valid."
-  while IFS= read -r id; do
-    [[ -n "$id" ]] && extension_ids+=("$id")
-  done <<<"$ids"
-fi
+}
 
 # Identifies exactly what this run would apply, to recognise a repeat run.
 sha256() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi
 }
 fingerprint="$(
-  for f in scripts/apply.sh scripts/apply-fixups.py scripts/fetch-extensions.py            ${patches[@]+"${patches[@]}"} ${branding[@]+"${branding[@]}"}            ${settings[@]+"${settings[@]}"} ${pins[@]+"${pins[@]}"}; do
+  printf '%s\n' "${inputs[@]}" | LC_ALL=C sort -u | while IFS= read -r f; do
     printf '%s\n' "$f"
     sha256 < "$f"
   done | sha256 | cut -d' ' -f1
@@ -129,91 +168,34 @@ if [[ -f "$done_marker" ]]; then
 Run scripts/fetch.sh for a clean tree, then scripts/apply.sh again."
 fi
 
-# Download and verify the extensions before touching the tree, so a failed
-# download leaves firefox-src/ as it was.
-if ((${#extension_ids[@]})); then
-  "$python" scripts/fetch-extensions.py \
-    || die "could not download and verify the extensions pinned in extensions/extensions.json."
-fi
+# --- Prepare: nothing in firefox-src/ changes yet ------------------------------
+
+for stage in "${stages[@]}"; do
+  load_stage "$stage"
+  if declare -F stage_prepare > /dev/null; then stage_prepare; fi
+done
 
 touch "$busy_marker"
 
-# --- 1. Patches -------------------------------------------------------------
+# --- Shared outputs: firefox-src/glyph/ and the packaging manifest -------------
 
-# git apply is all-or-nothing per patch: a patch that fails changes no file.
-# firefox-src/ sits inside Glyph's own checkout. The ceiling stops git from
-# finding that repository, so git apply treats firefox-src/ as a plain
-# directory: it doesn't read the checkout's git settings, and error messages
-# name paths relative to the Firefox source root, as they appear in the patch.
-export GIT_CEILING_DIRECTORIES="$root"
+manifest="$src/browser/installer/package-manifest.in"
+# Glyph's lines go in the "[Default Preferences]" block, after this line.
+anchor='@RESPATH@/browser/defaults/settings'
+glyph_started=""
+manifest_lines=()
+summary=()
 
-if ((${#patches[@]} == 0)); then
-  echo "No patches in patches/."
-fi
-n=0
-for p in ${patches[@]+"${patches[@]}"}; do
-  n=$((n + 1))
-  echo "Applying [$n/${#patches[@]}] $p"
-  # core.autocrlf=false: Git for Windows (and GitHub's Windows runners) set
-  # autocrlf=true system-wide, which would rewrite patched files with CRLF.
-  if ! out="$(cd "$src" && git -c core.autocrlf=false apply --check -p1 "$root/$p" 2>&1)" \
-     || ! out="$(cd "$src" && git -c core.autocrlf=false apply -p1 "$root/$p" 2>&1)"; then
-    {
-      echo ""
-      echo "apply.sh: FAILED to apply $p"
-      echo "$out" | sed 's/^/  /'
-      echo ""
-      echo "Nothing from this patch was applied. Patches applied before it: $((n - 1))."
-      echo "Fix or refresh $p against Firefox $(tr -d '[:space:]' < version), then run"
-      echo "scripts/fetch.sh and scripts/apply.sh again."
-      echo "(If the error mentions whitespace, check the patch has LF line endings.)"
-    } >&2
-    exit 1
-  fi
-done
-
-# Fix-ups that follow the patches (see scripts/apply-fixups.py).
-py=python3
-"$py" -c 'import sys' > /dev/null 2>&1 || py=python
-"$py" scripts/apply-fixups.py "$src" ${patches[@]+"${patches[@]}"} \
-  || die "scripts/apply-fixups.py failed; firefox-src/ is partly patched.
-Run scripts/fetch.sh for a clean tree, then scripts/apply.sh again."
-
-# --- 2. Branding --------------------------------------------------------------
-
-if ((${#branding[@]} == 0)); then
-  echo "No branding/glyph/; installing no branding."
-else
-  dest="$src/browser/branding/glyph"
-  if [[ -e "$dest" ]]; then
-    die "browser/branding/glyph/ already exists in firefox-src/. Run scripts/fetch.sh for a clean tree."
-  fi
-  cp -R branding/glyph "$dest"
-  for f in "${mac_fallbacks[@]}"; do
-    if [[ ! -e "$dest/$f" ]]; then
-      fallback="$src/browser/branding/unofficial/$f"
-      [[ -f "$fallback" ]] || die "branding/glyph/ has no $f, and Firefox's browser/branding/unofficial/$f is missing too."
-      cp "$fallback" "$dest/$f"
-      echo "branding/glyph/ has no $f; using Firefox's unofficial one."
-    fi
-  done
-  echo "Installed branding/glyph/ as browser/branding/glyph/ (${#branding[@]} files)"
-fi
-
-# --- 3. Settings --------------------------------------------------------------
-
-if ((${#settings[@]} == 0 && ${#extension_ids[@]} == 0)); then
-  echo "No settings/glyph.cfg, settings/policies.json or extensions/extensions.json; installing no settings."
-else
-  manifest="$src/browser/installer/package-manifest.in"
-  # Glyph's lines go in the "[Default Preferences]" block, after this line.
-  anchor='@RESPATH@/browser/defaults/settings'
+# Checks the anchor and creates firefox-src/glyph/ with its moz.build header,
+# the first time a stage ships a file.
+start_glyph_dir() {
+  [[ -n "$glyph_started" ]] && return 0
+  local count
   count="$(grep -cxF "$anchor" "$manifest" || true)"
   if [[ "$count" != 1 ]]; then
     die "expected the line '$anchor' once in browser/installer/package-manifest.in, found it $count times.
 Firefox's packaging manifest changed: update the anchor in scripts/apply.sh."
   fi
-
   mkdir "$src/glyph"
   manifest_lines=("; Glyph settings, installed by Glyph's scripts/apply.sh (see glyph/moz.build).")
   {
@@ -221,45 +203,57 @@ Firefox's packaging manifest changed: update the anchor in scripts/apply.sh."
     echo "# dist/bin; browser/installer/package-manifest.in lists them for packaging."
     echo ""
   } > "$src/glyph/moz.build"
+  glyph_started=1
+}
 
-  if [[ -f settings/glyph.cfg ]]; then
-    cp settings/glyph.cfg "$src/glyph/glyph.cfg"
-    # Firefox reads general.config.* from the default branch only
-    # (extensions/pref/autoconfig/src/nsReadConfig.cpp).
-    cat > "$src/glyph/glyph-autoconfig.js" <<'EOF'
-// Glyph: load glyph.cfg from the installation directory at startup.
-pref("general.config.filename", "glyph.cfg");
-// glyph.cfg is plain text. The default, 13, would shift every byte.
-pref("general.config.obscure_value", 0);
-// Evaluate glyph.cfg in the sandbox that offers only the preference functions.
-// Firefox does this by default only on the beta and release update channels.
-pref("general.config.sandbox_enabled", true);
-EOF
-    cat >> "$src/glyph/moz.build" <<'EOF'
-FINAL_TARGET_FILES += ["glyph.cfg"]
-FINAL_TARGET_FILES.defaults.pref += ["glyph-autoconfig.js"]
-EOF
-    manifest_lines+=("@RESPATH@/glyph.cfg" "@RESPATH@/defaults/pref/glyph-autoconfig.js")
-    echo "Installing settings/glyph.cfg as glyph.cfg and defaults/pref/glyph-autoconfig.js"
+# add_final_target_file DIR NAME: dist/bin/DIR/NAME from firefox-src/glyph/NAME.
+# DIR is relative to the installation directory ("" for the top level).
+add_final_target_file() {
+  start_glyph_dir
+  local var="FINAL_TARGET_FILES"
+  [[ -n "$1" ]] && var="$var.$(printf '%s' "$1" | tr '/' '.')"
+  echo "$var += [\"$2\"]" >> "$src/glyph/moz.build"
+}
+
+# add_manifest_line LINE: one line for browser/installer/package-manifest.in.
+add_manifest_line() {
+  start_glyph_dir
+  manifest_lines+=("$1")
+}
+
+# install_glyph_file DEST [SOURCE]
+install_glyph_file() {
+  start_glyph_dir
+  local dest="$1" name dir
+  name="${dest##*/}"
+  dir=""
+  [[ "$dest" == */* ]] && dir="${dest%/*}"
+  [[ -e "$src/glyph/$name" ]] && die "$current_stage: firefox-src/glyph/$name is already taken."
+  if (($# > 1)); then
+    cp "$2" "$src/glyph/$name"
+  else
+    cat > "$src/glyph/$name"
   fi
+  add_final_target_file "$dir" "$name"
+  add_manifest_line "@RESPATH@/$dest"
+}
 
-  if [[ -f settings/policies.json ]]; then
-    cp settings/policies.json "$src/glyph/policies.json"
-    echo 'FINAL_TARGET_FILES.distribution += ["policies.json"]' >> "$src/glyph/moz.build"
-    manifest_lines+=("@RESPATH@/distribution/policies.json")
-    echo "Installing settings/policies.json as distribution/policies.json"
-  fi
+add_summary() {
+  summary+=("$1")
+}
 
-  # Verified by scripts/fetch-extensions.py above. Firefox installs a file
-  # named <id>.xpi from distribution/extensions/ into each new profile
-  # (installDistributionAddons, toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs).
-  for id in ${extension_ids[@]+"${extension_ids[@]}"}; do
-    cp "downloads/extensions/$id.xpi" "$src/glyph/$id.xpi"
-    echo "FINAL_TARGET_FILES.distribution.extensions += [\"$id.xpi\"]" >> "$src/glyph/moz.build"
-    manifest_lines+=("@RESPATH@/distribution/extensions/$id.xpi")
-    echo "Installing extension $id as distribution/extensions/$id.xpi"
-  done
+# --- Apply ---------------------------------------------------------------------
 
+for stage in "${stages[@]}"; do
+  load_stage "$stage"
+  if declare -F stage_apply > /dev/null; then stage_apply; fi
+done
+
+# --- Finish --------------------------------------------------------------------
+
+if [[ -z "$glyph_started" ]]; then
+  echo "No stage installed files into the package; generating no firefox-src/glyph/."
+else
   cat >> "$src/moz.build" <<'EOF'
 
 # Glyph: settings files, added by Glyph's scripts/apply.sh.
@@ -286,4 +280,16 @@ fi
 
 rm "$busy_marker"
 echo "$fingerprint" > "$done_marker"
-echo "Applied ${#patches[@]} patch(es), the branding, ${#settings[@]} settings file(s) and ${#extension_ids[@]} extension(s) to firefox-src/."
+
+# "a, b, c and d"
+said=""
+n=${#summary[@]}
+i=0
+for part in ${summary[@]+"${summary[@]}"}; do
+  i=$((i + 1))
+  if ((i == 1)); then said="$part"
+  elif ((i == n)); then said="$said and $part"
+  else said="$said, $part"
+  fi
+done
+echo "Applied ${said:-nothing} to firefox-src/."
