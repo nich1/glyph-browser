@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 12 top-level policies.
+Totals: 62 preferences (28 `lockPref`, 34 `defaultPref`) and 12 top-level policies.
 
 ## Summary by decision
 
@@ -274,11 +274,12 @@ See [Telemetry](#privacy-telemetry), [Studies](#privacy-telemetry-studies) and [
 
 ### System add-on updates
 
-Firefox checks `aus5.mozilla.org` daily for newer versions of its built-in add-ons (such as WebCompat) and installs them between releases. That would put code in Glyph that did not pass through its patch set and package checks, so Glyph turns it off; the built-in add-ons update with each Glyph release, built from the next Firefox release. The site-fix *lists* still arrive through Remote Settings (see [Keep](#background-connections-keep)).
+Firefox checks `aus5.mozilla.org` daily for newer versions of its built-in add-ons (such as WebCompat) and installs them between releases. That would put code in Glyph that did not pass through its patch set and package checks, so Glyph turns it off; the built-in add-ons update with each Glyph release, built from the next Firefox release. The site-fix *lists* (`webcompat-interventions`, `fingerprinting-protection-overrides`) still arrive through Remote Settings on the same daily check as the blocklists in [Keep](#background-connections-keep).
 
 | Policy | Value | Effect | Verified at |
 |---|---|---|---|
 | `DisableSystemAddonUpdate` | true | Disallows the `SysAddonUpdate` feature; `AddonManager.systemUpdateEnabled()` then returns false and no system add-on update check runs | Schema `policies-schema.json:1691`; code `Policies.sys.mjs:1448-1453`; check `toolkit/mozapps/extensions/AddonManager.sys.mjs:1350-1358` |
+| `lockPref` `extensions.systemAddon.update.enabled` | false (upstream true) | The same check reads this first (`AddonManager.sys.mjs:1352`, name at `:31`), so updates stay off if another `policies.json` replaces Glyph's | `browser/app/profile/firefox.js:59` |
 
 ### Pocket
 
