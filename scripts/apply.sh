@@ -34,9 +34,17 @@
 #    (#if defined(BUILT_BY_MOZILLA)), and the packager fails on a manifest
 #    line whose file is missing, so lines are added only for files present.
 #
+# 4. If extensions/extensions.json exists, runs scripts/fetch-extensions.py to
+#    download each pinned extension into downloads/extensions/ and verify its
+#    size and SHA-256 (any mismatch stops the script), then installs each one
+#    the same way as
+#
+#      distribution/extensions/<id>.xpi   Firefox copies it into every new
+#                                         profile at first launch
+#
 # Re-running on a tree this script already finished with the same patches,
-# branding and settings does nothing. Anything else on an already-touched tree
-# is an error: run scripts/fetch.sh again for a clean tree.
+# branding, settings and extension pins does nothing. Anything else on an
+# already-touched tree is an error: run scripts/fetch.sh again for a clean tree.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -77,14 +85,32 @@ fi
 # Mac-only branding files taken from Firefox's unofficial branding when
 # branding/glyph/ doesn't have them.
 mac_fallbacks=(Assets.car dsstore)
+# Extensions to bundle, pinned by extensions/extensions.json.
+extension_ids=()
+pins=()
+if [[ -f extensions/extensions.json ]]; then
+  pins=(extensions/extensions.json)
+  python=""
+  for candidate in python3 python; do
+    if command -v "$candidate" > /dev/null 2>&1 && "$candidate" -c 'import sys' > /dev/null 2>&1; then
+      python="$candidate"
+      break
+    fi
+  done
+  [[ -n "$python" ]] || die "extensions/extensions.json needs python3 to run scripts/fetch-extensions.py."
+  ids="$("$python" scripts/fetch-extensions.py --ids | tr -d '\r')" \
+    || die "extensions/extensions.json is not valid."
+  while IFS= read -r id; do
+    [[ -n "$id" ]] && extension_ids+=("$id")
+  done <<<"$ids"
+fi
 
 # Identifies exactly what this run would apply, to recognise a repeat run.
 sha256() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi
 }
 fingerprint="$(
-  for f in scripts/apply.sh scripts/apply-fixups.py ${patches[@]+"${patches[@]}"} \
-           ${branding[@]+"${branding[@]}"} ${settings[@]+"${settings[@]}"}; do
+  for f in scripts/apply.sh scripts/apply-fixups.py scripts/fetch-extensions.py            ${patches[@]+"${patches[@]}"} ${branding[@]+"${branding[@]}"}            ${settings[@]+"${settings[@]}"} ${pins[@]+"${pins[@]}"}; do
     printf '%s\n' "$f"
     sha256 < "$f"
   done | sha256 | cut -d' ' -f1
@@ -96,11 +122,18 @@ Run scripts/fetch.sh for a clean tree, then scripts/apply.sh again."
 fi
 if [[ -f "$done_marker" ]]; then
   if [[ "$(cat "$done_marker")" == "$fingerprint" ]]; then
-    echo "firefox-src/ already has these patches, branding and settings applied; nothing to do."
+    echo "firefox-src/ already has these patches, branding, settings and extensions applied; nothing to do."
     exit 0
   fi
   die "firefox-src/ was already patched, with different patches, branding or settings.
 Run scripts/fetch.sh for a clean tree, then scripts/apply.sh again."
+fi
+
+# Download and verify the extensions before touching the tree, so a failed
+# download leaves firefox-src/ as it was.
+if ((${#extension_ids[@]})); then
+  "$python" scripts/fetch-extensions.py \
+    || die "could not download and verify the extensions pinned in extensions/extensions.json."
 fi
 
 touch "$busy_marker"
@@ -169,8 +202,8 @@ fi
 
 # --- 3. Settings --------------------------------------------------------------
 
-if ((${#settings[@]} == 0)); then
-  echo "No settings/glyph.cfg or settings/policies.json; installing no settings."
+if ((${#settings[@]} == 0 && ${#extension_ids[@]} == 0)); then
+  echo "No settings/glyph.cfg, settings/policies.json or extensions/extensions.json; installing no settings."
 else
   manifest="$src/browser/installer/package-manifest.in"
   # Glyph's lines go in the "[Default Preferences]" block, after this line.
@@ -217,6 +250,16 @@ EOF
     echo "Installing settings/policies.json as distribution/policies.json"
   fi
 
+  # Verified by scripts/fetch-extensions.py above. Firefox installs a file
+  # named <id>.xpi from distribution/extensions/ into each new profile
+  # (installDistributionAddons, toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs).
+  for id in ${extension_ids[@]+"${extension_ids[@]}"}; do
+    cp "downloads/extensions/$id.xpi" "$src/glyph/$id.xpi"
+    echo "FINAL_TARGET_FILES.distribution.extensions += [\"$id.xpi\"]" >> "$src/glyph/moz.build"
+    manifest_lines+=("@RESPATH@/distribution/extensions/$id.xpi")
+    echo "Installing extension $id as distribution/extensions/$id.xpi"
+  done
+
   cat >> "$src/moz.build" <<'EOF'
 
 # Glyph: settings files, added by Glyph's scripts/apply.sh.
@@ -243,4 +286,4 @@ fi
 
 rm "$busy_marker"
 echo "$fingerprint" > "$done_marker"
-echo "Applied ${#patches[@]} patch(es), the branding and ${#settings[@]} settings file(s) to firefox-src/."
+echo "Applied ${#patches[@]} patch(es), the branding, ${#settings[@]} settings file(s) and ${#extension_ids[@]} extension(s) to firefox-src/."
