@@ -340,6 +340,25 @@ check_exec_bits() {
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
+# 11. The factory ledger is well formed, and every pattern that came back twice
+#     names a process fix (docs/ledger.md, "The rule"). The selftest first
+#     proves the check still rejects each kind of bad ledger it once missed.
+check_ledger() {
+  local name="docs/ledger.md is well formed and repeats have a process fix"
+  if [[ -z "$python" ]]; then
+    skip "$name"
+    return
+  fi
+  local out
+  if out="$("$python" scripts/ledger.py selftest 2>&1 && "$python" scripts/ledger.py check 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 check_workflows
 check_scripts
 check_version
@@ -350,6 +369,7 @@ check_attribution
 check_map
 check_build_workflows
 check_exec_bits
+check_ledger
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"
