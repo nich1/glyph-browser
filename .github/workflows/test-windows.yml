@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       run-id:
-        description: "Run id of a successful Build (Windows x64) run. Empty: the latest successful run on main."
+        description: "Run id of a successful Build (Windows x64) run of a branch in this repository (a pull request's too, not a fork's). Empty: the latest successful run on main."
         required: false
         default: ""
 
@@ -88,9 +88,19 @@ jobs:
               echo "Run $run is \"$name\" with conclusion \"$conclusion\"; need a successful Build (Windows x64) run." >&2
               exit 1
             fi
+            if [ -n "$INPUT_RUN" ]; then
+              # Picked by hand (only someone with write access can start this
+              # workflow): a build of any branch of this repository, so a
+              # pull request's Windows build can be tested before it merges.
+              # Never a fork's: its code and artifact are not this repository's.
+              repo="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.head_repository.full_name')"
+              if [ "$repo" != "$GITHUB_REPOSITORY" ]; then
+                echo "Run $run built code from $repo; need a build of a branch of $GITHUB_REPOSITORY." >&2
+                exit 1
+              fi
             # Only main's own builds: a fork's pull request can also have a
             # head branch called main, so the event must be a push.
-            if [ "$branch" != "main" ] || [ "$event" != "push" ]; then
+            elif [ "$branch" != "main" ] || [ "$event" != "push" ]; then
               echo "Run $run is a $event build of $branch; need a push build of main." >&2
               exit 1
             fi

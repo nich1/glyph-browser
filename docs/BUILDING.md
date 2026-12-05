@@ -160,7 +160,9 @@ compiler cache out of the repository's 10 GB allowance to save about 45 s.
 
 **Windows at runtime.** The Windows build is cross-compiled, so its own job
 can only inspect the zip. `.github/workflows/test-windows.yml` runs after each
-successful Windows build of `main` (or by hand with a run id): on a
+successful Windows build of `main`, or by hand with the run id of any Windows
+build of a branch here, a pull request's included (`gh workflow run
+test-windows.yml --ref <branch> -f run-id=<id>`; never a fork's): on a
 `windows-2025` runner it unpacks `glyph-windows-x64` and runs
 `scripts/check-package.py <unpacked>/glyph --run`, whose first start also
 checks that the profile is made in `%APPDATA%\Glyph\Glyph` and nothing in
