@@ -44,6 +44,7 @@ pull request, `open-pr` to open one, `handoff` when you stop part way,
 
 A full build runs only on CI (`.github/workflows/build-linux.yml`, about 80
 minutes). Do not start one locally unless the task says to.
+[docs/BUILDING.md](docs/BUILDING.md) has the steps, the caches and troubleshooting.
 
 ## Hard rules
 
