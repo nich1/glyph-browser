@@ -6,9 +6,20 @@
 name: Build (macOS arm64)
 
 on:
+  # Docs-only changes can't affect the build (same filter as the Linux job).
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "LICENSE"
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "LICENSE"
   workflow_dispatch:
 
 concurrency:
@@ -63,6 +74,9 @@ jobs:
           bash scripts/fetch.sh
           echo "FETCH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
 
+      - name: Apply Glyph patches and settings
+        run: bash scripts/apply.sh
+
       - name: Turn off mach's own build telemetry
         run: |
           mkdir -p ~/.mozbuild
@@ -107,6 +121,10 @@ jobs:
           file "$app/Contents/MacOS/firefox"
           codesign -dv "$app/Contents/MacOS/firefox" 2>&1 || true
           "$app/Contents/MacOS/firefox" --version
+
+          # Glyph's settings are in the bundle. On macOS the files sit in
+          # Contents/Resources rather than beside the executable.
+          python3 ../scripts/check-package.py "$app/Contents/Resources"
           with_timeout 120 "$app/Contents/MacOS/firefox" --headless \
             --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
           test -s "$RUNNER_TEMP/about-blank.png"
