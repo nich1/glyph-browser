@@ -202,12 +202,26 @@ check_map() {
     fail "$name" "docs/map.md is missing"
     return
   fi
-  local bad=() row path top desc
+  local bad=() row path top desc cell cells=()
   while IFS= read -r row; do
-    path="$(sed -nE 's/^\| `([^`]+)`.*/\1/p' <<<"$row")"
-    [[ -z "$path" ]] && continue
+    [[ "$row" =~ ^[[:space:]]*\| ]] || continue
+    # Split the row into trimmed cells; the map has no escaped pipes.
+    cells=()
+    while IFS= read -r cell; do
+      cell="${cell#"${cell%%[![:space:]]*}"}"; cell="${cell%"${cell##*[![:space:]]}"}"
+      cells+=("$cell")
+    done < <(tr '|' '\n' <<<"$row")
+    # Drop the empty cells before the first pipe and after the last.
+    [[ -z "${cells[0]-}" ]] && cells=("${cells[@]:1}")
+    ((${#cells[@]})) && [[ -z "${cells[-1]}" ]] && unset 'cells[-1]'
+    [[ "${cells[0]-}" =~ ^\`([^\`]+)\`$ ]] || continue
+    path="${BASH_REMATCH[1]}"
+    if ((${#cells[@]} != 3)); then
+      bad+=("$path: row has ${#cells[@]} cells, expected 3 (path, what it holds, status)")
+      continue
+    fi
     # A row lists a folder's entry points, not its files (docs/map.md says why).
-    desc="$(sed -nE 's/^\| `[^`]+` \| (.*) \| [^|]* \|$/\1/p' <<<"$row")"
+    desc="${cells[1]}"
     if ((${#desc} > 300)); then
       bad+=("$path: row description is ${#desc} characters, over 300 (describe the folder and its entry points, not each file)")
     fi
