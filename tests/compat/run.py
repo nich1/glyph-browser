@@ -108,15 +108,40 @@ const errors = all.filter(m => m instanceof Ci.nsIScriptError
   && m.timeStamp >= since
   && !m.isFromChromeContext
   && !(m.flags & (Ci.nsIScriptError.warningFlag | Ci.nsIScriptError.infoFlag)));
-const byCategory = {};
-for (const m of errors) byCategory[m.category] = (byCategory[m.category] || 0) + 1;
 return {
-  count: errors.length,
+  messages: errors.map(m => [m.category, m.errorMessage.slice(0, 300)]),
   capped: all.length >= 250 && all[0].timeStamp >= since,
-  byCategory,
-  samples: errors.slice(0, 5).map(m => `[${m.category}] ${m.errorMessage.slice(0, 300)}`),
 };
 """
+
+
+def report_only(category):
+    """True for console messages a page's Report-Only CSP causes.
+
+    A Report-Only policy blocks nothing: the browser only logs what it would
+    have blocked, at error level. Firefox names these CSP_CSPRO*
+    (dom/security/nsCSPContext.cpp:1745-1850; nsCSPUtils.cpp:257 adds "CSP_").
+    CSP_tooManyReports is logged once when a page's violation reports hit the
+    rate limit (nsCSPContext.cpp:1241-1247), for either kind of policy; it
+    only comes with a flood of violations, which a site in report-only trials
+    produces, so it is counted with them.
+    """
+    return category.startswith("CSP_CSPRO") or category == "CSP_tooManyReports"
+
+
+def summarize_console(messages, capped):
+    """Count error-level messages, keeping report-only CSP apart."""
+    by_category = {}
+    for category, _ in messages:
+        by_category[category] = by_category.get(category, 0) + 1
+    real = [(c, m) for c, m in messages if not report_only(c)]
+    return {
+        "console_errors": len(real),
+        "console_report_only": len(messages) - len(real),
+        "console_errors_capped": capped,
+        "console_by_category": by_category,
+        "console_samples": [f"[{c}] {m}" for c, m in real[:5]],
+    }
 
 PAGE_STATE = """
 const nav = performance.getEntriesByType("navigation")[0];
@@ -234,6 +259,7 @@ def visit(browser, site, timeout, shots, settle=0):
         "title": None,
         "seconds": None,
         "console_errors": None,
+        "console_report_only": None,
         "console_errors_capped": False,
         "console_by_category": {},
         "console_samples": [],
@@ -295,10 +321,7 @@ def visit(browser, site, timeout, shots, settle=0):
 
     try:
         c = browser.script("chrome", CONSOLE_ERRORS, [since])
-        r["console_errors"] = c["count"]
-        r["console_errors_capped"] = c["capped"]
-        r["console_by_category"] = c["byCategory"]
-        r["console_samples"] = c["samples"]
+        r.update(summarize_console(c["messages"], c["capped"]))
     except RuntimeError as e:
         r["error"] = r["error"] or f"console: {str(e)[:300]}"
 
@@ -397,6 +420,8 @@ def render_report(results):
             errors_text = "n/a"
         else:
             errors_text = f"≥{errors}" if s.get("console_errors_capped") else str(errors)
+            if s.get("console_report_only"):
+                errors_text += f" (+{s['console_report_only']} report-only)"
         mark = "yes" if s["loaded"] else f"no ({cell(s['ready_state']) or 'not read'})"
         lines.append(
             "| "
@@ -420,7 +445,10 @@ def render_report(results):
         "(`PerformanceNavigationTiming.responseStatus`), n/a when not exposed. "
         "Console errors count error-level console messages from web content during the "
         "visit (script errors, CSP and cookie rejections; categories in results.json); "
-        "≥ means the browser's console buffer overflowed."
+        "≥ means the browser's console buffer overflowed. "
+        "Report-only counts warnings from a site's Report-Only security policy, which "
+        "blocks nothing; they are not counted as errors, but a flood of them can "
+        "overflow the buffer."
     )
 
     prefs = results.get("prefs") or []

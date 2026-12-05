@@ -39,6 +39,37 @@ class Cell(unittest.TestCase):
         self.assertEqual(run.cell(""), "")
 
 
+class Console(unittest.TestCase):
+    def test_report_only_kept_apart(self):
+        # Wikipedia on 2026-12-05: 249 report-only violations, then the rate-limit notice.
+        msgs = [["CSP_CSPROEventHandlerScriptViolation2", "would block"]] * 249
+        msgs += [["CSP_tooManyReports", "too many"], ["JavaScript Error", "boom"],
+                 ["CSP_CSPInlineScriptViolation2", "blocked"]]
+        c = run.summarize_console(msgs, True)
+        self.assertEqual(c["console_errors"], 2)
+        self.assertEqual(c["console_report_only"], 250)
+        self.assertTrue(c["console_errors_capped"])
+        self.assertEqual(c["console_by_category"]["CSP_CSPROEventHandlerScriptViolation2"], 249)
+        self.assertEqual(c["console_samples"],
+                         ["[JavaScript Error] boom", "[CSP_CSPInlineScriptViolation2] blocked"])
+
+    def test_enforced_csp_is_an_error(self):
+        self.assertFalse(run.report_only("CSP_CSPScriptViolation"))
+        self.assertFalse(run.report_only("CSP_CSPInlineStyleViolation2"))
+        self.assertFalse(run.report_only("JavaScript Error"))
+        self.assertTrue(run.report_only("CSP_CSPROGenericViolation"))
+
+    def test_empty(self):
+        c = run.summarize_console([], False)
+        self.assertEqual((c["console_errors"], c["console_report_only"], c["console_samples"]),
+                         (0, 0, []))
+
+    def test_report_column(self):
+        md = run.render_report({"sites": [site(console_errors=1, console_report_only=250)],
+                                "prefs": []})
+        self.assertIn("| 1 (+250 report-only) |", md)
+
+
 class Report(unittest.TestCase):
     def test_counts_and_rows(self):
         results = {
@@ -180,7 +211,7 @@ class FakeBrowser:
             }
         if script is run.PAGE_STATE:
             return {"readyState": "complete", "url": self.url, "title": "t", "status": 200}
-        return {"count": 2, "capped": False, "byCategory": {"content javascript": 2}, "samples": []}
+        return {"messages": [["content javascript", "e1"], ["content javascript", "e2"]], "capped": False}
 
     def log_tail(self, chars=3000):
         return ""
