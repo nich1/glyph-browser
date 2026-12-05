@@ -8,7 +8,9 @@
 #    within a folder by file name: prefix names with 010-, 020-... when order
 #    matters). Patches are -p1 diffs against the Firefox source root, as made
 #    by `git diff` or `diff -ru a/ b/`. The first patch that does not apply
-#    stops the script with its name.
+#    stops the script with its name. Then scripts/apply-fixups.py repairs
+#    what the patches leave inconsistent (cargo checksums of patched vendored
+#    crates) and makes every Glean ping obey the data-collection switch.
 #
 # 2. Installs settings/glyph.cfg and settings/policies.json, each only if it
 #    exists, so that `./mach package` ships them where Firefox reads them on
@@ -66,7 +68,7 @@ sha256() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi
 }
 fingerprint="$(
-  for f in scripts/apply.sh ${patches[@]+"${patches[@]}"} ${settings[@]+"${settings[@]}"}; do
+  for f in scripts/apply.sh scripts/apply-fixups.py ${patches[@]+"${patches[@]}"} ${settings[@]+"${settings[@]}"}; do
     printf '%s\n' "$f"
     sha256 < "$f"
   done | sha256 | cut -d' ' -f1
@@ -120,6 +122,13 @@ for p in ${patches[@]+"${patches[@]}"}; do
     exit 1
   fi
 done
+
+# Fix-ups that follow the patches (see scripts/apply-fixups.py).
+py=python3
+"$py" -c 'import sys' > /dev/null 2>&1 || py=python
+"$py" scripts/apply-fixups.py "$src" ${patches[@]+"${patches[@]}"} \
+  || die "scripts/apply-fixups.py failed; firefox-src/ is partly patched.
+Run scripts/fetch.sh for a clean tree, then scripts/apply.sh again."
 
 # --- 2. Settings --------------------------------------------------------------
 

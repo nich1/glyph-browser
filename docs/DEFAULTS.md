@@ -112,6 +112,18 @@ The newtab preferences are defined in code rather than a prefs file. The newtab 
 | `DisableTelemetry` | true | Locks the three upload prefs and `toolkit.telemetry.archive.enabled` off, blocks `about:telemetry` | Schema `browser/components/enterprisepolicies/schemas/policies-schema.json:1704`; code `browser/components/enterprisepolicies/Policies.sys.mjs:1456` |
 | `DisableDefaultBrowserAgent` | true | Windows: the default browser agent reads this itself and does nothing | Schema `policies-schema.json:1383`; code `Policies.sys.mjs:1223` |
 
+The preferences and policies are a second layer. Telemetry is also compiled out by the patches in [`patches/privacy/`](../patches/privacy/), from LibreWolf:
+
+| Patch | What it removes |
+|---|---|
+| `telemetry-no-healthreport-normandy.patch` | Builds without `MOZ_SERVICES_HEALTHREPORT` and `MOZ_NORMANDY` (`browser/moz.configure:6`, `:10`). `build/mozconfig` sets `MOZ_TELEMETRY_REPORTING` empty (`toolkit/moz.configure:1224-1228`). |
+| `telemetry-recording-off.patch` | Telemetry starts with recording off in every process and can't be turned on (`toolkit/components/telemetry/core/Telemetry.cpp`). |
+| `telemetry-glean-upload-off.patch` | glean-core reports upload as disabled, and the fake-success uploader is always compiled in. `scripts/apply-fixups.py` fixes the crate's cargo checksums and sets `follows_collection_enabled: true` in every Glean `*.yaml`. |
+| `telemetry-mach-off.patch` | mach, the build tool, never sends its own telemetry. |
+| `telemetry-remove-pingsender.patch` | The `pingsender` helper is neither built nor shipped. |
+
+`scripts/check-package.py --run` checks the result in the packaged browser: no `pingsender`, `Services.telemetry.canRecordBase` and `canRecordExtended` false even after setting them, `AppConstants.MOZ_NORMANDY` and `MOZ_TELEMETRY_REPORTING` false.
+
 DAP telemetry (`toolkit/components/dap/DAPTelemetrySender.sys.mjs:26`) and personalised extension recommendations (`browser.discovery.enabled`, gated on the upload pref at `toolkit/mozapps/extensions/content/aboutaddons-utils.mjs:75-77`) both check `datareporting.healthreport.uploadEnabled`, so locking it turns them off without further prefs.
 
 ## Privacy: Telemetry (studies)
