@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates removed on 2026-12-05. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed on 2026-12-05. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -39,7 +39,7 @@ Decided on 2026-12-04; system add-on updates removed on 2026-12-05. Each line is
 - **Only when needed:** the OpenH264 codec downloads when a site first needs it. Push notifications connect only once a site has permission.
 - **Location:** use the operating system's location services, only after a site is given permission.
 - **Off:** link prefetch and speculative connections.
-- **Removed:** telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, Mozilla's system add-on updates (Glyph's built-in add-ons update with each Glyph release instead).
+- **Removed:** telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, Mozilla's system add-on updates (Glyph's built-in add-ons update with each Glyph release instead), the Windows uninstaller's "Tell Mozilla why you uninstalled" survey.
 
 ## Usability
 

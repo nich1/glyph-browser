@@ -3,7 +3,7 @@
 
     scripts/try-checks.py settings SRC   preferences and policies (untouched source)
     scripts/try-checks.py anchors SRC    what scripts/apply.sh needs after the patches
-    scripts/try-checks.py pings DIR...   no installer source can send a ping
+    scripts/try-checks.py pings DIR...   no installer source sends a ping or opens the survey
     scripts/try-checks.py selftest       each check rejects the input it should
 
 settings, anchors and pings print a Markdown section of the report and exit 1
@@ -51,7 +51,10 @@ pings:
   contains a way to send telemetry: nsJSON::Set /http (the install ping),
   HttpPostFile::Post (the uninstall ping), TELEMETRY_BASE_URL or the host
   incoming.telemetry.mozilla.org (patches/privacy/
-  installer-no-telemetry-pings.patch removes them). Comments count too, and
+  installer-no-telemetry-pings.patch removes them). Nor the uninstaller's
+  survey: URLUninstallSurvey, the host qsurvey.mozilla.com, its checkbox
+  (MUI_FINISHPAGE_SHOWREADME, UN_SURVEY_CHECKBOX_LABEL, ShouldOpenSurvey) or
+  the Edge launch microsoft-edge: (patches/privacy/uninstaller-no-survey.patch). Comments count too, and
   case and spacing do not matter. Files with a UTF-16 byte-order mark are read
   as UTF-16. A folder that is missing or holds no NSIS source fails, so a
   wrong path cannot pass. CI runs it on the patched source and on the sources
@@ -600,6 +603,13 @@ PING_PATTERNS = (
     ("HttpPostFile::Post", re.compile(r"HttpPostFile\s*::\s*Post\b", re.I)),
     ("TELEMETRY_BASE_URL", re.compile(r"TELEMETRY_BASE_URL", re.I)),
     ("incoming.telemetry.mozilla.org", re.compile(r"incoming\.telemetry\.mozilla\.org", re.I)),
+    # The uninstall survey (patches/privacy/uninstaller-no-survey.patch).
+    ("URLUninstallSurvey", re.compile(r"URLUninstallSurvey", re.I)),
+    ("qsurvey.mozilla.com", re.compile(r"qsurvey\.mozilla\.com", re.I)),
+    ("MUI_FINISHPAGE_SHOWREADME", re.compile(r"MUI_FINISHPAGE_SHOWREADME", re.I)),
+    ("UN_SURVEY_CHECKBOX_LABEL", re.compile(r"UN_SURVEY_CHECKBOX_LABEL", re.I)),
+    ("ShouldOpenSurvey", re.compile(r"ShouldOpenSurvey", re.I)),
+    ("microsoft-edge:", re.compile(r"microsoft-edge\s*:", re.I)),
 )
 
 
@@ -632,7 +642,7 @@ def check_installer_pings(dirs, w, base=None):
                         rel = os.path.relpath(path, base if base else d).replace(os.sep, "/")
                         hits.append(f"`{rel}:{number}` ({label})")
         if hits:
-            w(f"- **FAIL**: installer sources in `{shown}` can send a ping: " + ", ".join(hits[:10])
+            w(f"- **FAIL**: installer sources in `{shown}` can send a ping or open the survey: " + ", ".join(hits[:10])
               + (f" and {len(hits) - 10} more" if len(hits) > 10 else "") + ".")
             bad += 1
         else:
@@ -858,6 +868,18 @@ CASES = {
     "pings: staged defines.nsi with the URL": ("pings", {"defines.nsi": "!define TELEMETRY_BASE_URL https://example.org/\n"},
         {}, "`defines.nsi:1` (TELEMETRY_BASE_URL)"),
     "pings: clean folder": ("pings", {}, {}, None),
+    "survey URL defined": ("anchors", {NSIS + "uninstaller.nsi": '!define URLUninstallSurvey "https://example.org/s"\n'},
+        {}, "`browser/installer/windows/nsis/uninstaller.nsi:1` (URLUninstallSurvey)"),
+    "survey host under another name": ("anchors", {NSIS + "uninstaller.nsi": '!define SurveyURL "https://QSURVEY.mozilla.com/s3/x"\n'},
+        {}, "(qsurvey.mozilla.com)"),
+    "survey checkbox on the finish page": ("anchors", {NSIS + "uninstaller.nsi": "!define  MUI_FINISHPAGE_SHOWREADME\n"},
+        {}, "(MUI_FINISHPAGE_SHOWREADME)"),
+    "survey label in a staged UTF-16 locale file": ("pings", {"custom.nsh": "\ufeffLangString UN_SURVEY_CHECKBOX_LABEL 0 \"Tell\"\r\n".encode("utf-16-le")},
+        {}, "`custom.nsh:1` (UN_SURVEY_CHECKBOX_LABEL)"),
+    "survey flag still read": ("anchors", {NSIS + "uninstaller.nsi": '${If} $ShouldOpenSurvey == "1"\n'},
+        {}, "(ShouldOpenSurvey)"),
+    "Edge launch": ("anchors", {NSIS + "uninstaller.nsi": 'ExecInExplorer::Exec "microsoft-edge :$R1"\n'},
+        {}, "(microsoft-edge:)"),
     "apply.sh without an anchor": ("anchors", {}, {"scripts/apply.sh": GOOD_APPLY.replace("anchor=", "anchr=")}, "could not read the anchor"),
 }
 
