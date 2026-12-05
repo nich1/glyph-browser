@@ -6,9 +6,20 @@
 name: Build (Windows x64)
 
 on:
+  # Docs-only changes can't affect the build (same filter as the Linux job).
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "LICENSE"
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "LICENSE"
   workflow_dispatch:
 
 concurrency:
@@ -62,6 +73,9 @@ jobs:
           start=$(date +%s)
           bash scripts/fetch.sh
           echo "FETCH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Apply Glyph patches and settings
+        run: bash scripts/apply.sh
 
       - name: Turn off mach's own build telemetry
         run: |
@@ -129,6 +143,12 @@ jobs:
           file "$check/firefox/xul.dll" | grep -q 'PE32+ executable.*x86-64'
           grep -E '^(Name|Version|BuildID)=' "$check/firefox/application.ini"
           tr -d '\r' < "$check/firefox/application.ini" | grep -qx "Version=$(tr -d '[:space:]' < version)"
+
+          # Glyph's settings are in the package. The browser can't start on
+          # this host, so this reads the files without launching it.
+          full=$(mktemp -d)
+          unzip -q "$zip" -d "$full"
+          python3 scripts/check-package.py "$full/firefox"
 
       - name: Failure diagnostics
         if: failure()
