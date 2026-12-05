@@ -10,15 +10,15 @@ Spike S4 from [PLAN.md](PLAN.md): every patch, preference and policy LibreWolf s
 
 | | take | adapt | skip | needs owner decision | total |
 |---|---|---|---|---|---|
-| Patches (`assets/patches.txt`) | 13 | 16 | 31 | 2 | 62 |
-| Preferences (`settings/librewolf.cfg` entries) | 203 | 37 | 146 | 39 | 425 (423 distinct prefs; two are set twice) |
+| Patches (`assets/patches.txt`) | 10 | 19 | 31 | 2 | 62 |
+| Preferences (`settings/librewolf.cfg` entries) | 200 | 39 | 146 | 40 | 425 (423 pref calls plus 2 `clearPref`; 421 distinct prefs set and 2 cleared) |
 | Policies (`settings/distribution/policies.json`) | 12 | 4 | 4 | 3 | 23 |
 
-Of the 425 pref entries, 17 are marked **BREAKS SITES**. Four prefs are gone in 161. All 62 patches apply to Firefox 161.0.1 (tested with GNU patch 2.7.6 in order; three apply with line offsets only, no fuzz). The 29 patches marked take or adapt also apply on their own, without the skipped ones.
+Of the 425 pref entries, 18 are marked **BREAKS SITES**. Four prefs are gone in 161. All 62 patches apply to Firefox 161.0.1 (tested with GNU patch 2.7.6 in order; three apply with line offsets only, no fuzz). The 29 patches marked take or adapt also apply on their own, without the skipped ones.
 
 **The 10 findings that matter most for Glyph**
 
-1. **The breakage the owner hit comes from defaults Glyph has already decided against.** Spotify and Netflix fail because DRM is off and locked out by policy (`EncryptedMediaExtensions: {Enabled: false}`, `media.eme.enabled=false`, `media.gmp-widevinecdm.enabled=false`), governed by *Usability / DRM*. The rest is a stack of strict defaults:
+1. **The breakage the owner hit comes from defaults Glyph has already decided against.** Spotify and Netflix fail because DRM is off by policy, though not locked (`EncryptedMediaExtensions: {Enabled: false}` has no `Locked` key, `Policies.sys.mjs:1736-1745`, so the user can turn it back on in Settings; `media.eme.enabled=false`, `media.gmp-widevinecdm.enabled=false`), governed by *Usability / DRM*. The rest is a stack of strict defaults:
    - `privacy.resistFingerprinting=true`: UTC time zone, spoofed window sizes and canvas prompts, and a common cause of failed bot checks such as Cloudflare Turnstile (*Privacy / Fingerprinting*).
    - Strict ETP, `browser.contentblocking.category="strict"` (*Philosophy*).
    - Clear on exit, `privacy.sanitize.sanitizeOnShutdown=true`: with Firefox's `privacy.clearOnShutdown_v2.cookiesAndStorage=true` (firefox.js:1354), you are logged out of Claude and every other site on each restart (*Privacy / Cookies*).
@@ -75,8 +75,8 @@ All 62 entries of `assets/patches.txt`, in that order. "Applies to 161" was test
 | `eme-permission.patch` | Per-site EME permission prompt (reuses the GeckoView `media-key-system-access` request); a blocked site sees "not installed". | adapt | Usability / DRM ("asks on the first site that needs it"); alternative is Firefox's own Linux behaviour on all platforms | yes |
 | `extensions-setUninstallURL.patch` | `runtime.setUninstallURL` becomes a no-op (extensions can't open a page after uninstall). | take | Usability / Extensions; privacy hardening that breaks nothing | yes |
 | `firefox-in-UA.patch` | `MOZ_APP_UA_NAME` defaults to "Firefox". | take | Philosophy | yes |
-| `fpp-canvas-fix.patch` | Applies canvas/WebGL randomisation on every path when `EfficientRandomize` is set. | take | Privacy / Fingerprinting | yes |
-| `include-policy-deletion.patch` | Lets the updater replace `distribution/policies.json` (`config/createprecomplete.py`). | take | Security / Updates | yes |
+| `fpp-canvas-fix.patch` | Applies canvas/WebGL randomisation on every path when `EfficientRandomize` is set. In stock 161, `getImageData`, `readPixels` and `getBufferSubData` add no noise under `EfficientRandomize` (`dom/canvas/CanvasUtils.cpp:385-389`). Taking it adds pixel noise to readback in every window, since Glyph's fingerprinting protection is on everywhere: a web-compatibility change for canvas editors that needs an M2 compatibility test before release. | take | Privacy / Fingerprinting | yes |
+| `include-policy-deletion.patch` | Lets the updater replace `distribution/policies.json` (`config/createprecomplete.py`). On macOS the precomplete paths are rebased to the bundle root (`createprecomplete.py:56-58`), so the patch's `!= "distribution/policies.json"` check misses `Contents/Resources/distribution/policies.json`; extend the check for macOS. | adapt | Security / Updates | yes |
 | `jit-permission.patch` | Per-site JIT toggle in the identity/trust panel, default from `librewolf.jit.enabled-by-default`. | skip | Security / JIT (on everywhere for v1; revisit for the v2 hardened mode) | yes |
 | `letterboxing-restore.patch` | Fixes RFP letterboxing after session restore. | take | Privacy / Fingerprinting (Strict switch) | yes |
 | `limit-access.patch` | Blocks web content from loading `chrome://branding/` assets (from Tor Browser). | take | Privacy / Fingerprinting | yes |
@@ -113,9 +113,9 @@ All 62 entries of `assets/patches.txt`, in that order. "Applies to 161" was test
 | `shortcut.patch` | Windows: creates the taskbar shortcut that onboarding normally creates. | adapt | Foundation / Platforms (needed when onboarding is skipped) | yes |
 | `temp-macos-fix.patch` | Drops the macOS `Assets.car` ("liquid glass") icon. | adapt | Foundation / Name and licence (until Glyph has its own `Assets.car`) | yes |
 | `updater.patch` | Update URL `https://update.librewolf.net/%BUILD_TARGET%/%CHANNEL%/update.xml`. | adapt | Security / Updates (Glyph's feed; see S3) | yes |
-| `vendor-name.patch` | `runtime.getBrowserInfo()` reports Firefox/Mozilla (toggle by pref); `--version` omits the vendor. | take | Usability / Extensions | yes |
+| `vendor-name.patch` | `runtime.getBrowserInfo()` reports Firefox/Mozilla (toggle by pref); `--version` omits the vendor. Rename its `librewolf.getBrowserInfo.setToFirefoxDefaults` pref to a `glyph.*` name. | adapt | Usability / Extensions | yes |
 | `webgl-permission.patch` | Per-site WebGL permission; blocks WebGL until allowed. | skip | Philosophy; **breaks sites** (finding 2) | yes |
-| `windows-theming-bug.patch` | Renamed Windows app manifest so Windows doesn't treat the renamed `.exe` as legacy. | take | Foundation / Platforms | yes |
+| `windows-theming-bug.patch` | Renamed Windows app manifest so Windows doesn't treat the renamed `.exe` as legacy. It hard-codes `browser/app/librewolf.exe.manifest` with LibreWolf's names and deletes `firefox.exe.manifest`; `config/create_rc.py:316` looks for `<binary>.manifest`, so Glyph needs its own `glyph.exe.manifest` or the bug comes back. | adapt | Foundation / Platforms | yes |
 | `window-round.patch` | Fixes RFP window-size rounding on GTK. | take | Privacy / Fingerprinting (Strict switch) | yes |
 | `xdg-dir.patch` | Legacy-compatible XDG profile paths for LibreWolf's old `~/.librewolf`. | skip | none (Glyph starts fresh) | yes |
 
@@ -229,7 +229,7 @@ Every entry of `settings/librewolf.cfg`, grouped by area. LibreWolf also calls `
 | `network.http.referer.XOriginTrimmingPolicy` (133) **BREAKS SITES** | `2` | `0` (modules/libpref/init/StaticPrefList.yaml:15330) | skip | Philosophy / Works by default, stricter on demand | Cross-origin Referer cut to origin+host only; breaks sites and payment/embed flows that check the referrer. |
 | `media.peerconnection.ice.default_address_only` (139) | `false` | `false` (modules/libpref/init/all.js:308) [#ifdef MOZ_WEBRTC] | skip | none | Same as Firefox default. |
 | `network.gio.supported-protocols` (142) | `""` | **gone in 161** | skip | none | Gone in 161 (no reader in the tree). |
-| `network.file.disable_unc_paths` (143) | `true` | unset; read in xpcom/io/FilePreferences.cpp | take | none | Proxy-leak hardening; only changes behaviour for proxy users. |
+| `network.file.disable_unc_paths` (143) | `true` | unset; read in xpcom/io/FilePreferences.cpp | skip | none | **BREAKS SITES**: blocks every `\server\share` file path for all users (`xpcom/io/FilePreferences.cpp:87-88`, `252-274`), so opening files on Windows network shares and intranet file links stops working. The proxy-leak protection isn't worth that by default. |
 | `network.proxy.socks_remote_dns` (144) | `true` | `false` (modules/libpref/init/StaticPrefList.yaml:16300) | take | none | Proxy-leak hardening; only changes behaviour for proxy users. |
 | `media.peerconnection.ice.proxy_only_if_behind_proxy` (145) | `true` | `false` (modules/libpref/init/all.js:311) [#ifdef MOZ_WEBRTC] | take | none | Proxy-leak hardening; only changes behaviour for proxy users. |
 | `browser.menu.share_url.allow` (148) | `true` | `false` (browser/app/profile/firefox.js:3684) [#ifdef MOZ_PROXY_BYPASS_PROTECTION] | skip | none | Only needed with --enable-proxy-bypass-protection (MOZ_PROXY_BYPASS_PROTECTION). |
@@ -270,7 +270,7 @@ Every entry of `settings/librewolf.cfg`, grouped by area. LibreWolf also calls `
 | `security.ssl.treat_unsafe_negotiation_as_broken` (275) | `true` | `false` (modules/libpref/init/StaticPrefList.yaml:19762) | take | none | Only changes the padlock indicator. |
 | `security.pki.crlite_mode` (282) | `2` | `2` (modules/libpref/init/StaticPrefList.yaml:19576) | skip | Security / Certificate revocation | Same as Firefox 161 default (CRLite enforcing). |
 | `security.remote_settings.crlite_filters.enabled` (283) | `true` | `true` (modules/libpref/init/all.js:58) | skip | Security / Certificate revocation | Same as Firefox 161 default (CRLite enforcing). |
-| `security.OCSP.enabled` (286) | `0` | `2 [#ifdef ANDROID] / 1 [#else]` (modules/libpref/init/StaticPrefList.yaml:19428) | take | Security / Certificate revocation | With CRLite enforcing, OCSP queries to CAs are redundant and leak browsing to the CA. |
+| `security.OCSP.enabled` (286) | `0` | `2 [#ifdef ANDROID] / 1 [#else]` (modules/libpref/init/StaticPrefList.yaml:19428) | needs owner decision | Security / Certificate revocation | OCSP queries leak the sites you visit to the CA. But Firefox 161 keeps OCSP on alongside CRLite mode 2 as the fallback for certificates CRLite can't decide, so turning it off drops that check. Privacy versus a revocation fallback: owner's call. |
 | `security.OCSP.require` (287) | `false` | `false` (modules/libpref/init/StaticPrefList.yaml:19441) | skip | Security / Certificate revocation | Same as Firefox default. |
 | `security.certerrors.mitm.auto_enable_enterprise_roots` (290) **BREAKS SITES** | `false` | `true` (browser/app/profile/firefox.js:1707) | skip | Philosophy / Works by default, stricter on demand | Ignores the OS certificate store: breaks on corporate networks and with antivirus TLS scanning. |
 | `security.enterprise_roots.enabled` (291) **BREAKS SITES** | `false` | `true` (modules/libpref/init/StaticPrefList.yaml:19495) | skip | Philosophy / Works by default, stricter on demand | Ignores the OS certificate store: breaks on corporate networks and with antivirus TLS scanning. |
@@ -438,7 +438,7 @@ Every entry of `settings/librewolf.cfg`, grouped by area. LibreWolf also calls `
 
 | Pref (librewolf.cfg line) | LibreWolf | Firefox 161 default | Verdict | Decision | Why |
 |---|---|---|---|---|---|
-| `geo.provider.network.url` (352) | `"https://api.beacondb.net/v1/geolocate"` | `"https://www.googleapis.com/geolocation/v1...` (modules/libpref/init/all.js:3068) [#if !defined(ANDROID) && !defined(XP_WIN] | skip | Background connections / Location | LibreWolf uses BeaconDB's network service; Glyph uses the operating system's location services. |
+| `geo.provider.network.url` (352) | `"https://api.beacondb.net/v1/geolocate"` | `"https://www.googleapis.com/geolocation/v1...` (modules/libpref/init/all.js:3068) [#if !defined(ANDROID) && !defined(XP_WIN] | adapt | Background connections / Location | LibreWolf uses BeaconDB's network service. Glyph uses the operating system's location services, so set it empty instead: Firefox's default leaves Google network location as the fallback on macOS and Linux. |
 | `geo.provider.ms-windows-location` (356) | `false` | `true` (modules/libpref/init/all.js:3082) [#ifdef XP_WIN] | skip | Background connections / Location | LibreWolf turns OS location off; Glyph's decision is to use it (Firefox default true). |
 | `geo.provider.use_corelocation` (357) | `false` | `true` (modules/libpref/init/all.js:3077) [#ifdef XP_MACOSX] | skip | Background connections / Location | LibreWolf turns OS location off; Glyph's decision is to use it (Firefox default true). |
 | `geo.provider.use_geoclue` (358) | `false` | `true` (modules/libpref/init/StaticPrefList.yaml:7394) [#ifdef MOZ_ENABLE_DBUS] | skip | Background connections / Location | LibreWolf turns OS location off; Glyph's decision is to use it (Firefox default true). |
@@ -485,7 +485,7 @@ Every entry of `settings/librewolf.cfg`, grouped by area. LibreWolf also calls `
 | `privacy.userContext.ui.enabled` (628) | `true` | `true` (browser/app/profile/firefox.js:2874) | skip | none | Same as Firefox default. |
 | `privacy.containers.switchDuringNavigation.enabled` (631) | `true` | `false` (modules/libpref/init/StaticPrefList.yaml:18315) | skip | none | Container feature toggle; not a decision. |
 | `devtools.debugger.remote-enabled` (636) | user `false` | `false, sticky` (modules/libpref/init/all.js:3946) [#ifdef MOZILLA_OFFICIAL]; `true, sticky` (modules/libpref/init/all.js:3950) [#ifdef MOZILLA_OFFICIAL (else)] | skip | none | Same as Firefox default for official builds. |
-| `devtools.selfxss.count` (637) | `0` | `0` (browser/branding/official/pref/firefox-branding.js:48) | skip | none | Removes the 'allow pasting' self-XSS guard in the console. |
+| `devtools.selfxss.count` (637) | `0` | `0` (browser/branding/official/pref/firefox-branding.js:48) | skip | none | Same as Firefox's own default (0), so it changes nothing; the self-XSS guard stays on. |
 | `browser.shareqrcode.embed_logo` (639) | `false` | `true` (browser/app/profile/firefox.js:3690) | adapt | Foundation / Name and licence | QR codes embed the branding logo; fine once the logo is Glyph's. |
 
 ### UI, new tab and promotions
@@ -641,7 +641,7 @@ Every entry of `settings/librewolf.cfg`, grouped by area. LibreWolf also calls `
 | `librewolf.console.logging_disabled` (1002) | `false` | n/a (read by a LibreWolf patch) | skip | none | Prefs of devtools-bypass.patch. |
 | `librewolf.services.settings.allowedCollections` (1003) | `(long value, see line 1003)` | n/a (read by a LibreWolf patch) | adapt | Background connections / Keep | Prefs of rs-blocker.patch. Rebuild the allowlist from the Keep list (security-state/*, blocklists/*, CRLite, webcompat-interventions, tracking-protection lists...). |
 | `librewolf.services.settings.allowedCollectionsFromDump` (1007) | `(long value, see line 1007)` | n/a (read by a LibreWolf patch) | adapt | Background connections / Keep | Prefs of rs-blocker.patch. Rebuild the allowlist from the Keep list (security-state/*, blocklists/*, CRLite, webcompat-interventions, tracking-protection lists...). |
-| `librewolf.getBrowserInfo.setToFirefoxDefaults` (1012) | `true` | n/a (read by a LibreWolf patch) | take | Usability / Extensions | Pref of vendor-name.patch. |
+| `librewolf.getBrowserInfo.setToFirefoxDefaults` (1012) | `true` | n/a (read by a LibreWolf patch) | adapt | Usability / Extensions | Pref of vendor-name.patch; rename to a `glyph.*` pref with the patch. |
 | `librewolf.devHelpers` (1015) | `false` | n/a (read by a LibreWolf patch) | skip | none | Pref of moz-official.patch dev helpers. |
 | `librewolf.externalWallpapers.enabled` (1018) | `false` | n/a (read by a LibreWolf patch) | take | Background connections / Keep | Pref of wallpapers.patch (rename to glyph.*). |
 | `librewolf.migration.show_doh_notification` (1021) | `false` | n/a (read by a LibreWolf patch) | skip | none | LibreWolf migration. |
@@ -687,7 +687,7 @@ All 23 top-level entries of `settings/distribution/policies.json`. Each policy n
 **For Glyph** (*Privacy / Ad and tracker blocking*; PLAN.md `extensions/`):
 - Ship the pinned, checksummed, AMO-signed XPI as `distribution/extensions/uBlock0@raymondhill.net.xpi`. Firefox installs distribution add-ons into new profiles (`installDistributionAddons`, `toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs:3371`, pref `extensions.installDistroAddons`, default true). Because the XPI stays AMO-signed, normal AMO updates continue, as the Keep list allows.
 - Keep the `ExtensionSettings` entry without `install_url`, to keep uBO non-removable (`normal_installed`) and on in private windows. Check in M1 that `normal_installed` without `install_url` doesn't trigger `installAddonFromRepository` before the distribution copy is installed (`Policies.sys.mjs:1893-1903`).
-- Turn on the phishing list through the `3rdparty` policy: `policies.json` → `"3rdparty": {"Extensions": {"uBlock0@raymondhill.net": {...}}}`, which Firefox serves as uBO's managed storage (`toolkit/components/extensions/parent/ext-storage.js:83-86`, `Policies.sys.mjs:152`). Use uBO's `toOverwrite.filterLists` to add `curben-phishing` to its defaults (`ublock-badware` and `urlhaus-1` are already on). No patch is needed and nothing is fetched from a vendor server. Verify the exact managed-storage keys against the pinned uBO version.
+- Turn on the phishing list through the `3rdparty` policy: `policies.json` → `"3rdparty": {"Extensions": {"uBlock0@raymondhill.net": {...}}}`, which Firefox serves as uBO's managed storage (`toolkit/components/extensions/parent/ext-storage.js:83-86`, `Policies.sys.mjs:152`). Don't use uBO's `toOverwrite.filterLists` naively: it replaces the whole list selection, not adds to it, and uBO reapplies it on every launch (uBO `storage.js` `restoreAdminSettings`, `start.js:301`). Listing only `curben-phishing` would turn off every other list, including the user's own filters; and even a complete list resets any list the user adds on the next launch, which clashes with "stricter on demand". The bundling track must pick between writing out the full default set and accepting the reset, or another mechanism (for example uBO's own default list selection in a pinned build). `ublock-badware` and `urlhaus-1` are already on by default. No patch is needed and nothing is fetched from a vendor server. Verify the exact managed-storage keys against the pinned uBO version.
 - Pin the uBO toolbar button the same way, in Glyph's `browser.uiCustomization.state`.
 
 ### Build configuration (`assets/mozconfig.new`, copied to `mozconfig` by `patch.sh`)
