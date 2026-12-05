@@ -1,5 +1,26 @@
 {
   "policies": {
+    "3rdparty": {
+      "Extensions": {
+        "uBlock0@raymondhill.net": {
+          "toOverwrite": {
+            "filterLists": [
+              "user-filters",
+              "ublock-filters",
+              "ublock-badware",
+              "ublock-privacy",
+              "ublock-unbreak",
+              "ublock-quick-fixes",
+              "easylist",
+              "easyprivacy",
+              "urlhaus-1",
+              "plowe-0",
+              "curben-phishing"
+            ]
+          }
+        }
+      }
+    },
     "DisableTelemetry": true,
     "DisableDefaultBrowserAgent": true,
     "DisableFirefoxStudies": true,
@@ -28,6 +49,11 @@
     "ExtensionSettings": {
       "*": {
         "installation_mode": "allowed"
+      },
+      "uBlock0@raymondhill.net": {
+        "installation_mode": "normal_installed",
+        "private_browsing": true,
+        "default_area": "navbar"
       }
     }
   }

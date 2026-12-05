@@ -129,9 +129,9 @@ check_key() {
 
 # 5. settings/*.json parse as JSON.
 check_json() {
-  local name="settings/*.json parse as JSON"
+  local name="settings/*.json and extensions/*.json parse as JSON"
   shopt -s nullglob
-  local files=(settings/*.json)
+  local files=(settings/*.json extensions/*.json)
   shopt -u nullglob
   if ((${#files[@]} == 0)); then
     pass "$name (no files yet)"
