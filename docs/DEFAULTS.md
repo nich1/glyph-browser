@@ -325,20 +325,21 @@ Sync needs a Mozilla account; `identity.fxaccounts.enabled` locked false (see [M
 
 ## How the files get installed (later track)
 
-The wiring belongs to the build track; this section only records how Firefox 161 loads the files.
+`scripts/apply.sh` does the wiring at build time (it generates `glyph/moz.build` in the Firefox source and adds the files to `browser/installer/package-manifest.in`); this section records how Firefox 161 loads them.
 
 **Autoconfig (`glyph.cfg`).**
 
-1. Ship a defaults file in `defaults/pref/` of the installation (for example `defaults/pref/autoconfig.js`) containing:
+1. Ship a defaults file in `defaults/pref/` of the installation (Glyph's is `defaults/pref/glyph-autoconfig.js`, packed into `omni.ja`) containing:
 
    ```js
    pref("general.config.filename", "glyph.cfg");
    pref("general.config.obscure_value", 0);
+   pref("general.config.sandbox_enabled", true);
    ```
 
 2. Ship `glyph.cfg` in the installation directory (the GRE directory, next to the executable; on macOS, `Contents/Resources`).
 
-Firefox reads `general.config.filename` from the default branch (`extensions/pref/autoconfig/src/nsReadConfig.cpp:158`) and clears any user value first, so a profile cannot redirect it (`nsReadConfig.cpp:131-135`, `:165-167`). It loads the file from the GRE directory (`nsReadConfig.cpp:252`). `general.config.obscure_value` defaults to 13 (`modules/libpref/init/all.js:69`), which would make Firefox subtract 13 from every byte (`nsReadConfig.cpp:297-299`), so it must be set to 0 for a plain-text file. The first line of the file is skipped (`nsReadConfig.cpp:203` passes `isEncoded` = true, used as `skipFirstLine` in `extensions/pref/autoconfig/src/nsJSConfigTriggers.cpp:96`), which is why `glyph.cfg` starts with a comment. On the beta and release update channels the file runs in a sandbox that offers only the preference functions (`nsReadConfig.cpp:152-156`); `glyph.cfg` uses only `defaultPref` and `lockPref`, so it works either way.
+Firefox reads `general.config.filename` from the default branch (`extensions/pref/autoconfig/src/nsReadConfig.cpp:158`) and clears any user value first, so a profile cannot redirect it (`nsReadConfig.cpp:131-135`, `:165-167`). It loads the file from the GRE directory (`nsReadConfig.cpp:252`). `general.config.obscure_value` defaults to 13 (`modules/libpref/init/all.js:69`), which would make Firefox subtract 13 from every byte (`nsReadConfig.cpp:297-299`), so it must be set to 0 for a plain-text file. The first line of the file is skipped (`nsReadConfig.cpp:203` passes `isEncoded` = true, used as `skipFirstLine` in `extensions/pref/autoconfig/src/nsJSConfigTriggers.cpp:96`), which is why `glyph.cfg` starts with a comment. Firefox runs the file in a sandbox that offers only the preference functions on the beta and release update channels (`nsReadConfig.cpp:152-156`); Glyph builds on the default channel, so `glyph-autoconfig.js` turns the sandbox on explicitly. `glyph.cfg` uses only `defaultPref` and `lockPref`, which the sandbox offers.
 
 **Policies (`policies.json`).** Ship it as `distribution/policies.json` in the installation directory (`XREAppDist`, read at `toolkit/components/enterprisepolicies/EnterprisePoliciesParent.sys.mjs:797-799`). On Linux builds with system policies enabled, `/etc/<app>/policies/policies.json` takes precedence (`EnterprisePoliciesParent.sys.mjs:778-786`).
 
