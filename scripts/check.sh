@@ -202,7 +202,9 @@ check_map() {
     fail "$name" "docs/map.md is missing"
     return
   fi
-  local bad=() row path top desc cell cells=()
+  local bad=() row path top desc cell cells=() all_files
+  # Every file and folder git would commit, for the name check below.
+  all_files="$(repo_files | tr '\0' '\n' | awk -F/ '{p=""; for (i=1;i<=NF;i++) {p=(i==1?$i:p"/"$i); print p}}' | sort -u)"
   while IFS= read -r row; do
     [[ "$row" =~ ^[[:space:]]*\| ]] || continue
     # Split the row into trimmed cells; the map has no escaped pipes.
@@ -225,6 +227,13 @@ check_map() {
     if ((${#desc} > 300)); then
       bad+=("$path: row description is ${#desc} characters, over 300 (describe the folder and its entry points, not each file)")
     fi
+    # Every file name the description names in backticks exists somewhere.
+    local name_ re_
+    while IFS= read -r name_; do
+      [[ "$name_" =~ [.] && ! "$name_" =~ [[:space:]\<\>*] ]] || continue
+      re_="(^|/)${name_//./\\.}/?$"
+      grep -qE "$re_" <<<"$all_files" || bad+=("$path: row names \`$name_\`, which is not in the repository")
+    done < <(grep -oE '`[^`]+`' <<<"$desc" | tr -d '`')
     if [[ ! -e "$path" ]] && ! grep -qiE '\|[[:space:]]*planned[^|]*\|[[:space:]]*$' <<<"$row"; then
       bad+=("$path: listed in docs/map.md but does not exist (mark the row planned?)")
     fi

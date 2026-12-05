@@ -3,7 +3,8 @@
 What exists, where, and how to exercise it. Update this file in the same change
 that adds, moves or removes an area. `scripts/check.sh` fails if a top-level
 folder has no row, if a row names a path that does not exist and is not
-marked planned, or if a row's description is longer than 300 characters.
+marked planned, if a row's description is longer than 300 characters, or
+if it names a file in backticks that is not in the repository.
 
 A row describes a folder and its entry points, not every file in it. Each file
 says what it is in its own first lines, so adding a file does not edit this
