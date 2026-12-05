@@ -130,36 +130,43 @@ def check_text(text):
     return problems + check(rows)
 
 
-# Each bad ledger the check must reject. Every case once slipped past it.
-GOOD_ROWS = """\
-| 2026-12-01 | #1 | some-pattern | first time | verifier | check | wrong | none |
+# Each bad ledger the check must reject, and the message that proves it was
+# rejected for the right reason (another rule failing would hide a regression).
+# Every case once slipped past the check.
+GOOD_ROWS = """| 2026-12-01 | #1 | some-pattern | first time | verifier | check | wrong | none |
 | 2026-12-02 | #2 | some-pattern | second time | ci-build | check | wrong | a check in check.sh (#3) |
 """
+FIX = "a check in check.sh (#3)"
+LATER = "| 2026-12-03 | #4 | other-pattern | third | check | check | wrong | none |\n"
 SELFTEST = {
-    "the good ledger passes": (GOOD_ROWS, True),
-    "repeat whose newest row names no fix": (GOOD_ROWS.replace("a check in check.sh (#3)", "none"), False),
-    "repeat whose fix is `none` in backticks": (GOOD_ROWS.replace("a check in check.sh (#3)", "`none`"), False),
-    "empty process fix": (GOOD_ROWS.replace("a check in check.sh (#3)", ""), False),
-    "fix that names no pull request": (GOOD_ROWS.replace("a check in check.sh (#3)", "will add later"), False),
-    "impossible date": (GOOD_ROWS.replace("2026-12-01", "2026-02-30"), False),
-    "compact date": (GOOD_ROWS.replace("2026-12-01", "20261201"), False),
-    "Earliest later than Caught by": (GOOD_ROWS.replace("| verifier | check |", "| verifier | owner |"), False),
-    "indented row hiding a repeat": (GOOD_ROWS + "  | 2026-12-03 | #4 | some-pattern | third | check | check | wrong | none |\n", False),
-    "row without a leading pipe": (GOOD_ROWS + "2026-12-03 | #4 | Bad Pattern | x | nowhere | nowhere | bogus | none |\n", False),
-    "table split by a blank line": (GOOD_ROWS + "\n| 2026-12-03 | #4 | some-pattern | third | check | check | wrong | none |\n", False),
+    "the good ledger passes": (GOOD_ROWS, None),
+    "repeat whose newest row names no fix": (GOOD_ROWS.replace(FIX, "none"), "has come back 2 times"),
+    "repeat whose fix is `none` in backticks": (GOOD_ROWS.replace(FIX, "`none`"), "has come back 2 times"),
+    "empty process fix": (GOOD_ROWS.replace(FIX, ""), "must name the pull request"),
+    "fix that names no pull request": (GOOD_ROWS.replace(FIX, "will add later"), "must name the pull request"),
+    "impossible date": (GOOD_ROWS.replace("2026-12-02", "2026-02-30"), "is not a real YYYY-MM-DD date"),
+    "compact date": (GOOD_ROWS.replace("2026-12-02", "20261202"), "is not a real YYYY-MM-DD date"),
+    "week date": (GOOD_ROWS.replace("2026-12-02", "2026-W49-3"), "is not a real YYYY-MM-DD date"),
+    "Earliest later than Caught by": (GOOD_ROWS.replace("| verifier | check |", "| verifier | owner |"), "is later than Caught by"),
+    "indented row": (GOOD_ROWS + "  " + LATER.replace("other-pattern", "Bad Pattern"), "is not kebab-case"),
+    "row without a leading pipe": (GOOD_ROWS + LATER.lstrip("| "), "a row must start with |"),
+    "table split by a blank line": (GOOD_ROWS + "\n" + LATER, "after the Entries table ends"),
 }
 
 
 def selftest():
-    header = "## Entries\n\n| " + " | ".join(COLUMNS) + " |\n|" + "---|" * len(COLUMNS) + "\n"
+    separator = "|" + "---|" * len(COLUMNS) + "\n"
+    header = "## Entries\n\n| " + " | ".join(COLUMNS) + " |\n" + separator
     problems = []
-    for name, (rows, should_pass) in SELFTEST.items():
-        passed = not check_text(header + rows)
-        if passed != should_pass:
-            problems.append(f"selftest: {name}: check {'passed' if passed else 'failed'}, expected it to {'pass' if should_pass else 'fail'}")
-    no_separator = header.replace("|" + "---|" * len(COLUMNS) + "\n", "") + GOOD_ROWS
-    if not check_text(no_separator):
-        problems.append("selftest: missing separator line: check passed, expected it to fail")
+    for name, (rows, expected) in SELFTEST.items():
+        got = check_text(header + rows)
+        if expected is None and got:
+            problems.append(f"selftest: {name}: expected no problems, got {got[0]}")
+        elif expected is not None and not any(expected in g for g in got):
+            problems.append(f"selftest: {name}: expected a problem containing '{expected}', got {got or 'none'}")
+    no_separator = header.replace(separator, "") + GOOD_ROWS
+    if not any("separator" in g for g in check_text(no_separator)):
+        problems.append("selftest: missing separator line: not rejected")
     return problems
 
 
