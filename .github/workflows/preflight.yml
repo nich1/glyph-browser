@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
 
 # A newer push to a pull request replaces its running preflight; runs on main
-# finish (they seed the source cache).
+# finish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -92,17 +92,6 @@ jobs:
           echo "version=$(tr -d '[:space:]' < version)" >> "$GITHUB_OUTPUT"
           echo "home=$HOME" >> "$GITHUB_OUTPUT"
 
-      # The source tarball (about 800 MB). fetch.sh skips the download when
-      # it is already in downloads/ and still verifies its signature, so a
-      # restored copy is checked exactly like a fresh one.
-      - name: Restore Firefox source download
-        id: source-cache
-        if: steps.mozconfig.outputs.present == 'true'
-        uses: actions/cache/restore@v6
-        with:
-          key: firefox-source-${{ steps.keys.outputs.version }}
-          path: downloads/firefox-${{ steps.keys.outputs.version }}.source.tar.xz
-
       - name: Fetch and verify Firefox source
         id: fetch
         if: steps.mozconfig.outputs.present == 'true'
@@ -113,19 +102,6 @@ jobs:
             exit 1
           fi
           echo "FETCH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
-
-      # Saved only outside pull requests, like the toolchain cache, so pull
-      # requests don't each leave an 800 MB copy in the repository's 10 GB
-      # cache allowance. Linux and macOS save; the Windows job would only race
-      # the Linux one for the same entry.
-      - name: Save Firefox source download
-        if: >-
-          steps.fetch.outcome == 'success' && github.event_name != 'pull_request'
-          && steps.source-cache.outputs.cache-hit != 'true' && matrix.platform != 'windows-cross'
-        uses: actions/cache/save@v6
-        with:
-          key: ${{ steps.source-cache.outputs.cache-primary-key }}
-          path: downloads/firefox-${{ steps.keys.outputs.version }}.source.tar.xz
 
       - name: Apply Glyph patches and settings
         if: steps.mozconfig.outputs.present == 'true'
@@ -216,7 +192,6 @@ jobs:
         if: always()
         env:
           PRESENT: ${{ steps.mozconfig.outputs.present }}
-          SOURCE_HIT: ${{ steps.source-cache.outputs.cache-hit }}
           MOZBUILD_MATCHED: ${{ steps.mozbuild-cache.outputs.cache-matched-key }}
           JOB_STATUS: ${{ job.status }}
         run: |
@@ -228,7 +203,9 @@ jobs:
               echo "Skipped: \`$MOZCONFIG_FILE\` does not exist yet."
               exit 0
             fi
-            if [[ "$SOURCE_HIT" == true ]]; then source_note="tarball from cache"; else source_note="downloaded"; fi
+            # No source cache: the 820 MB tarball would crowd the compiler cache
+            # out of the repository's 10 GB allowance, for ~45 s saved.
+            source_note="downloaded"
             if [[ "$RUNNER_OS" != Linux ]]; then
               toolchain_note="not cached on this platform"
             else
