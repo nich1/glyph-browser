@@ -253,6 +253,10 @@ class RunWithFakeBrowser(unittest.TestCase):
         self.assertIn("browser crashed or hung", results["sites"][1]["error"])
         self.assertTrue(results["prefs"])
         self.assertIn("**2 of 4 sites loaded.**", report)
+        # visit() passes the chrome script's messages through summarize_console.
+        a = results["sites"][0]
+        self.assertEqual((a["console_errors"], a["console_report_only"]), (2, 0))
+        self.assertEqual(a["console_by_category"], {"content javascript": 2})
 
     def test_restart_fails(self):
         code, results, report = self.go(

@@ -121,10 +121,10 @@ def report_only(category):
     A Report-Only policy blocks nothing: the browser only logs what it would
     have blocked, at error level. Firefox names these CSP_CSPRO*
     (dom/security/nsCSPContext.cpp:1745-1850; nsCSPUtils.cpp:257 adds "CSP_").
-    CSP_tooManyReports is logged once when a page's violation reports hit the
-    rate limit (nsCSPContext.cpp:1241-1247), for either kind of policy; it
-    only comes with a flood of violations, which a site in report-only trials
-    produces, so it is counted with them.
+    CSP_tooManyReports is logged when a page's violation reports hit the rate
+    limit, at most once per 2 s window (nsCSPContext.cpp:1232-1247), for
+    either kind of policy. Counting it here can drop only that notice: each
+    enforced violation still logs its own CSP_CSP* message, which counts.
     """
     return category.startswith("CSP_CSPRO") or category == "CSP_tooManyReports"
 
@@ -446,7 +446,7 @@ def render_report(results):
         "Console errors count error-level console messages from web content during the "
         "visit (script errors, CSP and cookie rejections; categories in results.json); "
         "≥ means the browser's console buffer overflowed. "
-        "Report-only counts warnings from a site's Report-Only security policy, which "
+        "Report-only counts messages from a site's Report-Only security policy, which "
         "blocks nothing; they are not counted as errors, but a flood of them can "
         "overflow the buffer."
     )

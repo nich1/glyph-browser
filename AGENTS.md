@@ -65,6 +65,12 @@ policy name you use is checked against the Firefox source at the version in
 after `scripts/fetch.sh`). Never write one from memory. Cite where you found
 it in the pull request.
 
+**Claims about Firefox's behaviour.** A comment or doc that says what Firefox
+does (when something is logged, applied or skipped) cites the lines, and you
+have read the conditions around them first: the guarding `if`, the
+preference that gates it, any flag that resets. Write what the code does
+under those conditions, not what a name or a single line suggests.
+
 **Zero telemetry.** No new network connection, of any kind, unless a line in
 `docs/DECISIONS.md` ("Background connections") allows it. If unsure, stop and
 ask.
