@@ -23,6 +23,22 @@ When there is a newer release, the workflow opens an issue titled "Firefox <new>
 
 It needs only `curl` and `python3`. Run it locally with `scripts/upstream.sh`. For testing, `GLYPH_PRODUCT_DETAILS_URL`, `GLYPH_ARCHIVE_BASE` and `GLYPH_VERSION_FILE` override the product-details URL, the archive base and the version file.
 
+## Trying the patches on the new release
+
+When the watcher opens an issue, the same run calls `.github/workflows/upstream-trial.yml`, which runs `scripts/try-version.sh <new version>` and posts its report as a comment on the issue. The run fails (red) if anything does not apply, so the issue and the run both say which patch needs work. Run the trial by hand from the Actions tab ("Upstream trial", input `version`, optional `issue`) for any release; without `issue` it comments on the open "Firefox <version> is out" issue if there is one, and always puts the report in the run summary.
+
+`scripts/try-version.sh <version>` does not build. In a scratch directory (`--work DIR`, default `$RUNNER_TEMP` or `$TMPDIR`/`glyph-try`; never `firefox-src/`) it:
+
+1. downloads and verifies that release's source with `scripts/fetch.sh` (through `GLYPH_FETCH_VERSION`, `GLYPH_FETCH_DOWNLOADS` and `GLYPH_FETCH_DEST`);
+2. checks each `patches/**/*.patch`, in `scripts/apply.sh`'s order, with `git apply --check` against the untouched source: applies cleanly, applies at an offset (fine, but worth refreshing), or fails. A patch git rejects is retried with `patch --dry-run -F3` to tell "applies only with fuzz" (a trivial refresh) from a real conflict, and the report quotes each failing hunk;
+3. checks the settings in the untouched source (`scripts/try-checks.py settings`). Each line of `settings/glyph.cfg` must be a `//` comment or a pref call in the one form the check reads. Each preference there, and each `general.config.*` one `apply.sh` writes, must still have a desktop default. That means a definition line: `- name:` in `StaticPrefList.yaml`, `pref(...)` outside comments in a default-prefs file, or an entry of the new tab's `PREFS_CONFIG`. Comments, test directories and Android-only `#ifdef` blocks don't count. A preference with no default fails, unless it is on the short `READ_ONLY_OK` list in `scripts/try-checks.py` and is still read in code. Every key and value of `settings/policies.json` is checked against Firefox's policy schema. Firefox drops unknown keys silently, so unknown keys fail, and so do wrong types, enum and const values, `anyOf`/`oneOf`, `required`, `pattern`, URLs and lengths. A schema keyword the check doesn't understand fails rather than being skipped;
+4. applies the patches in order, as `apply.sh` would, and runs `scripts/apply-fixups.py` on the result;
+5. checks, on that patched tree, the anchors `apply.sh` relies on (`scripts/try-checks.py anchors`, which reads them from `apply.sh`): the `@RESPATH@/browser/defaults/settings` line in `browser/installer/package-manifest.in`, the unofficial branding's Mac files, the root `moz.build`.
+
+It writes a Markdown report (`--report FILE`, default in the work directory) and exits 0 if everything applies, 1 if anything fails, 2 if the source could not be fetched. It needs `curl`, `gpg`, `tar`, `git`, `patch`, `python3` and about 6 GB of disk per version.
+
+`scripts/try-checks.py selftest` builds small fixture trees and checks that each guard rejects the input it should (`scripts/check.sh` runs it). When you change a check, add a case for it to `CASES` in that file.
+
 ## Bumping is still manual
 
-The watcher only opens an issue. To move to the new release, open a PR that bumps `version` and re-runs the patch pipeline (fetch, apply the patches, build). Read the security advisories first: a security release takes the fast lane. Automating the bump is part of M5 in `docs/PLAN.md`.
+To move to the new release, open a PR that bumps `version`, fixes the patches the trial report names, and re-runs the patch pipeline (fetch, apply the patches, build). Read the security advisories first: a security release takes the fast lane. Automating the bump is part of M5 in `docs/PLAN.md`.

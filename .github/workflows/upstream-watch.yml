@@ -1,5 +1,6 @@
 # Watch Mozilla's release data and open an issue when a newer Firefox
-# release is out. See docs/upstream.md.
+# release is out, then try Glyph's patches against it and comment the report
+# on that issue (upstream-trial.yml). See docs/upstream.md.
 name: Upstream watch
 
 on:
@@ -13,12 +14,17 @@ concurrency:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   watch:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
     timeout-minutes: 10
+    outputs:
+      latest: ${{ steps.check.outputs.latest }}
+      issue: ${{ steps.issue.outputs.number }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,6 +46,7 @@ jobs:
           esac
 
       - name: Open an issue for the new release
+        id: issue
         if: steps.check.outputs.newer == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,7 +73,7 @@ jobs:
           Check the advisories first: a security release takes the fast lane.
           To move to it, open a PR that bumps \`version\` and re-runs the patch pipeline (see docs/upstream.md).
 
-          Opened by the upstream-watch workflow.
+          Opened by the upstream-watch workflow. The upstream-trial workflow comments below with which Glyph patches still apply.
           EOF
           )"
 
@@ -80,4 +87,20 @@ jobs:
             echo "No 'upstream' label in this repository; opening the issue without a label."
           fi
 
-          gh issue create --title "$title" --body "$body" "${label_args[@]}"
+          url="$(gh issue create --title "$title" --body "$body" "${label_args[@]}")"
+          echo "$url"
+          echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
+
+  # Only for a newly opened issue, so the trial runs once per release.
+  trial:
+    needs: watch
+    if: needs.watch.outputs.issue != ''
+    permissions:
+      contents: read
+      issues: write
+    # zizmor prefers GitHub's newer "$/..." form, but the pinned actionlint
+    # rejects it; keep "./..." until actionlint accepts "$/".
+    uses: ./.github/workflows/upstream-trial.yml # zizmor: ignore[self-repository]
+    with:
+      version: ${{ needs.watch.outputs.latest }}
+      issue: ${{ needs.watch.outputs.issue }}
