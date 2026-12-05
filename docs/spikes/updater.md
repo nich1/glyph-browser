@@ -10,8 +10,8 @@ Source citations are paths in the Firefox 161.0.1 source (`firefox-161.0.1/`), w
 
 ## The recipe in ten lines
 
-1. Build with `--enable-updater --enable-update-channel=release`, `--disable-maintenance-service` and `--disable-update-agent`. Never use `--enable-unverified-updates`.
-2. Set `MAR_CHANNEL_ID=glyph-release` and `ACCEPTED_MAR_CHANNEL_IDS=glyph-release` in the mozconfig, so Mozilla's MARs are rejected even before the signature check.
+1. Build with `--enable-updater --enable-update-channel=release`, `--disable-maintenance-service` (Windows mozconfig only) and `--disable-update-agent` (Windows and macOS mozconfigs only: configure rejects both options on targets they don't apply to). Never use `--enable-unverified-updates`.
+2. Set `MAR_CHANNEL_ID=glyph-release` and `ACCEPTED_MAR_CHANNEL_IDS=glyph-release` in the mozconfig, so Mozilla's MARs are rejected by a second check after the signature check.
 3. Before configuring, overwrite all six non-test `.der` files in `toolkit/mozapps/update/updater/` with Glyph's two public certificates, so no Glyph build trusts a Mozilla key on any channel.
 4. Patch `build/application.ini.in` so the update URL is `https://<feed>/update/%CHANNEL%/%BUILD_TARGET%/update.xml`. That drops locale, OS version, CPU and RAM from the request.
 5. Make complete MARs with `./mach repackage mar`, then sign them with `signmar` on a Linux job, using an RSA-4096 key held in a GitHub secret.
@@ -136,7 +136,7 @@ The updater (`toolkit/mozapps/update/updater/updater.cpp`) refuses a MAR unless 
 2. **MAR channel** (`archivereader.cpp:119-149`): the MAR's channel ID must be in `ACCEPTED_MAR_CHANNEL_IDS`. The updater reads that list at runtime from `update-settings.ini` in the install directory (`updater.cpp:3341-3396`). The file is generated from `build/update-settings.ini` (`build/moz.build:120`) and is itself replaced by each MAR, so a release can move users to another channel. A mismatch is error 22, `MAR_CHANNEL_MISMATCH_ERROR`.
 3. **No downgrade** (`archivereader.cpp:150-165`): the MAR's product version must not be lower than the installed `MOZ_APP_VERSION`. A lower version is error 23, `VERSION_DOWNGRADE_ERROR`. An equal version passes.
 
-The result goes into `update.status` in the update directory. The updater's log is `last-update.log` next to it.
+The result goes into `update.status` in the update directory. The updater's log is rotated to `last-update.log` in the parent `updates/` folder.
 
 ### 1.6 The channel
 
@@ -150,7 +150,7 @@ Glyph's current `build/mozconfig` (from S1) sets no channel, so it builds as `de
 ### 1.7 Background updates
 
 - **In-app checks** run while the browser is open, every `app.update.interval` seconds. The interval is a branding pref: 21600 (6 h) in `browser/branding/official/pref/firefox-branding.js:11`, and 86400 (24 h) in `browser/branding/unofficial/pref/firefox-branding.js:11`. `app.update.auto` (`firefox.js:156`) decides whether to download without asking. On Windows this setting lives in a per-install file, not the profile (`UpdateUtils.sys.mjs:176-216`).
-- **The background update task** updates while the browser is closed. It is Windows-only today (`toolkit/mozapps/update/docs/BackgroundUpdates.md`) and runs every 7 hours (`app.update.background.interval`, `firefox.js:189`). It is built when `--enable-update-agent` is on, which is the default when background tasks and the updater are on (`update-programs.configure:223-253`). It needs the maintenance service (`firefox.js:193-204`). It also starts Nimbus and the Firefox Messaging System (`BackgroundTask_backgroundupdate.sys.mjs:246-352`), and submits a `background-update` Glean ping (`BackgroundTask_backgroundupdate.sys.mjs:241`, `toolkit/mozapps/update/pings.yaml:8`).
+- **The background update task** updates while the browser is closed. Firefox's docs call it Windows-only (`toolkit/mozapps/update/docs/BackgroundUpdates.md`), but configure builds it on macOS too (`update-programs.configure:216`, `when=target_is_windows | target_is_osx`) and runs every 7 hours (`app.update.background.interval`, `firefox.js:189`). It is built when `--enable-update-agent` is on, which is the default when background tasks and the updater are on (`update-programs.configure:223-253`). It needs the maintenance service (`firefox.js:193-204`). It also starts Nimbus and the Firefox Messaging System (`BackgroundTask_backgroundupdate.sys.mjs:246-352`), and submits a `background-update` Glean ping (`BackgroundTask_backgroundupdate.sys.mjs:241`, `toolkit/mozapps/update/pings.yaml:8`).
 - **BITS** (Windows): `--enable-bits-download` is on by default on Windows (`toolkit/moz.configure:2181-2196`), with the pref `app.update.BITS.enabled` (`firefox.js:180`). Downloads go through Windows' BITS service to the same URL. No other data is sent.
 
 ### 1.8 The Windows maintenance service
@@ -171,7 +171,7 @@ Glyph's current `build/mozconfig` (from S1) sets no channel, so it builds as `de
 | `MOZ_UPDATE_CHANNEL` | Primary | Secondary |
 |---|---|---|
 | `beta`, `release`, `esr` (line 110) | `release_primary.der` | `release_secondary.der` |
-| `nightly`, `aurora`, `nightly-*` (lines 113-125) | `nightly_aurora_level3_primary.der` | `nightly_aurora_level3_secondary.der` |
+| `nightly`, `aurora` and a fixed list of `nightly-...` names (lines 113-125; not a wildcard) | `nightly_aurora_level3_primary.der` | `nightly_aurora_level3_secondary.der` |
 | anything else, including `default` (lines 126-128) | `dep1.der` | `dep2.der` |
 
 `dep1.der`, `dep2.der` and `xpcshellCertificate.der` are also compiled into test updaters (`updater-dep`, `updater-xpcshell`; `archivereader.cpp:19-31`). The shipped updater doesn't use those.
@@ -245,9 +245,9 @@ Signing changes the file's size and SHA-512, so write `update.xml` **after** sig
 | Check | Command | Expected |
 |---|---|---|
 | Signature with Glyph's key | `signmar -d nssdb -n glyph-mar-1 -v signed.mar` | exit 0 |
-| One signature, right algorithm, right channel and version | `mar -T signed.mar` (Python tool, or `<objdir>/dist/host/bin/mar -T`) | 1 signature, algorithm 2, product info `glyph-release` / `<version>` |
-| Wrong key is rejected | `signmar -d nssdb -n glyph-mar-2 -v signed.mar` | fails |
-| End to end | Section 6, steps 9 to 12 | `update.status` shows `succeeded`; bad MARs show 19, 22 or 23 |
+| One signature, right algorithm, right channel and version | `mar -T signed.mar` (the in-tree `<objdir>/dist/host/bin/mar -T` prints the signature count, channel and version but not the algorithm; the algorithm check is `signmar -v` passing, since `mar_verify.c:262` only accepts algorithm 2) | 1 signature, product info `glyph-release` / `<version>` |
+| Wrong key is rejected | Import the `glyph-mar-2` public certificate into a scratch copy of `nssdb` first (otherwise the command fails only because the name is unknown), then `signmar -d nssdb-copy -n glyph-mar-2 -v signed.mar` | fails with a verification error |
+| End to end | Section 6, steps 9 to 12 | `update.status` shows `succeeded`; bad MARs log `refreshUpdateStatus - status = failed: 19`, `22` or `23` |
 
 ## Prior art: how other forks ship an updater
 
@@ -269,10 +269,10 @@ Signing changes the file's size and SHA-512, so write `update.xml` **after** sig
 | Option | Why |
 |---|---|
 | `--enable-updater` (replaces today's `--disable-updater`) | Builds the updater, `update-settings.ini` and the `[AppUpdate]` section. |
-| `--enable-update-channel=release` | Release defaults, and the `release_*.der` key slots. |
+| `--enable-update-channel=release` | Release defaults, and the `release_*.der` key slots. Side effects: `MOZ_APP_REMOTINGNAME` becomes the bare app name (`toolkit/moz.configure:3363-3369`), which is "firefox" until branding lands and so collides with stock Firefox; and a 32-bit Windows release build requires Mozilla's stub installer (`browser/moz.configure:27-49`), which downloads from Mozilla, so Glyph ships 64-bit only. |
 | `export MAR_CHANNEL_ID=glyph-release` and `export ACCEPTED_MAR_CHANNEL_IDS=glyph-release` | Glyph's own MAR channel. Rejects Mozilla's MARs. |
-| `--disable-maintenance-service` | Unusable without Authenticode signing, and it collides with Firefox's service (section 1.8). |
-| `--disable-update-agent` | The background task needs the maintenance service, and it turns on Nimbus and a Glean ping (section 1.7). |
+| `--disable-maintenance-service` (Windows mozconfig only; on other targets configure fails with "not available in this configuration", `python/mozbuild/mozbuild/configure/__init__.py:686-692`) | Unusable without Authenticode signing, and it collides with Firefox's service (section 1.8). |
+| `--disable-update-agent` (Windows and macOS mozconfigs only, same reason) | The background task needs the maintenance service, and it turns on Nimbus and a Glean ping (section 1.7). |
 | `--disable-default-browser-agent` | Not part of the updater, but it lives in the same configure file and is a scheduled Windows task that reports telemetry. It belongs on S4's list. |
 | `--enable-bits-download` (default, Windows) | Keep for now; see open question 6. |
 | **Never** `--enable-unverified-updates` | It turns off signature checks. |
@@ -290,7 +290,7 @@ Signing changes the file's size and SHA-512, so write `update.xml` **after** sig
 
 ### 3.3 Prefs (`settings/glyph.cfg`)
 
-- `app.update.auto`: true by default, matching the decision for a built-in auto-updater. Users can switch to "check but let me choose" in Settings (`docs/HowToDisable.md`).
+- `app.update.auto`: true by default, matching the decision for a built-in auto-updater. Users can switch to "check but let me choose" in Settings (Firefox's `toolkit/mozapps/update/docs/HowToDisable.md`).
 - `app.update.staging.enabled`: keep true.
 - `app.update.log`: false in releases, true for S3 debugging.
 - Leave `app.update.channel` alone. It comes from the build via `channel-prefs.js`.
@@ -381,27 +381,27 @@ The MAR is too large for a Pages repository, which has a 100 MB per-file limit, 
 
 Prerequisite: S1 produces a runnable Linux x64 build. Use **throwaway test keys** made with section 2.3, named `s3-test-1` and `s3-test-2`. Never use the production keys for the spike.
 
-Versioning for the test: build 0.0.1 with `browser/config/version.txt` set to `0.0.1`, and build 0.0.2 with `0.0.2`. This is Zen's model (open question 1). Give each a visible marker: a locked pref `glyph.s3.build` with the build's version in `glyph.cfg`. The second build can be incremental: change those two files, set `MOZ_BUILD_DATE` to a later timestamp, and run `./mach build` again.
+Versioning for the test: build 0.0.1 with `browser/config/version.txt` set to `0.0.1`, and build 0.0.2 with `0.0.2`. This is Zen's model (open question 1). Give each a visible marker: a pref `glyph.s3.build` with the build's version, set in a file under `defaults/pref/` (or in `glyph.cfg` once the settings pipeline installs it). The second build can be incremental: change those two files, set `MOZ_BUILD_DATE` to a later timestamp, and run `./mach build` again.
 
 ### Linux
 
 | # | Step | How to verify |
 |---|---|---|
-| 1 | Fetch and patch: `scripts/fetch.sh`, apply `update-url.patch`, copy the test `.der` files into the six slots, apply the mozconfig changes from section 3.1. | `git -C firefox-src diff --stat` shows the URL change. `cmp` each slot against `s3-test-1.der` or `s3-test-2.der`. |
+| 1 | Fetch and patch: `scripts/fetch.sh`, apply `update-url.patch`, copy the test `.der` files into the six slots, apply the mozconfig changes from section 3.1 that apply to Linux (not the two Windows/macOS-only options). | `firefox-src` is not a git repository, so check the patch with `grep -n URL firefox-src/build/application.ini.in`. `cmp` each slot against `s3-test-1.der` or `s3-test-2.der`. |
 | 2 | Build and package 0.0.1: `./mach build && ./mach package`. | The `dist/*.tar.xz` contains `updater`, `update-settings.ini` with `ACCEPTED_MAR_CHANNEL_IDS=glyph-release`, `precomplete`, and an `application.ini` whose `[AppUpdate] URL` is Glyph's. `primaryCert.h` matches `s3-test-1.der` (section 2.2). |
 | 3 | Build and package 0.0.2, as above. | Its `application.ini` shows `Version=0.0.2` and a later `BuildID`. |
 | 4 | Make the MAR: `./mach repackage mar --input <0.0.2 tarball> --mar <objdir>/dist/host/bin/mar --arch x86_64 --mar-channel-id glyph-release --output glyph-0.0.2.linux-x86_64.complete.mar`. | `mar -T` lists files and the product info `glyph-release` / `0.0.2`, with 0 signatures. |
-| 5 | Sign with `signmar` (section 2.4). Also try the Python tool's hash-and-inject path. | `signmar -v` exits 0. `mar -T` shows exactly 1 signature, algorithm 2. |
+| 5 | Sign with `signmar` (section 2.4). Also try the Python tool's hash-and-inject path. | `signmar -v` exits 0 (which also means algorithm 2). `mar -T` shows exactly 1 signature. |
 | 6 | Write `feed/update/release/Linux_x86_64-gcc3/update.xml` (section 1.3) using 0.0.2's `BuildID` and the **signed** MAR's size and SHA-512. Put the MAR under `feed/`. | `xmllint --noout` passes. The size equals `stat -c %s` of the signed MAR. |
 | 7 | Serve it: `python3 -m http.server 8000 --directory feed`. | `curl -sI http://127.0.0.1:8000/update/release/Linux_x86_64-gcc3/update.xml` returns 200. The MAR returns 200 with the right `Content-Length`. |
 | 8 | Install 0.0.1: extract the tarball into a user-writable folder, `~/s3/glyph`. Add `distribution/policies.json` with `{"policies": {"AppUpdateURL": "http://127.0.0.1:8000/update/release/%BUILD_TARGET%/update.xml"}}` (`SettingUpAnUpdateServer.md`). Start it with a fresh profile (`-profile ~/s3/p1`) and `app.update.log=true`. | `about:policies` shows `AppUpdateURL`. The About dialog shows 0.0.1. |
 | 9 | Check for updates from the About dialog. | The Browser Console logs `getUpdateURL - update URL:` with `Linux_x86_64-gcc3` and `force=1`. The server log shows `GET .../update.xml`, then `GET` for the MAR. The dialog offers "Restart to update". `update.status` in the update directory (find it with the command in `SettingUpAnUpdateServer.md`) reads `applied`. |
 | 10 | Restart. | The About dialog shows 0.0.2. `about:support` shows 0.0.2's Build ID. `glyph.s3.build` is `0.0.2`. `last-update.log` ends in success. `update.status` reads `succeeded`, or the update directory is cleaned up. |
 | 11 | Check again from 0.0.2. | The log shows `skipping update because the update's application version is not greater` (`UpdateService.sys.mjs:3809-3820`). Nothing is downloaded. |
-| 12 | Negative tests, each on a fresh 0.0.1 install: (a) a MAR signed with an unrelated key; (b) an unsigned MAR; (c) a MAR made with `--mar-channel-id firefox-mozilla-release`; (d) a 0.0.0 MAR offered with a higher feed `appVersion`; (e) Mozilla's official 161.0.1 complete MAR. | (a), (b) and (e) fail with `update.status` `failed: 19`. (c) fails with 22. (d) fails with 23. In every case the install stays at 0.0.1 and starts normally. |
+| 12 | Negative tests, each on a fresh 0.0.1 install: (a) a MAR signed with an unrelated key; (b) an unsigned MAR; (c) a MAR made with `--mar-channel-id firefox-mozilla-release`; (d) a 0.0.0 MAR offered with a higher feed `appVersion`; (e) Mozilla's official 161.0.1 complete MAR. | Sign (c) and (d) with `s3-test-1`, or they fail the signature check with 19 first. Make (d) with the Python `mar` tool's `-V 0.0.0`, since `repackage mar` takes the version from the package (`repackaging/mar.py:65`). (a), (b) and (e) fail with 19, (c) with 22, (d) with 23. Read the code from the Browser Console line `refreshUpdateStatus - status = failed: N`, the `errorCode` in `updates.xml`, or `updates/last-update.log`: the failed patch directory, and its `update.status`, is deleted on fallback (`UpdateService.sys.mjs:1528-1545`). In every case the install stays at 0.0.1 and starts normally. |
 | 13 | Swap the recovery key in: sign the 0.0.2 MAR with `s3-test-2` (secondary slot) and update a fresh 0.0.1. | Succeeds. This proves recovery from a lost signing key. |
-| 14 | Check the trimmed URL: remove the policy so the baked-in URL is used, and point the test host at the local server (for example via `/etc/hosts`). | The request path has only channel and target. There's no locale, OS version, CPU or RAM in the server log. |
-| 15 | Real hosting: put `update.xml` on a test Pages site and the MAR on a draft or prerelease GitHub Release, then repeat steps 8 to 10 against them. | The update succeeds through GitHub's redirect to `objects.githubusercontent.com`. |
+| 14 | Check the trimmed URL: remove the policy so the baked-in URL is used, and read the `getUpdateURL - update URL:` line in the Browser Console (an `/etc/hosts` redirect would need an HTTPS server with a trusted test certificate, since the baked-in URL is `https://`). | The request path has only channel and target. There's no locale, OS version, CPU or RAM in the server log. |
+| 15 | Real hosting: put `update.xml` on a test Pages site and the MAR on a draft or prerelease GitHub Release, then repeat steps 8 to 10 against them. | The update succeeds through GitHub's redirect to its release-asset host. |
 | 16 | Privacy check during steps 9 and 10: run with a proxy or `ss -tp` / Wireshark. | The only connections are to the feed host and the MAR host. Nothing goes to `*.mozilla.org` or `*.mozilla.com` for updates or telemetry. |
 | 17 | Side effects of the version scheme on 0.0.2: user agent, add-on install from addons.mozilla.org, `about:support` Gecko version. | The UA still says `Firefox/161.0`, uBlock Origin installs and updates, and the platform version is 161.0.1. If any of these break, fall back to `appVersion` = the Firefox version and record the result under open question 1. |
 
