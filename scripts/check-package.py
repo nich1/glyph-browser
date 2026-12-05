@@ -6,58 +6,41 @@
 PACKAGE is the archive `./mach package` makes on Linux (firefox-*.tar.xz) or an
 unpacked installation directory.
 
-Without --run, checks that application.ini names the vendor Glyph and the
-application Glyph (these decide the profile folder) with remoting name glyph,
-and that the files scripts/apply.sh installs are in the package where Firefox
-reads them:
+This file is the core: the package reader, a minimal Marionette client (no
+packages needed), the browser launch, the profile-location test and the
+command line. The checks themselves live in scripts/checks/, one module per
+feature, run in sorted order of their file names; each module's docstring
+says what it checks. A new feature adds a module there; it does not edit this
+file. A module may define:
 
-  glyph.cfg                          identical to settings/glyph.cfg
-  defaults/pref/glyph-autoconfig.js  inside omni.ja (or loose), pointing
-                                     general.config.filename at glyph.cfg
-  distribution/policies.json         identical to settings/policies.json
-  distribution/extensions/<id>.xpi   for each extension pinned in
-                                     extensions/extensions.json, with the
-                                     pinned size and SHA-256
-  no pingsender                      patches/privacy/telemetry-remove-pingsender.patch
-                                     took it out (stock Firefox ships it)
+  static_checks(pkg, core)    checks on the package's files, without running
+                              it. pkg is a Package (pkg.read("rel/path")
+                              returns bytes or None); core holds ok, fail,
+                              read_omni, ROOT, CFG, POLICIES, EXTENSIONS and
+                              LOCKPREF.
+  READ_BACK                   the body of a JavaScript function, run in the
+                              browser's chrome context with one argument,
+                              args, and returning a JSON-able value. Every
+                              module's READ_BACK runs in one script, right
+                              after the browser starts.
+  read_back_args(core)        the JSON-able value passed as args (default None).
+  runtime_checks(got, client, core)
+                              checks on the running browser (with --run). got
+                              is what READ_BACK returned (None without one),
+                              client the Marionette client, in chrome context.
 
-With --run, also starts the browser headless with a fresh profile, connects
-over Marionette (a minimal client is built in, no packages needed) and reads
-back, in the browser's own chrome context:
+Without --run, runs every module's static checks. With --run, also starts the
+browser headless with a fresh profile, connects over Marionette and runs every
+module's runtime checks, then, on Linux, starts it once more with an empty
+home directory and no --profile, and checks it made its profile in
+~/.config/glyph/glyph and nothing in Firefox's ~/.mozilla or ~/.config/mozilla.
 
-  - every lockPref("name", value) line of glyph.cfg: the pref is locked and
-    has that value;
-  - the enterprise policy engine is active and every top-level policy in
-    policies.json was accepted, and if DisableFirefoxStudies is set, studies
-    (the "Shield" feature) are disallowed;
-  - telemetry is compiled out: Services.telemetry.canRecordBase and
-    canRecordExtended are false and stay false when set to true (stock
-    Firefox turns canRecordBase on at startup and lets chrome code set both;
-    patches/privacy/telemetry-recording-off.patch), AppConstants.MOZ_NORMANDY
-    is false (patches/privacy/telemetry-no-healthreport-normandy.patch), and
-    AppConstants.MOZ_TELEMETRY_REPORTING is false (build/mozconfig);
-  - the browser calls itself Glyph by Glyph (Services.appinfo), while its
-    user agent says Firefox and not Glyph;
-  - each pinned extension is installed in the new profile from the package's
-    distribution/ directory, at the pinned version, signed and enabled; its
-    ExtensionSettings entry (uninstall, disable, private windows) is in effect;
-    the browser serves its "3rdparty" policy as the extension's managed
-    storage; and the extension has started and saved its filter-list
-    selection, which includes every list the policy turns on.
-
-and, on Linux, starts it once more with an empty home directory and no
---profile, and checks it made its profile in ~/.config/glyph/glyph and
-nothing in Firefox's ~/.mozilla or ~/.config/mozilla.
-
-The runtime check needs no network: the extension comes from the package and
-uBlock Origin's first-run list selection uses the catalogue inside its XPI.
-
-A settings file missing from settings/ is not checked. Exits 1 on any failure.
+The runtime check needs no network. A settings file missing from settings/ is
+not checked. Exits 1 on any failure.
 """
 
 import argparse
-import configparser
-import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -69,6 +52,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import types
 import zipfile
 from pathlib import Path
 
@@ -76,11 +60,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CFG = ROOT / "settings" / "glyph.cfg"
 POLICIES = ROOT / "settings" / "policies.json"
 EXTENSIONS = ROOT / "extensions" / "extensions.json"
-AUTOCONFIG = "defaults/pref/glyph-autoconfig.js"
-
-# application.ini [App] values set by build/mozconfig and patches/branding/.
-# Vendor and Name make the profile folder; a Profile= line would override them.
-APP_INI = {"Vendor": "Glyph", "Name": "Glyph", "RemotingName": "glyph"}
+CHECKS = Path(__file__).resolve().parent / "checks"
 
 failures = []
 
@@ -129,91 +109,6 @@ def read_omni(pkg, rel):
             return None
 
 
-def pinned_extensions():
-    if not EXTENSIONS.is_file():
-        return []
-    return json.loads(EXTENSIONS.read_text(encoding="utf-8"))["extensions"]
-
-
-def check_branding(pkg):
-    data = pkg.read("application.ini")
-    if data is None:
-        fail("application.ini is not in the package root")
-        return
-    ini = configparser.ConfigParser(interpolation=None)
-    ini.optionxform = str
-    ini.read_string(data.decode())
-    app = ini["App"] if ini.has_section("App") else {}
-    bad = [f"{k}={app.get(k)!r}, want {v!r}" for k, v in APP_INI.items() if app.get(k) != v]
-    if "Profile" in app:
-        bad.append(f"Profile={app['Profile']!r} is set; it would override Vendor and Name")
-    if bad:
-        fail("application.ini: " + "; ".join(bad))
-    else:
-        ok("application.ini names vendor Glyph, application Glyph, remoting name glyph")
-
-
-def check_files(pkg):
-    if CFG.is_file():
-        got = pkg.read("glyph.cfg")
-        if got is None:
-            fail("glyph.cfg is not in the package root (next to the executable)")
-        elif got != CFG.read_bytes():
-            fail("glyph.cfg in the package differs from settings/glyph.cfg")
-        else:
-            ok("glyph.cfg is next to the executable and matches settings/glyph.cfg")
-
-        where, text = "omni.ja!/" + AUTOCONFIG, read_omni(pkg, AUTOCONFIG)
-        if text is None:
-            where, text = AUTOCONFIG, pkg.read(AUTOCONFIG)
-        if text is None:
-            fail(f"{AUTOCONFIG} is neither inside omni.ja nor in the package")
-        else:
-            text = text.decode()
-            want = [
-                'pref("general.config.filename", "glyph.cfg");',
-                'pref("general.config.obscure_value", 0);',
-            ]
-            missing = [w for w in want if w not in text]
-            if missing:
-                fail(f"{where} lacks: {' '.join(missing)}")
-            else:
-                ok(f"{where} points autoconfig at glyph.cfg")
-    else:
-        print("SKIP  settings/glyph.cfg does not exist")
-
-    if POLICIES.is_file():
-        got = pkg.read("distribution/policies.json")
-        if got is None:
-            fail("distribution/policies.json is not in the package")
-        elif got != POLICIES.read_bytes():
-            fail("distribution/policies.json differs from settings/policies.json")
-        else:
-            ok("distribution/policies.json matches settings/policies.json")
-    else:
-        print("SKIP  settings/policies.json does not exist")
-
-    for ext in pinned_extensions():
-        rel = f"distribution/extensions/{ext['id']}.xpi"
-        got = pkg.read(rel)
-        if got is None:
-            fail(f"{rel} is not in the package")
-        elif hashlib.sha256(got).hexdigest() != ext["sha256"] or len(got) != ext["size"]:
-            fail(f"{rel} is not the pinned {ext['name']} {ext['version']} "
-                 f"(sha256 {hashlib.sha256(got).hexdigest()}, {len(got)} bytes)")
-        else:
-            ok(f"{rel} is the pinned {ext['name']} {ext['version']} (sha256 {ext['sha256'][:16]}...)")
-
-
-def check_telemetry_files(pkg):
-    names = ("pingsender", "pingsender.exe")
-    found = [n for n in names if pkg.read(n) is not None]
-    if found:
-        fail(f"{found[0]} is in the package: patches/privacy/telemetry-remove-pingsender.patch did not take effect")
-    else:
-        ok("pingsender is not in the package")
-
-
 # --- Runtime check over Marionette ---------------------------------------------
 
 
@@ -255,222 +150,51 @@ class Marionette:
         return result
 
 
-READ_BACK = """
-const [names] = arguments;
-const P = Services.prefs;
-function read(n) {
-  switch (P.getPrefType(n)) {
-    case P.PREF_BOOL: return P.getBoolPref(n);
-    case P.PREF_INT: return P.getIntPref(n);
-    case P.PREF_STRING: return P.getStringPref(n);
-    default: return null;
-  }
-}
-return {
-  prefs: names.map(n => [n, P.prefIsLocked(n), read(n)]),
-  policyStatus: Services.policies.status,
-  policyActive: Services.policies.ACTIVE,
-  policies: Object.keys(Services.policies.getActivePolicies() || {}),
-  shieldAllowed: Services.policies.isAllowed("Shield"),
-  appName: Services.appinfo.name,
-  appVendor: Services.appinfo.vendor,
-  userAgent: Cc["@mozilla.org/network/protocol;1?name=http"]
-    .getService(Ci.nsIHttpProtocolHandler).userAgent,
-  telemetry: (() => {
-    const t = Services.telemetry;
-    const before = [t.canRecordBase, t.canRecordExtended];
-    let setError = null;
-    try {
-      t.canRecordBase = true;
-      t.canRecordExtended = true;
-    } catch (e) {
-      setError = String(e);
-    }
-    return { before, after: [t.canRecordBase, t.canRecordExtended], setError };
-  })(),
-  appConstants: (() => {
-    const { AppConstants } = ChromeUtils.importESModule(
-      "resource://gre/modules/AppConstants.sys.mjs"
-    );
-    return {
-      MOZ_NORMANDY: AppConstants.MOZ_NORMANDY,
-      MOZ_TELEMETRY_REPORTING: AppConstants.MOZ_TELEMETRY_REPORTING,
-    };
-  })(),
-};
-"""
-
-# Reads one bundled extension's state. Returns a promise, which Marionette
-# awaits. Firefox serves the "3rdparty" policy to the extension as
-# storage.managed through Services.policies.getExtensionPolicy
-# (toolkit/components/extensions/parent/ext-storage.js:83-86).
-READ_EXTENSION = """
-const [id, storageKey] = arguments;
-return (async () => {
-  const { AddonManager } = ChromeUtils.importESModule(
-    "resource://gre/modules/AddonManager.sys.mjs");
-  const addon = await AddonManager.getAddonByID(id);
-  const out = {
-    installed: !!addon,
-    version: addon ? addon.version : null,
-    isActive: addon ? addon.isActive : false,
-    userDisabled: addon ? addon.userDisabled : null,
-    appDisabled: addon ? addon.appDisabled : null,
-    signedState: addon ? addon.signedState : null,
-    signedMissing: AddonManager.SIGNEDSTATE_MISSING,
-    installSource: addon && addon.installTelemetryInfo
-      ? addon.installTelemetryInfo.source : null,
-    uninstallAllowed: Services.policies.isAllowed("uninstall-extension:" + id),
-    disableAllowed: Services.policies.isAllowed("disable-extension:" + id),
-    managed: JSON.stringify(Services.policies.getExtensionPolicy(id)),
-    running: false,
-    privateAllowed: null,
-    stored: null,
-  };
-  const policy = WebExtensionPolicy.getByID(id);
-  if (!policy) {
-    return out;
-  }
-  out.running = true;
-  out.privateAllowed = policy.privateBrowsingAllowed;
-  if (storageKey) {
-    const { ExtensionParent } = ChromeUtils.importESModule(
-      "resource://gre/modules/ExtensionParent.sys.mjs");
-    const { ExtensionStorageIDB } = ChromeUtils.importESModule(
-      "resource://gre/modules/ExtensionStorageIDB.sys.mjs");
-    const extension = ExtensionParent.GlobalManager.getExtension(id);
-    let bin = null;
-    if (extension && ExtensionStorageIDB.isMigratedExtension(extension)) {
-      const db = await ExtensionStorageIDB.open(
-        ExtensionStorageIDB.getStoragePrincipal(extension));
-      bin = await db.get([storageKey]);
-    } else if (extension) {
-      const { ExtensionStorage } = ChromeUtils.importESModule(
-        "resource://gre/modules/ExtensionStorage.sys.mjs");
-      bin = await ExtensionStorage.get(id, [storageKey]);
-    }
-    if (bin && bin[storageKey] !== undefined) {
-      out.stored = JSON.stringify(bin[storageKey]);
-    }
-  }
-  return out;
-})();
-"""
-
-# uBlock Origin keeps its list selection under this storage.local key
-# (js/storage.js loadSelectedFilterLists in the XPI).
-UBO_ID = "uBlock0@raymondhill.net"
-UBO_LISTS_KEY = "selectedFilterLists"
-
-
-def check_extensions(client):
-    exts = pinned_extensions()
-    if not exts:
-        return
-    policies = json.loads(POLICIES.read_text())["policies"] if POLICIES.is_file() else {}
-    settings = policies.get("ExtensionSettings", {})
-    third_party = policies.get("3rdparty", {}).get("Extensions", {})
-
-    for ext in exts:
-        ext_id, name = ext["id"], ext["name"]
-        key = UBO_LISTS_KEY if ext_id == UBO_ID else None
-        managed = third_party.get(ext_id)
-        want_lists = []
-        if ext_id == UBO_ID and isinstance(managed, dict):
-            want_lists = managed.get("toOverwrite", {}).get("filterLists", [])
-
-        # The add-on manager installs distribution add-ons at startup, and the
-        # extension then starts and writes its first-run state: poll for it.
-        deadline = time.time() + 120
-        got = stored = None
-        while True:
-            try:
-                got = client.send(
-                    "WebDriver:ExecuteScript", {"script": READ_EXTENSION, "args": [ext_id, key]}
-                )["value"]
-            except RuntimeError as e:
-                # A script error (the add-on manager or the extension's storage
-                # not ready yet): try again until the deadline.
-                if time.time() > deadline:
-                    fail(f"{name}: could not read its state: {e}")
-                    break
-                time.sleep(2)
-                continue
-            stored = json.loads(got["stored"]) if got["stored"] else None
-            settled = got["isActive"] and (
-                key is None
-                or (isinstance(stored, list) and stored and set(want_lists) <= set(stored))
-            )
-            if settled or time.time() > deadline:
-                break
-            time.sleep(2)
-
-        if got is None:
-            continue
-        if not got["installed"]:
-            fail(f"{name} ({ext_id}) is not installed in a new profile")
-            continue
-        problems = []
-        if got["version"] != ext["version"]:
-            problems.append(f"version {got['version']}, want {ext['version']}")
-        if not got["isActive"]:
-            problems.append(f"not active (userDisabled={got['userDisabled']}, "
-                            f"appDisabled={got['appDisabled']})")
-        if got["signedState"] is None or got["signedState"] <= got["signedMissing"]:
-            problems.append(f"not signed (signedState {got['signedState']})")
-        if got["installSource"] != "distribution":
-            problems.append(f"installed from {got['installSource']!r}, not the package's distribution/")
-        if problems:
-            fail(f"{name}: " + "; ".join(problems))
-        else:
-            ok(f"{name} {got['version']} is installed from distribution/, signed and enabled")
-
-        entry = settings.get(ext_id)
-        if isinstance(entry, dict):
-            mode = entry.get("installation_mode")
-            want_uninstall = mode not in ("normal_installed", "force_installed")
-            want_disable = mode != "force_installed"
-            bad = []
-            if got["uninstallAllowed"] != want_uninstall:
-                bad.append(f"uninstall allowed={got['uninstallAllowed']}, want {want_uninstall}")
-            if got["disableAllowed"] != want_disable:
-                bad.append(f"disable allowed={got['disableAllowed']}, want {want_disable}")
-            if "private_browsing" in entry and got["privateAllowed"] != entry["private_browsing"]:
-                bad.append(f"private windows={got['privateAllowed']}, want {entry['private_browsing']}")
-            if bad:
-                fail(f"{name}: ExtensionSettings not in effect: " + "; ".join(bad))
-            else:
-                ok(f"{name}: ExtensionSettings {mode} in effect (uninstall allowed={want_uninstall}, "
-                   f"disable allowed={want_disable}, private windows={got['privateAllowed']})")
-
-        if managed is not None:
-            served = json.loads(got["managed"]) if got["managed"] else None
-            if served != managed:
-                fail(f"{name}: the browser serves managed storage {served!r}, "
-                     f"not the 3rdparty policy from policies.json")
-            else:
-                ok(f"{name}: the 3rdparty policy is served as its managed storage")
-
-        if key:
-            if not isinstance(stored, list) or not stored:
-                fail(f"{name} did not save a filter-list selection within 120 seconds "
-                     f"(running={got['running']}, {key}={stored!r})")
-            else:
-                missing = [t for t in want_lists if t not in stored]
-                if missing:
-                    fail(f"{name}: lists from the 3rdparty policy not selected: {', '.join(missing)} "
-                         f"(selected: {', '.join(stored)})")
-                else:
-                    ok(f"{name} started and selected {len(stored)} filter lists: {', '.join(stored)}")
-
-
+# A lockPref("name", value); line of glyph.cfg. tests/compat/run.py uses it too.
 LOCKPREF = re.compile(
     r'^\s*lockPref\(\s*"([^"]+)"\s*,\s*(true|false|-?\d+|"(?:[^"\\]|\\.)*")\s*\)\s*;',
     re.M,
 )
 
 
-def run_check(pkg_path, binary):
+# --- Check modules -----------------------------------------------------------
+
+
+def load_checks():
+    """The modules in scripts/checks/, in sorted order of their file names."""
+    modules = []
+    for path in sorted(CHECKS.glob("*.py")):
+        if path.name.startswith("_"):
+            continue
+        spec = importlib.util.spec_from_file_location(f"glyph_checks_{path.stem}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.check_name = path.stem
+        modules.append(module)
+    return modules
+
+
+def core():
+    """What a check module gets as its core argument."""
+    return types.SimpleNamespace(
+        ok=ok, fail=fail, read_omni=read_omni,
+        ROOT=ROOT, CFG=CFG, POLICIES=POLICIES, EXTENSIONS=EXTENSIONS, LOCKPREF=LOCKPREF,
+    )
+
+
+def read_back_script(modules):
+    """One script that runs every module's READ_BACK; returns their results by module name."""
+    parts = ["const [allArgs] = arguments;", "const out = {};"]
+    for m in modules:
+        body = getattr(m, "READ_BACK", None)
+        if body:
+            key = json.dumps(m.check_name)
+            parts.append(f"out[{key}] = (function (args) {{\n{body}\n}})(allArgs[{key}]);")
+    parts.append("return out;")
+    return "\n".join(parts)
+
+
+def run_check(pkg_path, binary, modules):
     work = Path(tempfile.mkdtemp(prefix="glyph-check-"))
     proc = None
     try:
@@ -527,69 +251,18 @@ def run_check(pkg_path, binary):
         client.send("WebDriver:NewSession", {"capabilities": {}})
         client.send("Marionette:SetContext", {"value": "chrome"})
 
-        locks = []
-        if CFG.is_file():
-            locks = [(m[1], json.loads(m[2])) for m in LOCKPREF.finditer(CFG.read_text())]
-            if not locks:
-                fail("found no lockPref(\"name\", value); lines in settings/glyph.cfg to check")
+        ctx = core()
+        args = {}
+        for m in modules:
+            if hasattr(m, "READ_BACK") and hasattr(m, "read_back_args"):
+                args[m.check_name] = m.read_back_args(ctx)
         got = client.send(
             "WebDriver:ExecuteScript",
-            {"script": READ_BACK, "args": [[name for name, _ in locks]]},
+            {"script": read_back_script(modules), "args": [args]},
         )["value"]
-
-        bad = [
-            f"{name}: locked={locked}, value={value!r}, want locked {want!r}"
-            for (name, want), (_, locked, value) in zip(locks, got["prefs"])
-            # type() too: in Python True == 1, so a bool pref would match lockPref(..., 1).
-            if not locked or type(value) is not type(want) or value != want
-        ]
-        if bad:
-            fail("lockPref values from glyph.cfg not in effect:\n      " + "\n      ".join(bad))
-        elif locks:
-            first = locks[0]
-            ok(f"all {len(locks)} lockPref values from glyph.cfg are locked and set "
-               f"(e.g. {first[0]} = {json.dumps(first[1])})")
-
-        if POLICIES.is_file():
-            wanted = json.loads(POLICIES.read_text())["policies"]
-            if got["policyStatus"] != got["policyActive"]:
-                fail(f"the enterprise policy engine is not active (status {got['policyStatus']})")
-            else:
-                missing = sorted(set(wanted) - set(got["policies"]))
-                if missing:
-                    fail(f"policies in policies.json the browser did not accept: {', '.join(missing)}")
-                else:
-                    ok(f"policy engine active with all {len(wanted)} policies from policies.json")
-            if wanted.get("DisableFirefoxStudies"):
-                if got["shieldAllowed"]:
-                    fail("DisableFirefoxStudies is set but studies (Shield) are still allowed")
-                else:
-                    ok("DisableFirefoxStudies took effect: studies (Shield) are disallowed")
-
-        if (got["appName"], got["appVendor"]) != ("Glyph", "Glyph"):
-            fail(f"Services.appinfo says name {got['appName']!r}, vendor {got['appVendor']!r}; "
-                 "want Glyph, Glyph")
-        else:
-            ok("Services.appinfo: name Glyph, vendor Glyph")
-        ua = got["userAgent"]
-        if " Firefox/" not in ua or "Glyph" in ua:
-            fail(f"the user agent should say Firefox and not Glyph: {ua}")
-        else:
-            ok(f"the user agent says Firefox: {ua}")
-        tel = got["telemetry"]
-        if tel["before"] != [False, False] or tel["after"] != [False, False]:
-            fail("Telemetry can record: canRecordBase/canRecordExtended were "
-                 f"{tel['before']} at startup and {tel['after']} after setting them to true"
-                 + (f" (setting threw {tel['setError']})" if tel["setError"] else ""))
-        else:
-            ok("Telemetry recording is compiled out: canRecordBase and canRecordExtended "
-               "are false and stay false when set to true")
-        for name, value in sorted(got["appConstants"].items()):
-            if value is False:
-                ok(f"AppConstants.{name} is false")
-            else:
-                fail(f"AppConstants.{name} is {value!r}, want false")
-        check_extensions(client)
+        for m in modules:
+            if hasattr(m, "runtime_checks"):
+                m.runtime_checks(got.get(m.check_name), client, ctx)
 
         try:
             client.send("Marionette:Quit", {"flags": ["eForceQuit"]})
@@ -654,12 +327,14 @@ def main():
     parser.add_argument("--binary", default="firefox", help="executable name in the package (default: firefox)")
     args = parser.parse_args()
 
+    modules = load_checks()
     pkg = Package(args.package)
-    check_branding(pkg)
-    check_files(pkg)
-    check_telemetry_files(pkg)
+    ctx = core()
+    for m in modules:
+        if hasattr(m, "static_checks"):
+            m.static_checks(pkg, ctx)
     if args.run:
-        run_check(args.package, args.binary)
+        run_check(args.package, args.binary, modules)
         check_profile_location(args.package, args.binary)
 
     if failures:

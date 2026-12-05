@@ -194,8 +194,8 @@ check_attribution() {
   fi
 }
 
-# 8. The feature map has a row for every top-level folder, and every path it
-#    names exists unless its row says planned.
+# 8. The feature map has a row for every top-level folder (for the folder or a
+#    path inside it), and every path it names exists unless its row says planned.
 check_map() {
   local name="docs/map.md matches the repository"
   if [[ ! -f docs/map.md ]]; then
@@ -211,7 +211,7 @@ check_map() {
     fi
   done < docs/map.md
   while IFS= read -r top; do
-    if ! grep -qE "^\| \`${top//./\\.}/?\`" docs/map.md; then
+    if ! grep -qE "^\| \`${top//./\\.}(/|\`)" docs/map.md; then
       bad+=("$top/: folder in the repository with no row in docs/map.md")
     fi
   done < <(repo_files | tr '\0' '\n' | grep / | sed -E 's#/.*##' | sort -u)
