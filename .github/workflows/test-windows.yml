@@ -114,16 +114,18 @@ jobs:
             ls -la "$artifact" >&2
             exit 1
           fi
-          browser="$RUNNER_TEMP\\browser"
-          python -I -m zipfile -e "$(cygpath -w "${pkgs[0]}")" "$browser"
-          exe="$browser\\firefox\\firefox.exe"
-          if [ ! -f "$exe" ]; then
+          browser="$(cygpath -u "$RUNNER_TEMP")/browser"
+          python -I -m zipfile -e "$(cygpath -w "${pkgs[0]}")" "$(cygpath -w "$browser")"
+          if [ ! -f "$browser/firefox/firefox.exe" ]; then
             echo "No firefox/firefox.exe in ${pkgs[0]}." >&2
             exit 1
           fi
-          echo "install=$browser\\firefox" >> "$GITHUB_OUTPUT"
-          echo "exe=$exe" >> "$GITHUB_OUTPUT"
-          echo "package=$(basename "${pkgs[0]}")" >> "$GITHUB_OUTPUT"
+          # Windows paths for the Python scripts that get them.
+          {
+            echo "install=$(cygpath -w "$browser/firefox")"
+            echo "exe=$(cygpath -w "$browser/firefox/firefox.exe")"
+            echo "package=$(basename "${pkgs[0]}")"
+          } >> "$GITHUB_OUTPUT"
 
       # check-package.py compares the package with settings/ and
       # extensions/extensions.json, so use them as of the build's commit. A
