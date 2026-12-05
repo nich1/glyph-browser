@@ -87,7 +87,7 @@ jobs:
             fi
             # Only main's own builds: a fork's pull request can also have a
             # head branch called main, so the event must be a push.
-            if false; then  # TEMPORARY: test with a pull-request build
+            if [ "$branch" != "main" ] || [ "$event" != "push" ]; then
               echo "Run $run is a $event build of $branch; need a push build of main." >&2
               exit 1
             fi
