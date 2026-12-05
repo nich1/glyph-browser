@@ -239,6 +239,7 @@ Nothing is set; these are left at upstream defaults so they keep working.
 | CRLite | `security.remote_settings.crlite_filters.enabled` | true | `modules/libpref/init/all.js:58` |
 | Extension update checks | `extensions.update.enabled`, `extensions.update.autoUpdateDefault` | true, true | `browser/app/profile/firefox.js:236`, `:55` (pinned in `glyph.cfg`) |
 | Blocklists from Mozilla, uBlock Origin list updates | Remote settings and the extension's own fetches | on | Not changed; uBlock Origin itself updates from AMO through the extension update check |
+| Mozilla's site-fix lists (Remote Settings collections `webcompat-interventions` and `fingerprinting-protection-overrides`) | Remote settings, the same daily sync as the blocklists | on | Not changed; kept by the owner's decision of 2026-12-05. See [site-interventions.md](site-interventions.md) |
 | Update checks to Glyph's feed | Updater | n/a | Later track |
 
 ## Background connections: Location

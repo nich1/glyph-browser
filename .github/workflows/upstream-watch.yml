@@ -75,8 +75,11 @@ jobs:
           EOF
           )"
 
+          # A variable, not a pipe: with pipefail, grep -q can stop reading
+          # before gh finishes writing and make the test fail (SC2337).
+          labels="$(gh label list --limit 200 --json name --jq '.[].name')"
           label_args=()
-          if gh label list --limit 200 --json name --jq '.[].name' | grep -qx upstream; then
+          if grep -qx upstream <<<"$labels"; then
             label_args=(--label upstream)
           else
             echo "No 'upstream' label in this repository; opening the issue without a label."

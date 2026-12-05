@@ -44,13 +44,36 @@ description: Commit the intended work, push the branch and open a pull request a
    merge.
    *Check:* the description states the final results.
 
+## Bringing a pushed branch up to date
+
+Once a branch is pushed, its commits are shared: reviewers and other pull
+requests may point at them. Never rebase, amend or squash it, and never
+force-push.
+
+1. **Merge `main` in:** `git fetch origin && git merge origin/main` (or the
+   base branch, if stacked).
+2. **Resolve each conflict keeping both sides' intent.** Read what the other
+   change was for (`git log origin/main -- <file>`) before choosing lines.
+   Two pull requests that each add a row, a check or a step usually need
+   both. Never resolve by taking one side whole unless the other side's
+   change is truly gone.
+   *Check:* `git diff origin/main...HEAD` shows only your task's changes, and
+   `git diff HEAD^1 HEAD` (what the merge brought in) matches what landed on
+   `main`.
+3. **Run `scripts/check.sh` after resolving,** before committing the merge.
+   A clean textual merge can still break a check (two workflows that now
+   disagree, a map row for a folder the other side moved).
+   *Check:* it ends in `check passed`.
+4. **Commit the merge and push** (plain `git push`).
+
 ## When a step fails
 
 | Situation | Do this |
 |---|---|
 | `scripts/check.sh` fails on the attribution check | Remove the line it names. Never weaken the check |
 | `gh pr create` says a pull request already exists | Update it: `gh pr edit --body-file <path>` |
-| The push is rejected | Fetch and bring the branch up to date. Never force-push |
+| The push is rejected | Fetch and merge, as in "Bringing a pushed branch up to date". Never rebase a pushed branch or force-push |
+| `gh pr view` says the pull request has conflicts | Merge `main` in, as in "Bringing a pushed branch up to date" |
 | `gh` says it is not logged in | Stop and tell the owner. Never print or copy a credential |
 | A check fails | Read the failing step's log, fix the cause, push again |
 
