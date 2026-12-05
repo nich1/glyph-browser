@@ -14,13 +14,13 @@ marked planned.
 | `scripts/` | `fetch.sh` downloads and verifies the Firefox source; `apply.sh` installs Glyph's patches, branding and settings into it; `check-package.py` checks a built package; `fetch-extensions.py` downloads and verifies the pinned extensions; `upstream.sh` looks for new Firefox releases; `make-placeholder-icons.py` drew the placeholder icons in `branding/glyph/`; `check.sh` is the one verification command | In use |
 | `build/` | `mozconfig`, the Firefox build options | In use: Glyph branding, executable still `firefox` |
 | `.github/` | `build-linux.yml` builds Linux x64 (about 80 minutes); `preflight.yml` fetches, applies and runs `mach configure` for Linux, Windows and macOS in minutes, without compiling; `checks.yml` runs `scripts/check.sh`; `upstream-watch.yml` opens an issue when Firefox releases; `compat.yml` runs the top-sites smoke test on each Linux build of main | In use |
-| `docs/` | `PLAN.md` (milestones), `DECISIONS.md` (product decisions, authoritative), `BUILDING.md` (how to build, CI, troubleshooting), `DEFAULTS.md`, `upstream.md`, `librewolf-audit.md`, `spikes/`, this map | In use |
+| `docs/` | `PLAN.md` (milestones), `DECISIONS.md` (product decisions, authoritative), `BUILDING.md` (how to build, CI, troubleshooting), `DEFAULTS.md`, `upstream.md`, `librewolf-audit.md`, `site-interventions.md` (how site fixes reach Glyph), `spikes/`, this map | In use |
 | `.claude/` | Agent roles (`agents/`) and procedures (`skills/`) | In use |
 | `patches/` | One small patch per change: `branding/`, `privacy/`, `ui/`. `branding/` sets the vendor and keeps Firefox in the user agent; `privacy/` has the compile-time telemetry removal (Health Report, Normandy, Telemetry recording, Glean upload, mach telemetry, pingsender) and the no-op `runtime.setUninstallURL`; `scripts/apply-fixups.py` runs after them | In use: `branding/`, `privacy/`; `ui/` planned (M1) |
 | `settings/` | `glyph.cfg` preferences and `policies.json` enterprise policies | In use |
 | `branding/` | `glyph/`: Glyph names, icons, installer art; profile in Glyph's own folder | In use: placeholder icons |
 | `extensions/` | `extensions.json` pins each bundled extension (uBlock Origin 1.77.4): download URLs, size, SHA-256. `scripts/fetch-extensions.py` downloads and verifies it; `scripts/apply.sh` ships it as `distribution/extensions/<id>.xpi`; `scripts/check-package.py --run` checks it is installed, enabled and has its lists | In use |
-| `tests/` | `compat/`: the top-sites smoke test (`sites.json`, `run.py`), run by `compat.yml` after each Linux build on main | In use (M2, first slice) |
+| `tests/` | `compat/`: the top-sites smoke test (`sites.json`, `run.py`), run by `compat.yml` after each Linux build on main, and `MANUAL.md`, the checklist run by hand before a release | In use (M2, first slice) |
 
 ## Milestones
 
