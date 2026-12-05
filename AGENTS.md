@@ -31,7 +31,8 @@ The roles in `.claude/agents/` and the procedures in
 your tool does not load them, read your role's file before starting, and the
 procedure for the step you are on: `task` to take an issue, `verify` before a
 pull request, `open-pr` to open one, `handoff` when you stop part way,
-`papercut` when something gets in your way.
+`papercut` when something gets in your way, and `merge` for a session the
+owner has allowed to merge.
 
 ## Commands
 
@@ -81,7 +82,9 @@ it: a command and its output. Say what was not run. Never call an unverified
 change working.
 
 **Merging.** Never push to `main`, merge, force-push or enable auto-merge
-unless the owner says to. Your work ends at a pull request.
+unless the owner says to. Your work ends at a pull request. A session the
+owner allows to merge follows the `merge` skill, which records the pull
+request's problems in `docs/ledger.md` first.
 
 ## When something goes wrong
 
@@ -92,3 +95,7 @@ rule): file a `papercut` issue. Do not work around it quietly.
 it fits. From strongest to weakest: a check in `scripts/check.sh` or CI, a
 script, a step in a skill, a line in an agent's role, a rule in this file.
 A rule here is the last resort.
+
+**The same kind of problem comes back:** `docs/ledger.md` records every
+problem found after a change was called done. A pattern seen twice gets a
+process fix on that ladder; `scripts/check.sh` enforces it.
