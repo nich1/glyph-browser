@@ -16,7 +16,8 @@ a setting is a failure.
 1. **Build.** Install the release candidate. Write down the Glyph version, the
    Firefox version (`version` in the repository) and the commit.
 2. **Fresh profile.** Start Glyph with a new profile
-   (`glyph --ProfileManager`, then *Create Profile*), or on a clean user
+   (`firefox --ProfileManager` from the install folder: the executable is still
+   named `firefox`; then *Create Profile*), or on a clean user
    account. Do not import anything from another browser.
 3. **Stock Firefox next to it.** Have stock Firefox 161.0.1 (the version in
    `version`) installed with its own fresh profile. When a step fails in
@@ -154,9 +155,12 @@ G1.
 Firefox. Check `about:support` > User Agent; Glyph names Firefox in it with
 `patches/branding/020-ua-name-firefox.patch` (audit section 2,
 `firefox-in-UA.patch`, take; section 3 row
-`general.useragent.compatMode.firefox`). G2 broken menus: Firefox ships a
-WebCompat intervention for this exact page (`docs.google.com`, Mozilla bug
-1836872, listed in `about:compat`), so check step 5 of *Before you start*.
+`general.useragent.compatMode.firefox`). G2 broken menus: Firefox lists a WebCompat
+intervention for this page in `about:compat` (`docs.google.com`, Mozilla bug
+1836872), but on 161 it only applies when
+`layout.css.fake-webkit-scrollbar.enabled` is false, and that preference
+defaults to true, so it is listed but inactive. A G2 failure is not explained
+by a missing intervention: compare with stock Firefox before suspecting one.
 
 ### H. GitHub (github.com)
 

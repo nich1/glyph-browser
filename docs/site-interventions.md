@@ -103,7 +103,9 @@ All paths are in the Firefox 161.0.1 release source (`version`;
   (`experiment-apis/appConstants.js:39-48`): "161.0.1" counts as `stable`,
   so Glyph's build channel does not hide any intervention.
 - **Example:** `data/interventions/1836872-docs.google.com.json` fixes
-  Google Docs menus with CSS; `1280834-bankofamerica.com.json` gives Bank of
+  Google Docs menus with CSS, but only when
+  `layout.css.fake-webkit-scrollbar.enabled` is false (it defaults to true
+  on 161, so the entry is inactive); `1280834-bankofamerica.com.json` gives Bank of
   America a Chrome user agent on macOS and Linux.
 
 ### 2.3 User-agent overrides
