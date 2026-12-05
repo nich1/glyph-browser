@@ -14,6 +14,7 @@ Glyph is a set of changes applied to Firefox's release source, not a copy of Fir
 
 ```sh
 scripts/fetch.sh   # download and verify the Firefox source into firefox-src/
+scripts/apply.sh   # apply patches/ and install settings/ into firefox-src/
 ```
 
 Building needs about 40 GB of free disk and a couple of hours. Linux is the supported build host for now.

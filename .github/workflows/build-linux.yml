@@ -51,6 +51,9 @@ jobs:
           bash scripts/fetch.sh
           echo "FETCH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
 
+      - name: Apply Glyph patches and settings
+        run: bash scripts/apply.sh
+
       - name: Turn off mach's own build telemetry
         run: |
           mkdir -p ~/.mozbuild
@@ -84,6 +87,9 @@ jobs:
           ./obj-glyph/dist/bin/firefox --version
           timeout 120 ./obj-glyph/dist/bin/firefox --headless --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
           test -s "$RUNNER_TEMP/about-blank.png"
+          # Glyph's settings are in the package where Firefox reads them, and a
+          # headless run with a fresh profile shows them in effect.
+          python3 ../scripts/check-package.py obj-glyph/dist/firefox-*.tar.* --run
 
       - name: Memory diagnostics
         if: failure()
