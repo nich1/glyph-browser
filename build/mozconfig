@@ -1,8 +1,20 @@
 # Firefox build options for Glyph.
-# For now this builds stock Firefox with Mozilla's unofficial branding, which
-# carries no Firefox trademarks. Glyph branding replaces it in milestone M1.
 
 ac_add_options --enable-application=browser
+
+# Glyph's branding: names and icons from branding/glyph/, which
+# scripts/apply.sh copies into the source tree. See branding/glyph/README.md.
+ac_add_options --with-branding=browser/branding/glyph
+# application.ini's Name. With the vendor (Glyph, patches/branding/), it names
+# the profile folder, so Glyph never uses a Firefox profile.
+ac_add_options --with-app-basename=Glyph
+# The executable and package stay "firefox" (firefox-*.tar.xz, firefox.exe):
+# without this the name would follow the basename and become "glyph".
+ac_add_options --with-app-name=firefox
+# Linux window class and remote-control name, so a Glyph launch never hands
+# its URL to a running Firefox. The default is the executable name.
+ac_add_options MOZ_APP_REMOTINGNAME=glyph
+
 ac_add_options --enable-release
 ac_add_options --enable-optimize
 ac_add_options --disable-debug

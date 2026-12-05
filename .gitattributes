@@ -1,4 +1,9 @@
 * text=auto eol=lf
 *.png binary
+# Icons and installer art in branding/.
+*.ico binary
+*.icns binary
+*.bmp binary
+*.jpg binary
 # Patches are applied byte for byte; never convert their line endings.
 *.patch -text

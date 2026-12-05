@@ -10,7 +10,12 @@
 #    by `git diff` or `diff -ru a/ b/`. The first patch that does not apply
 #    stops the script with its name.
 #
-# 2. Installs settings/glyph.cfg and settings/policies.json, each only if it
+# 2. Copies the branding directory branding/glyph/ to browser/branding/glyph/,
+#    where build/mozconfig's --with-branding points. Two macOS files can only
+#    be made on a Mac (Assets.car, dsstore); while branding/glyph/ has none,
+#    Firefox's unofficial ones (browser/branding/unofficial/) are used.
+#
+# 3. Installs settings/glyph.cfg and settings/policies.json, each only if it
 #    exists, so that `./mach package` ships them where Firefox reads them on
 #    Linux, Windows and macOS:
 #
@@ -27,9 +32,9 @@
 #    (#if defined(BUILT_BY_MOZILLA)), and the packager fails on a manifest
 #    line whose file is missing, so lines are added only for files present.
 #
-# Re-running on a tree this script already finished with the same patches and
-# settings does nothing. Anything else on an already-touched tree is an error:
-# run scripts/fetch.sh again for a clean tree.
+# Re-running on a tree this script already finished with the same patches,
+# branding and settings does nothing. Anything else on an already-touched tree
+# is an error: run scripts/fetch.sh again for a clean tree.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -61,12 +66,23 @@ for f in settings/glyph.cfg settings/policies.json; do
   [[ -f "$f" ]] && settings+=("$f")
 done
 
+branding=()
+if [[ -d branding/glyph ]]; then
+  while IFS= read -r -d '' f; do
+    branding+=("$f")
+  done < <(find branding/glyph -type f -print0 | LC_ALL=C sort -z)
+fi
+# Mac-only branding files taken from Firefox's unofficial branding when
+# branding/glyph/ doesn't have them.
+mac_fallbacks=(Assets.car dsstore)
+
 # Identifies exactly what this run would apply, to recognise a repeat run.
 sha256() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi
 }
 fingerprint="$(
-  for f in scripts/apply.sh ${patches[@]+"${patches[@]}"} ${settings[@]+"${settings[@]}"}; do
+  for f in scripts/apply.sh ${patches[@]+"${patches[@]}"} ${branding[@]+"${branding[@]}"} \
+           ${settings[@]+"${settings[@]}"}; do
     printf '%s\n' "$f"
     sha256 < "$f"
   done | sha256 | cut -d' ' -f1
@@ -78,10 +94,10 @@ Run scripts/fetch.sh for a clean tree, then scripts/apply.sh again."
 fi
 if [[ -f "$done_marker" ]]; then
   if [[ "$(cat "$done_marker")" == "$fingerprint" ]]; then
-    echo "firefox-src/ already has these patches and settings applied; nothing to do."
+    echo "firefox-src/ already has these patches, branding and settings applied; nothing to do."
     exit 0
   fi
-  die "firefox-src/ was already patched, with different patches or settings.
+  die "firefox-src/ was already patched, with different patches, branding or settings.
 Run scripts/fetch.sh for a clean tree, then scripts/apply.sh again."
 fi
 
@@ -121,7 +137,28 @@ for p in ${patches[@]+"${patches[@]}"}; do
   fi
 done
 
-# --- 2. Settings --------------------------------------------------------------
+# --- 2. Branding --------------------------------------------------------------
+
+if ((${#branding[@]} == 0)); then
+  echo "No branding/glyph/; installing no branding."
+else
+  dest="$src/browser/branding/glyph"
+  if [[ -e "$dest" ]]; then
+    die "browser/branding/glyph/ already exists in firefox-src/. Run scripts/fetch.sh for a clean tree."
+  fi
+  cp -R branding/glyph "$dest"
+  for f in "${mac_fallbacks[@]}"; do
+    if [[ ! -e "$dest/$f" ]]; then
+      fallback="$src/browser/branding/unofficial/$f"
+      [[ -f "$fallback" ]] || die "branding/glyph/ has no $f, and Firefox's browser/branding/unofficial/$f is missing too."
+      cp "$fallback" "$dest/$f"
+      echo "branding/glyph/ has no $f; using Firefox's unofficial one."
+    fi
+  done
+  echo "Installed branding/glyph/ as browser/branding/glyph/ (${#branding[@]} files)"
+fi
+
+# --- 3. Settings --------------------------------------------------------------
 
 if ((${#settings[@]} == 0)); then
   echo "No settings/glyph.cfg or settings/policies.json; installing no settings."
@@ -197,4 +234,4 @@ fi
 
 rm "$busy_marker"
 echo "$fingerprint" > "$done_marker"
-echo "Applied ${#patches[@]} patch(es) and ${#settings[@]} settings file(s) to firefox-src/."
+echo "Applied ${#patches[@]} patch(es), the branding and ${#settings[@]} settings file(s) to firefox-src/."
