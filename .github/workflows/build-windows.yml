@@ -141,10 +141,12 @@ jobs:
           check=$(mktemp -d)
           unzip -q "$zip" firefox/firefox.exe firefox/xul.dll firefox/application.ini -d "$check"
           file "$check/firefox/firefox.exe" "$check/firefox/xul.dll"
-          file "$check/firefox/firefox.exe" | grep -q 'PE32+ executable.*x86-64'
-          file "$check/firefox/xul.dll" | grep -q 'PE32+ executable.*x86-64'
+          # grep reads a here-string, not a pipe: with pipefail, grep -q can
+          # exit before the writer finishes and fail the step (SC2337).
+          grep -q 'PE32+ executable.*x86-64' <<<"$(file "$check/firefox/firefox.exe")"
+          grep -q 'PE32+ executable.*x86-64' <<<"$(file "$check/firefox/xul.dll")"
           grep -E '^(Name|Version|BuildID)=' "$check/firefox/application.ini"
-          tr -d '\r' < "$check/firefox/application.ini" | grep -qx "Version=$(tr -d '[:space:]' < version)"
+          grep -qx "Version=$(tr -d '[:space:]' < version)" <<<"$(tr -d '\r' < "$check/firefox/application.ini")"
 
           # Glyph's settings are in the package. The browser can't start on
           # this host, so this reads the files without launching it.

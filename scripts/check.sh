@@ -75,8 +75,11 @@ PY
 
 # 2. Shell scripts have valid syntax.
 check_scripts() {
-  local name="bash -n on scripts/*.sh" bad=() f err
-  for f in scripts/*.sh; do
+  local name="bash -n on scripts/*.sh and scripts/ci/*.sh" bad=() f err
+  shopt -s nullglob
+  local files=(scripts/*.sh scripts/ci/*.sh)
+  shopt -u nullglob
+  for f in "${files[@]}"; do
     if ! err="$(bash -n "$f" 2>&1)"; then
       bad+=("$f: ${err%%$'\n'*}")
     fi
@@ -218,6 +221,125 @@ check_map() {
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
+# 9. The build workflows (and preflight.yml, if present) agree on what every
+#    one of them must get right: they went out of step once, and main's builds
+#    were cancelled on two platforms after Linux had been fixed.
+#    - pull_request and push (whichever the file has) ignore the same paths,
+#      the list in build-linux.yml (or the first file, without it);
+#    - concurrency cancels only pull-request runs, so builds on main finish;
+#    - every actions/checkout sets persist-credentials: false.
+check_build_workflows() {
+  local name="build workflows agree on paths-ignore, cancel-in-progress, persist-credentials"
+  shopt -s nullglob
+  local files=(.github/workflows/build-*.yml .github/workflows/build-*.yaml .github/workflows/preflight.y*ml)
+  shopt -u nullglob
+  if ((${#files[@]} == 0)); then
+    pass "$name (no build workflows)"
+    return
+  fi
+  if [[ -z "$python" ]] || ! "$python" -c 'import yaml' > /dev/null 2>&1; then
+    skip "$name: needs python with PyYAML"
+    return
+  fi
+  local out
+  if out="$("$python" - "${files[@]}" 2>&1 <<'PY'
+import sys, yaml
+
+WANT_CANCEL = "${{ github.event_name == 'pull_request' }}"
+bad = []
+docs = {}
+for path in sys.argv[1:]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            docs[path] = yaml.safe_load(f) or {}
+    except Exception as e:
+        bad.append(f"{path}: does not parse: {str(e).splitlines()[0]}")
+
+def triggers(doc):
+    # YAML 1.1 reads a bare `on` key as the boolean true.
+    on = doc.get("on", doc.get(True))
+    if isinstance(on, str):
+        on = {on: None}
+    elif isinstance(on, list):
+        on = {name: None for name in on}
+    return on if isinstance(on, dict) else {}
+
+ref_path = next((p for p in docs if p.endswith("/build-linux.yml")), next(iter(docs), None))
+ref = None
+if ref_path:
+    pr = triggers(docs[ref_path]).get("pull_request") or {}
+    ref = pr.get("paths-ignore") if isinstance(pr, dict) else None
+    if not isinstance(ref, list):
+        bad.append(f"{ref_path}: pull_request has no paths-ignore list to compare the others with")
+        ref = None
+
+for path, doc in docs.items():
+    on = triggers(doc)
+    for event in ("pull_request", "push"):
+        if event not in on:
+            continue
+        cfg = on[event] if isinstance(on[event], dict) else {}
+        ignore = cfg.get("paths-ignore")
+        if not isinstance(ignore, list):
+            bad.append(f"{path}: on.{event} has no paths-ignore list")
+        elif ref is not None and ignore != ref:
+            bad.append(f"{path}: on.{event}.paths-ignore is {ignore}, {ref_path} has {ref}")
+
+    blocks = [("concurrency", doc.get("concurrency"))]
+    for job_id, job in (doc.get("jobs") or {}).items():
+        if isinstance(job, dict) and "concurrency" in job:
+            blocks.append((f"jobs.{job_id}.concurrency", job["concurrency"]))
+    if doc.get("concurrency") is None:
+        bad.append(f"{path}: no top-level concurrency block")
+    for where, block in blocks:
+        if block is None:
+            continue
+        value = block.get("cancel-in-progress") if isinstance(block, dict) else None
+        if " ".join(str(value).split()) != WANT_CANCEL:
+            bad.append(f"{path}: {where}.cancel-in-progress is {value!r}, want {WANT_CANCEL}")
+
+    for job_id, job in (doc.get("jobs") or {}).items():
+        for i, step in enumerate((job or {}).get("steps") or []):
+            uses = str((step or {}).get("uses", ""))
+            if uses.split("@")[0] != "actions/checkout":
+                continue
+            persist = ((step.get("with") or {}).get("persist-credentials"))
+            if persist is not False and str(persist).strip().lower() != "false":
+                label = step.get("name") or uses
+                bad.append(f"{path}: jobs.{job_id} step {i + 1} ({label}) lacks persist-credentials: false")
+
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+PY
+)"; then
+    pass "$name (${#files[@]} files)"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
+# 10. Scripts are executable in the git index, so they run on a fresh checkout
+#     on Linux and macOS: every scripts/**/*.sh and every tracked file that
+#     starts with #!. Git on Windows does not track the bit from the disk; set
+#     it with: git update-index --chmod=+x <file>
+check_exec_bits() {
+  local name="scripts and #! files are mode 100755 in git" bad=() mode path first
+  while IFS= read -r -d '' entry; do
+    mode="${entry%% *}"
+    path="${entry#*$'\t'}"
+    [[ "$mode" == 100644 ]] || continue
+    first=""
+    if [[ "$path" == scripts/*.sh ]]; then
+      bad+=("$path: is $mode; run git update-index --chmod=+x $path")
+    elif [[ -f "$path" ]] && IFS= read -r -n 2 first < "$path" 2>/dev/null && [[ "$first" == '#!' ]]; then
+      bad+=("$path: starts with #! but is $mode; run git update-index --chmod=+x $path")
+    fi
+  done < <(git ls-files -s -z)
+  if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
+}
+
 check_workflows
 check_scripts
 check_version
@@ -226,6 +348,8 @@ check_json
 check_lf
 check_attribution
 check_map
+check_build_workflows
+check_exec_bits
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"

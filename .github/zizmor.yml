@@ -1,0 +1,21 @@
+# zizmor configuration, read by the "Lint workflows" steps in
+# .github/workflows/checks.yml. Every entry here is a finding that was looked
+# at and accepted, with the reason. Remove an entry once its reason is gone.
+rules:
+  # GitHub's own actions (actions/checkout, actions/cache, ...) are used by
+  # major-version tag. Pinning them to commit hashes would need a bot to keep
+  # the pins current, which the repository does not have; that is the owner's
+  # call. Every other action must be pinned to a full commit hash.
+  unpinned-uses:
+    config:
+      policies:
+        "actions/*": ref-pin
+        "*": hash-pin
+  # compat.yml runs on workflow_run so it can test each Linux build of main.
+  # It never touches a pull request's code or artifact: the job's `if:` takes
+  # only successful push builds of main, the "Pick the build" step checks the
+  # run's event and branch again before downloading, and the token can only
+  # read (contents: read, actions: read).
+  dangerous-triggers:
+    ignore:
+      - compat.yml
