@@ -17,7 +17,7 @@ scripts/fetch.sh   # download and verify the Firefox source into firefox-src/
 scripts/apply.sh   # apply patches/ and install settings/ into firefox-src/
 ```
 
-Building needs about 40 GB of free disk and a couple of hours. Linux is the supported build host for now.
+Building needs about 40 GB of free disk and a couple of hours. Linux is the supported build host for now. [docs/BUILDING.md](docs/BUILDING.md) has the full steps, how CI builds, and how to download a CI build instead.
 
 ## Licence
 

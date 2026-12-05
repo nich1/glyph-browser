@@ -1,0 +1,23 @@
+Set the application vendor to Glyph instead of Mozilla.
+
+The vendor (application.ini Vendor) is the first folder of the profile path
+on Windows (%APPDATA%\<Vendor>\<Name>) and Linux (~/.config/<vendor>/<name>),
+and the root of Windows registry keys (SOFTWARE\<Vendor>\<Name>). MOZ_APP_VENDOR
+is a project_flag (toolkit/moz.configure), settable only by imply_option,
+so it can't be set from build/mozconfig.
+---
+diff --git a/browser/moz.configure b/browser/moz.configure
+index 8979a2e..23acfb1 100644
+--- a/browser/moz.configure
++++ b/browser/moz.configure
+@@ -11,7 +11,9 @@ imply_option("MOZ_NORMANDY", True)
+ imply_option("MOZ_PROFILE_MIGRATOR", True)
+ 
+ 
+-imply_option("MOZ_APP_VENDOR", "Mozilla")
++# Glyph: the vendor names the folder that holds the profile and the Windows
++# registry key, so Glyph shares neither with Firefox.
++imply_option("MOZ_APP_VENDOR", "Glyph")
+ imply_option("MOZ_APP_ID", "{ec8030f7-c20a-464f-9b0e-13a3a9e97384}")
+ # Include the DevTools client, not just the server (which is the default)
+ imply_option("MOZ_DEVTOOLS", "all")

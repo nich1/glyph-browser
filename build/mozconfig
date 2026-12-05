@@ -1,8 +1,20 @@
 # Firefox build options for Glyph.
-# For now this builds stock Firefox with Mozilla's unofficial branding, which
-# carries no Firefox trademarks. Glyph branding replaces it in milestone M1.
 
 ac_add_options --enable-application=browser
+
+# Glyph's branding: names and icons from branding/glyph/, which
+# scripts/apply.sh copies into the source tree. See branding/glyph/README.md.
+ac_add_options --with-branding=browser/branding/glyph
+# application.ini's Name. With the vendor (Glyph, patches/branding/), it names
+# the profile folder, so Glyph never uses a Firefox profile.
+ac_add_options --with-app-basename=Glyph
+# The executable and package stay "firefox" (firefox-*.tar.xz, firefox.exe):
+# without this the name would follow the basename and become "glyph".
+ac_add_options --with-app-name=firefox
+# Linux window class and remote-control name, so a Glyph launch never hands
+# its URL to a running Firefox. The default is the executable name.
+ac_add_options MOZ_APP_REMOTINGNAME=glyph
+
 ac_add_options --enable-release
 ac_add_options --enable-optimize
 ac_add_options --disable-debug
@@ -13,6 +25,17 @@ ac_add_options --disable-debug-symbols
 ac_add_options --disable-tests
 ac_add_options --disable-crashreporter
 ac_add_options --disable-updater
+
+# Privacy > Telemetry: none. Telemetry reporting defaults to on only when
+# MOZILLA_OFFICIAL is set (toolkit/moz.configure:1224-1228); an empty value
+# turns it off either way (python/mozbuild/mozbuild/configure/options.py:453-455).
+# Health Report and Normandy can't be set here (project flags, only
+# imply_option sets them): patches/privacy/telemetry-no-healthreport-normandy.patch
+# turns them off.
+export MOZ_TELEMETRY_REPORTING=
+# Windows only (build/moz.configure/update-programs.configure:261-270): the
+# default browser agent exists to report telemetry. No effect on Linux.
+ac_add_options --disable-default-browser-agent
 
 # Cache compiler output (C, C++ and Rust) with sccache, which mach bootstrap
 # installs in ~/.mozbuild/sccache. Results are keyed on the compiler, flags and

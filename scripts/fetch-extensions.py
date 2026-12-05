@@ -18,6 +18,7 @@ source, so the build needs no separate step. Exits 1 on any failure.
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -106,7 +107,8 @@ def fetch(entry, dest_dir):
         for attempt in range(3):
             try:
                 download(url, part)
-            except OSError as e:
+            # HTTPException covers a transfer cut short (IncompleteRead).
+            except (OSError, http.client.HTTPException) as e:
                 errors.append(f"{url}: {e}")
                 time.sleep(2 * (attempt + 1))
                 continue

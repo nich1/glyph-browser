@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Check that a packaged Glyph build carries Glyph's settings, and that they work.
+"""Check that a packaged Glyph build carries Glyph's branding, settings and patches, and that they work.
 
     scripts/check-package.py PACKAGE [--run] [--binary NAME]
 
 PACKAGE is the archive `./mach package` makes on Linux (firefox-*.tar.xz) or an
 unpacked installation directory.
 
-Without --run, checks that the files scripts/apply.sh installs are in the
-package where Firefox reads them:
+Without --run, checks that application.ini names the vendor Glyph and the
+application Glyph (these decide the profile folder) with remoting name glyph,
+and that the files scripts/apply.sh installs are in the package where Firefox
+reads them:
 
   glyph.cfg                          identical to settings/glyph.cfg
   defaults/pref/glyph-autoconfig.js  inside omni.ja (or loose), pointing
@@ -16,6 +18,8 @@ package where Firefox reads them:
   distribution/extensions/<id>.xpi   for each extension pinned in
                                      extensions/extensions.json, with the
                                      pinned size and SHA-256
+  no pingsender                      patches/privacy/telemetry-remove-pingsender.patch
+                                     took it out (stock Firefox ships it)
 
 With --run, also starts the browser headless with a fresh profile, connects
 over Marionette (a minimal client is built in, no packages needed) and reads
@@ -26,12 +30,24 @@ back, in the browser's own chrome context:
   - the enterprise policy engine is active and every top-level policy in
     policies.json was accepted, and if DisableFirefoxStudies is set, studies
     (the "Shield" feature) are disallowed;
+  - telemetry is compiled out: Services.telemetry.canRecordBase and
+    canRecordExtended are false and stay false when set to true (stock
+    Firefox turns canRecordBase on at startup and lets chrome code set both;
+    patches/privacy/telemetry-recording-off.patch), AppConstants.MOZ_NORMANDY
+    is false (patches/privacy/telemetry-no-healthreport-normandy.patch), and
+    AppConstants.MOZ_TELEMETRY_REPORTING is false (build/mozconfig);
+  - the browser calls itself Glyph by Glyph (Services.appinfo), while its
+    user agent says Firefox and not Glyph;
   - each pinned extension is installed in the new profile from the package's
     distribution/ directory, at the pinned version, signed and enabled; its
     ExtensionSettings entry (uninstall, disable, private windows) is in effect;
     the browser serves its "3rdparty" policy as the extension's managed
     storage; and the extension has started and saved its filter-list
     selection, which includes every list the policy turns on.
+
+and, on Linux, starts it once more with an empty home directory and no
+--profile, and checks it made its profile in ~/.config/glyph/glyph and
+nothing in Firefox's ~/.mozilla or ~/.config/mozilla.
 
 The runtime check needs no network: the extension comes from the package and
 uBlock Origin's first-run list selection uses the catalogue inside its XPI.
@@ -40,6 +56,7 @@ A settings file missing from settings/ is not checked. Exits 1 on any failure.
 """
 
 import argparse
+import configparser
 import hashlib
 import io
 import json
@@ -60,6 +77,10 @@ CFG = ROOT / "settings" / "glyph.cfg"
 POLICIES = ROOT / "settings" / "policies.json"
 EXTENSIONS = ROOT / "extensions" / "extensions.json"
 AUTOCONFIG = "defaults/pref/glyph-autoconfig.js"
+
+# application.ini [App] values set by build/mozconfig and patches/branding/.
+# Vendor and Name make the profile folder; a Profile= line would override them.
+APP_INI = {"Vendor": "Glyph", "Name": "Glyph", "RemotingName": "glyph"}
 
 failures = []
 
@@ -114,6 +135,24 @@ def pinned_extensions():
     return json.loads(EXTENSIONS.read_text(encoding="utf-8"))["extensions"]
 
 
+def check_branding(pkg):
+    data = pkg.read("application.ini")
+    if data is None:
+        fail("application.ini is not in the package root")
+        return
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.optionxform = str
+    ini.read_string(data.decode())
+    app = ini["App"] if ini.has_section("App") else {}
+    bad = [f"{k}={app.get(k)!r}, want {v!r}" for k, v in APP_INI.items() if app.get(k) != v]
+    if "Profile" in app:
+        bad.append(f"Profile={app['Profile']!r} is set; it would override Vendor and Name")
+    if bad:
+        fail("application.ini: " + "; ".join(bad))
+    else:
+        ok("application.ini names vendor Glyph, application Glyph, remoting name glyph")
+
+
 def check_files(pkg):
     if CFG.is_file():
         got = pkg.read("glyph.cfg")
@@ -164,6 +203,15 @@ def check_files(pkg):
                  f"(sha256 {hashlib.sha256(got).hexdigest()}, {len(got)} bytes)")
         else:
             ok(f"{rel} is the pinned {ext['name']} {ext['version']} (sha256 {ext['sha256'][:16]}...)")
+
+
+def check_telemetry_files(pkg):
+    names = ("pingsender", "pingsender.exe")
+    found = [n for n in names if pkg.read(n) is not None]
+    if found:
+        fail(f"{found[0]} is in the package: patches/privacy/telemetry-remove-pingsender.patch did not take effect")
+    else:
+        ok("pingsender is not in the package")
 
 
 # --- Runtime check over Marionette ---------------------------------------------
@@ -224,6 +272,31 @@ return {
   policyActive: Services.policies.ACTIVE,
   policies: Object.keys(Services.policies.getActivePolicies() || {}),
   shieldAllowed: Services.policies.isAllowed("Shield"),
+  appName: Services.appinfo.name,
+  appVendor: Services.appinfo.vendor,
+  userAgent: Cc["@mozilla.org/network/protocol;1?name=http"]
+    .getService(Ci.nsIHttpProtocolHandler).userAgent,
+  telemetry: (() => {
+    const t = Services.telemetry;
+    const before = [t.canRecordBase, t.canRecordExtended];
+    let setError = null;
+    try {
+      t.canRecordBase = true;
+      t.canRecordExtended = true;
+    } catch (e) {
+      setError = String(e);
+    }
+    return { before, after: [t.canRecordBase, t.canRecordExtended], setError };
+  })(),
+  appConstants: (() => {
+    const { AppConstants } = ChromeUtils.importESModule(
+      "resource://gre/modules/AppConstants.sys.mjs"
+    );
+    return {
+      MOZ_NORMANDY: AppConstants.MOZ_NORMANDY,
+      MOZ_TELEMETRY_REPORTING: AppConstants.MOZ_TELEMETRY_REPORTING,
+    };
+  })(),
 };
 """
 
@@ -418,10 +491,10 @@ def run_check(pkg_path, binary):
         # Port 0: Marionette picks a free port and writes it to the profile.
         (profile / "user.js").write_text(
             'user_pref("marionette.port", 0);\n'
-            # Marionette's recommended preferences turn off distribution
-            # add-ons (remote/shared/RecommendedPreferences.sys.mjs:300); a
-            # user value takes precedence, so the profile gets them as a
-            # user's would.
+            # Belt and braces: Marionette's recommended preferences turn off
+            # distribution add-ons (remote/shared/RecommendedPreferences.sys.mjs:300),
+            # though they apply after the add-on manager's first-run install,
+            # so this keeps the test profile like a user's either way.
             'user_pref("extensions.installDistroAddons", true);\n'
         )
         env = dict(os.environ)
@@ -493,6 +566,29 @@ def run_check(pkg_path, binary):
                 else:
                     ok("DisableFirefoxStudies took effect: studies (Shield) are disallowed")
 
+        if (got["appName"], got["appVendor"]) != ("Glyph", "Glyph"):
+            fail(f"Services.appinfo says name {got['appName']!r}, vendor {got['appVendor']!r}; "
+                 "want Glyph, Glyph")
+        else:
+            ok("Services.appinfo: name Glyph, vendor Glyph")
+        ua = got["userAgent"]
+        if " Firefox/" not in ua or "Glyph" in ua:
+            fail(f"the user agent should say Firefox and not Glyph: {ua}")
+        else:
+            ok(f"the user agent says Firefox: {ua}")
+        tel = got["telemetry"]
+        if tel["before"] != [False, False] or tel["after"] != [False, False]:
+            fail("Telemetry can record: canRecordBase/canRecordExtended were "
+                 f"{tel['before']} at startup and {tel['after']} after setting them to true"
+                 + (f" (setting threw {tel['setError']})" if tel["setError"] else ""))
+        else:
+            ok("Telemetry recording is compiled out: canRecordBase and canRecordExtended "
+               "are false and stay false when set to true")
+        for name, value in sorted(got["appConstants"].items()):
+            if value is False:
+                ok(f"AppConstants.{name} is false")
+            else:
+                fail(f"AppConstants.{name} is {value!r}, want false")
         check_extensions(client)
 
         try:
@@ -507,6 +603,50 @@ def run_check(pkg_path, binary):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def check_profile_location(pkg_path, binary):
+    """Linux: a first start with an empty home makes Glyph's profile, not Firefox's."""
+    if not sys.platform.startswith("linux"):
+        print("SKIP  profile location: checked on Linux only")
+        return
+    work = Path(tempfile.mkdtemp(prefix="glyph-home-"))
+    try:
+        if Path(pkg_path).is_dir():
+            install = Path(pkg_path)
+        else:
+            with tarfile.open(pkg_path) as t:
+                if hasattr(tarfile, "data_filter"):
+                    t.extractall(work / "pkg", filter="data")
+                else:
+                    t.extractall(work / "pkg")
+            (install,) = [p for p in (work / "pkg").iterdir() if p.is_dir()]
+        home = work / "home"
+        home.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
+        env.update(HOME=str(home), MOZ_HEADLESS="1")
+        env.pop("MOZ_LEGACY_HOME", None)
+        shot = work / "shot.png"
+        cmd = [str(install / binary), "--headless", "--screenshot", str(shot), "about:blank"]
+        try:
+            result = subprocess.run(cmd, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, timeout=120)
+        except subprocess.TimeoutExpired:
+            fail("profile location: the headless first start did not finish within 120 seconds")
+            return
+        made = sorted(p.relative_to(home).as_posix() for p in home.rglob("profiles.ini"))
+        foreign = [p for p in made if p.startswith((".mozilla/", ".config/mozilla/"))]
+        if foreign:
+            fail(f"a first start wrote a profile in Firefox's folder: {', '.join(foreign)}")
+        elif made != [".config/glyph/glyph/profiles.ini"]:
+            fail(f"want exactly ~/.config/glyph/glyph/profiles.ini after a first start, found "
+                 f"{made or 'none'} (exit {result.returncode}):\n"
+                 + result.stdout.decode(errors="replace")[-2000:])
+        else:
+            ok("a first start made its profile in ~/.config/glyph/glyph, nothing in "
+               "~/.mozilla or ~/.config/mozilla")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("package", help="firefox-*.tar.xz from ./mach package, or an installation directory")
@@ -514,13 +654,13 @@ def main():
     parser.add_argument("--binary", default="firefox", help="executable name in the package (default: firefox)")
     args = parser.parse_args()
 
-    if not CFG.is_file() and not POLICIES.is_file() and not EXTENSIONS.is_file():
-        print("SKIP  no settings/glyph.cfg, settings/policies.json or extensions/extensions.json: nothing to check")
-        return 0
-
-    check_files(Package(args.package))
+    pkg = Package(args.package)
+    check_branding(pkg)
+    check_files(pkg)
+    check_telemetry_files(pkg)
     if args.run:
         run_check(args.package, args.binary)
+        check_profile_location(args.package, args.binary)
 
     if failures:
         print(f"check-package FAILED: {len(failures)} check(s) failed")
