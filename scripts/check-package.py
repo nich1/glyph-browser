@@ -29,7 +29,8 @@ back, in the browser's own chrome context:
     has that value;
   - the enterprise policy engine is active and every top-level policy in
     policies.json was accepted, and if DisableFirefoxStudies is set, studies
-    (the "Shield" feature) are disallowed;
+    (the "Shield" feature) are disallowed; if DisableSystemAddonUpdate is
+    set, system add-on updates ("SysAddonUpdate") are disallowed;
   - telemetry is compiled out: Services.telemetry.canRecordBase and
     canRecordExtended are false and stay false when set to true (stock
     Firefox turns canRecordBase on at startup and lets chrome code set both;
@@ -272,6 +273,7 @@ return {
   policyActive: Services.policies.ACTIVE,
   policies: Object.keys(Services.policies.getActivePolicies() || {}),
   shieldAllowed: Services.policies.isAllowed("Shield"),
+  sysAddonUpdateAllowed: Services.policies.isAllowed("SysAddonUpdate"),
   appName: Services.appinfo.name,
   appVendor: Services.appinfo.vendor,
   userAgent: Cc["@mozilla.org/network/protocol;1?name=http"]
@@ -565,6 +567,11 @@ def run_check(pkg_path, binary):
                     fail("DisableFirefoxStudies is set but studies (Shield) are still allowed")
                 else:
                     ok("DisableFirefoxStudies took effect: studies (Shield) are disallowed")
+            if wanted.get("DisableSystemAddonUpdate"):
+                if got["sysAddonUpdateAllowed"]:
+                    fail("DisableSystemAddonUpdate is set but system add-on updates are still allowed")
+                else:
+                    ok("DisableSystemAddonUpdate took effect: system add-on updates are disallowed")
 
         if (got["appName"], got["appVendor"]) != ("Glyph", "Glyph"):
             fail(f"Services.appinfo says name {got['appName']!r}, vendor {got['appVendor']!r}; "

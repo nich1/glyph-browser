@@ -8,6 +8,7 @@ build and report what works.
 | `sites.json` | The sites: public pages only, no logins, no DRM playback |
 | `run.py` | The runner. Python standard library only; drives the browser over Marionette with the client in `scripts/check-package.py` |
 | `test_run.py` | Unit tests for the report and the run loop, with a fake browser |
+| `MANUAL.md` | The manual pre-release checklist for sites that need a login, DRM or a human (Claude, Spotify, Netflix, captchas...) |
 
 ## What it records
 
