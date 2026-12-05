@@ -16,7 +16,8 @@ For each site: whether it loaded (`document.readyState` reached `complete`
 within the page-load timeout, 45 s by default, with no error page), the final
 URL, the HTTP status of the top-level document
 (`PerformanceNavigationTiming.responseStatus`), the title, the number of
-error-level console messages from web content during the visit, and a
+error-level console messages from web content during the visit (report-only
+CSP messages counted apart, see below), and a
 screenshot of the viewport (the window is 1366x768). Title and screenshot
 are taken 3 s after the load (`--settle`), for pages that keep rendering.
 
@@ -58,5 +59,10 @@ then compares that browser against Glyph's `glyph.cfg`.
   the last 250 messages; a busy page can overflow it (shown as `≥N`). It
   includes CSP and cookie rejections, not just script errors; the categories
   are in `results.json`.
+- Messages from a site's Report-Only CSP (categories `CSP_CSPRO*`, and the
+  rate-limit notice `CSP_tooManyReports`) are logged at error level but block
+  nothing. They are counted in `console_report_only`, not `console_errors`,
+  and the report shows them as `N (+M report-only)`. A site trialling a
+  policy can log hundreds (Wikipedia did on 2026-12-05).
 - Results from CI runners are not what users see: sites may block or
   challenge datacenter addresses, and serve region-specific pages.
