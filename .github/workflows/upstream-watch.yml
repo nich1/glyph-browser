@@ -14,11 +14,13 @@ concurrency:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   watch:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
     timeout-minutes: 10
     outputs:
       latest: ${{ steps.check.outputs.latest }}
@@ -96,7 +98,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: ./.github/workflows/upstream-trial.yml
+    uses: $/.github/workflows/upstream-trial.yml
     with:
       version: ${{ needs.watch.outputs.latest }}
       issue: ${{ needs.watch.outputs.issue }}
