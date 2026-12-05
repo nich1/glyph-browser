@@ -44,11 +44,15 @@ jobs:
           ISSUE: ${{ inputs.issue }}
         run: |
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-            echo "::error::'$VERSION' is not a Firefox release version (like 162.0 or 161.0.2)"
+            # Printed plainly, quoted by %q, never inside a workflow command:
+            # the value is untrusted.
+            printf 'Not a Firefox release version (like 162.0 or 161.0.2): %q\n' "$VERSION"
+            echo "::error::The version input is not a Firefox release version."
             exit 1
           fi
           if [[ -n "$ISSUE" && ! "$ISSUE" =~ ^[0-9]+$ ]]; then
-            echo "::error::issue must be a number"
+            printf 'Not an issue number: %q\n' "$ISSUE"
+            echo "::error::The issue input must be a number."
             exit 1
           fi
 

@@ -13,11 +13,13 @@
 #     rejects is retried with `patch --dry-run` to tell "applies with fuzz"
 #     from "fails", and each failing hunk is quoted;
 #   - scripts/apply-fixups.py on the patched tree;
-#   - the anchors apply.sh relies on: the package-manifest.in line, the
-#     unofficial branding's Mac files, the root moz.build;
-#   - every preference in settings/glyph.cfg (and the general.config.* ones
-#     apply.sh writes) still appears in the new source, and every top-level
-#     policy in settings/policies.json is still in Firefox's policy schema.
+#   - on that patched tree, the anchors apply.sh relies on: the
+#     package-manifest.in line, the unofficial branding's Mac files, the root
+#     moz.build (scripts/try-checks.py anchors);
+#   - in the untouched source, every preference in settings/glyph.cfg (and
+#     the general.config.* ones apply.sh writes) still has a default, and
+#     every key and value in settings/policies.json still matches Firefox's
+#     policy schema (scripts/try-checks.py settings).
 #
 # Writes a Markdown report (default <work>/report-<version>.md) and prints it.
 #
@@ -154,128 +156,16 @@ done
 
 # --- 2. Preferences and policies, in the untouched source -------------------
 
-prefs="$logs/prefs.txt"
-{
-  grep -oE '(lockPref|defaultPref|pref|clearPref|unlockPref)\("[^"]+"' settings/glyph.cfg 2> /dev/null || true
-  # The prefs apply.sh writes into glyph-autoconfig.js.
-  grep -oE '^pref\("[^"]+"' scripts/apply.sh || true
-} | sed -E 's/^[A-Za-z]+\("//; s/"$//' | LC_ALL=C sort -u > "$prefs"
-# Every line of the source naming one of them; the Python below checks the
-# exact name (grep -F would also match a longer pref with the same prefix).
-(cd "$src" && grep -rIF --exclude-dir=.git --exclude-dir='obj-*' -f "$prefs" . 2> /dev/null || true) > "$logs/pref-hits.txt"
-# New tab prefs are defined in its PREFS_CONFIG without the
-# "browser.newtabpage.activity-stream." prefix; look for the quoted rest there.
-newtab_prefix='browser.newtabpage.activity-stream.'
-while IFS= read -r name; do
-  if [[ "$name" == "$newtab_prefix"* ]]; then printf '"%s"\n' "${name#"$newtab_prefix"}"; fi
-done < "$prefs" > "$logs/newtab-prefs.txt" || true
-(cd "$src" && for d in browser/extensions/newtab browser/components/newtab; do
-   [[ -d "$d" && -s "$logs/newtab-prefs.txt" ]] && grep -rIF --include='*.mjs' --include='*.js' -f "$logs/newtab-prefs.txt" "$d"
- done 2> /dev/null || true) >> "$logs/pref-hits.txt"
-
 settings_md="$logs/settings.md"
-if ! "$py" -I - "$prefs" "$logs/pref-hits.txt" "$root/settings/policies.json" \
-     "$src/browser/components/enterprisepolicies/schemas/policies-schema.json" > "$settings_md" <<'PY'
-import json, os, re, sys
-prefs_file, hits_file, policies_file, schema_file = sys.argv[1:5]
-names = [l.strip() for l in open(prefs_file, encoding="utf-8") if l.strip()]
-# Files that give a preference its default value.
-DEFS = re.compile(r"^(modules/libpref/init/|browser/app/profile/|.*/pref/[^/]*\.js$|.*/defaults/preferences/[^/]*\.js$)")
-# New tab prefs: "browser.newtabpage.activity-stream." + a name in the new
-# tab's PREFS_CONFIG (lib/ActivityStream.sys.mjs).
-NEWTAB = "browser.newtabpage.activity-stream."
-NEWTAB_DEFS = re.compile(r"^browser/(extensions|components)/newtab/lib/[^/]*\.m?js$")
-defined, referenced = {n: set() for n in names}, {n: set() for n in names}
-pats = {n: re.compile(r"(?<![\w.\-])" + re.escape(n) + r"(?![\w.\-])") for n in names}
-with open(hits_file, encoding="utf-8", errors="replace") as f:
-    for line in f:
-        path, _, text = line.partition(":")
-        path = path[2:] if path.startswith("./") else path
-        for n in names:
-            if n in text and pats[n].search(text):
-                (defined if DEFS.match(path) else referenced)[n].add(path)
-            elif n.startswith(NEWTAB) and NEWTAB_DEFS.match(path) and f'"{n[len(NEWTAB):]}"' in text:
-                defined[n].add(path)
-missing = [n for n in names if not defined[n] and not referenced[n]]
-refonly = [n for n in names if not defined[n] and referenced[n]]
-out = []
-w = out.append
-w("## Preferences\n")
-w(f"{len(names)} preference names from `settings/glyph.cfg` and the `general.config.*` lines of `scripts/apply.sh`, "
-  "searched for as whole names in the new source (before any patch).\n")
-if missing:
-    w(f"**Missing from the new source ({len(missing)})**: setting them now does nothing.\n")
-    for n in missing:
-        w(f"- `{n}`")
-    w("")
-else:
-    w("All of them still appear in the new source.\n")
-if refonly:
-    w(f"Read in code but with no default in a prefs file ({len(refonly)}); check they are still used:\n")
-    for n in refonly:
-        ex = sorted(referenced[n])
-        w(f"- `{n}`: {', '.join('`'+p+'`' for p in ex[:3])}{' and %d more' % (len(ex)-3) if len(ex) > 3 else ''}")
-    w("")
-w("<details><summary>Where each preference is defined</summary>\n")
-w("| Preference | Defined in (a default-prefs file; for new tab prefs, the new tab's lib/) |")
-w("|---|---|")
-for n in names:
-    d = sorted(defined[n])
-    where = ", ".join(f"`{p}`" for p in d[:3]) if d else ("(referenced only)" if referenced[n] else "**missing**")
-    w(f"| `{n}` | {where} |")
-w("\n</details>\n")
-bad = len(missing)
-
-w("## Policies\n")
-if not os.path.isfile(policies_file):
-    w("No `settings/policies.json`.\n")
-elif not os.path.isfile(schema_file):
-    w("**Firefox's policy schema `browser/components/enterprisepolicies/schemas/policies-schema.json` is gone**: check every policy by hand.\n")
-    bad += 1
-else:
-    used = sorted(json.load(open(policies_file, encoding="utf-8"))["policies"])
-    known = json.load(open(schema_file, encoding="utf-8")).get("properties", {})
-    gone = [p for p in used if p not in known]
-    if gone:
-        w(f"**Not in the new policy schema ({len(gone)})**: " + ", ".join(f"`{p}`" for p in gone) + "\n")
-        bad += len(gone)
-    else:
-        w(f"All {len(used)} top-level policies in `settings/policies.json` are still in Firefox's policy schema.\n")
-print("\n".join(out))
-sys.exit(1 if bad else 0)
-PY
-then
+if ! "$py" -I scripts/try-checks.py settings "$src" > "$settings_md" 2> "$logs/settings.err"; then
   failures=$((failures + 1))
-fi
-
-# --- 3. The other anchors apply.sh relies on --------------------------------
-
-anchors_md="$logs/anchors.md"
-: > "$anchors_md"
-anchor='@RESPATH@/browser/defaults/settings'
-count="$(grep -cxF "$anchor" "$src/browser/installer/package-manifest.in" 2> /dev/null || true)"
-if [[ "$count" == 1 ]]; then
-  echo "- OK: \`browser/installer/package-manifest.in\` has the line \`$anchor\` once." >> "$anchors_md"
-else
-  echo "- **FAIL**: \`browser/installer/package-manifest.in\` has the line \`$anchor\` ${count:-0} times, apply.sh needs exactly 1." >> "$anchors_md"
-  failures=$((failures + 1))
-fi
-for f in Assets.car dsstore; do
-  if [[ -f "$src/browser/branding/unofficial/$f" ]]; then
-    echo "- OK: \`browser/branding/unofficial/$f\` exists (Mac branding fallback)." >> "$anchors_md"
-  else
-    echo "- **FAIL**: \`browser/branding/unofficial/$f\` is gone; apply.sh copies it when \`branding/glyph/\` has none." >> "$anchors_md"
-    failures=$((failures + 1))
+  if [[ ! -s "$settings_md" ]]; then
+    { echo "## Preferences and policies"; echo ""; echo "**FAIL**: scripts/try-checks.py stopped:"; echo ""
+      echo '```'; cat "$logs/settings.err"; echo '```'; echo ""; } > "$settings_md"
   fi
-done
-if [[ -f "$src/moz.build" && ! -e "$src/glyph" && ! -e "$src/browser/branding/glyph" ]]; then
-  echo "- OK: root \`moz.build\` exists, and neither \`glyph/\` nor \`browser/branding/glyph/\` does." >> "$anchors_md"
-else
-  echo "- **FAIL**: apply.sh needs a root \`moz.build\` and no existing \`glyph/\` or \`browser/branding/glyph/\`." >> "$anchors_md"
-  failures=$((failures + 1))
 fi
 
-# --- 4. All patches in order, as apply.sh applies them, then the fix-ups ----
+# --- 3. All patches in order, as apply.sh applies them, then the fix-ups ----
 
 applied=()
 for p in ${patches[@]+"${patches[@]}"}; do
@@ -293,6 +183,17 @@ if "$py" scripts/apply-fixups.py "$src" ${applied[@]+"${applied[@]}"} > "$logs/f
 else
   fixups="FAIL"
   failures=$((failures + 1))
+fi
+
+# --- 4. The anchors apply.sh relies on, on the patched tree as it sees it ---
+
+anchors_md="$logs/anchors.md"
+if ! "$py" -I scripts/try-checks.py anchors "$src" > "$anchors_md" 2> "$logs/anchors.err"; then
+  failures=$((failures + 1))
+  if [[ ! -s "$anchors_md" ]]; then
+    { echo "## Anchors"; echo ""; echo "**FAIL**: scripts/try-checks.py stopped:"; echo ""
+      echo '```'; cat "$logs/anchors.err"; echo '```'; echo ""; } > "$anchors_md"
+  fi
 fi
 
 # --- Report -----------------------------------------------------------------
@@ -363,10 +264,7 @@ if ((failures)); then verdict="FAIL"; else verdict="PASS"; fi
   cat "$logs/fixups.log"
   echo '```'
   echo ""
-  echo "## Anchors"
-  echo ""
   cat "$anchors_md"
-  echo ""
   cat "$settings_md"
   echo "---"
   echo "Made by \`scripts/try-version.sh $version\`. It does not build; a release still needs the full build and smoke test."

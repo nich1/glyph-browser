@@ -31,9 +31,9 @@ When the watcher opens an issue, the same run calls `.github/workflows/upstream-
 
 1. downloads and verifies that release's source with `scripts/fetch.sh` (through `GLYPH_FETCH_VERSION`, `GLYPH_FETCH_DOWNLOADS` and `GLYPH_FETCH_DEST`);
 2. checks each `patches/**/*.patch`, in `scripts/apply.sh`'s order, with `git apply --check` against the untouched source: applies cleanly, applies at an offset (fine, but worth refreshing), or fails. A patch git rejects is retried with `patch --dry-run -F3` to tell "applies only with fuzz" (a trivial refresh) from a real conflict, and the report quotes each failing hunk;
-3. checks the preferences in `settings/glyph.cfg` (and the `general.config.*` ones `apply.sh` writes) still appear in the new source, and the top-level policies in `settings/policies.json` are still in Firefox's policy schema;
-4. checks the anchors `apply.sh` relies on: the `@RESPATH@/browser/defaults/settings` line in `browser/installer/package-manifest.in`, the unofficial branding's Mac files, the root `moz.build`;
-5. applies the patches in order, as `apply.sh` would, and runs `scripts/apply-fixups.py` on the result.
+3. checks, in the untouched source (`scripts/try-checks.py settings`), that each preference in `settings/glyph.cfg` (and the `general.config.*` ones `apply.sh` writes) still has a default in a default-prefs file. Mentions in test directories don't count. A preference that is only read in code fails, unless it is on the short `READ_ONLY_OK` list in `scripts/try-checks.py`. It also walks every key and value of `settings/policies.json` (except the free-form `3rdparty`) against Firefox's policy schema. Firefox drops unknown keys silently, so an unknown key fails the check, and so do a wrong type and a value outside an enum;
+4. applies the patches in order, as `apply.sh` would, and runs `scripts/apply-fixups.py` on the result;
+5. checks, on that patched tree, the anchors `apply.sh` relies on (`scripts/try-checks.py anchors`, which reads them from `apply.sh`): the `@RESPATH@/browser/defaults/settings` line in `browser/installer/package-manifest.in`, the unofficial branding's Mac files, the root `moz.build`.
 
 It writes a Markdown report (`--report FILE`, default in the work directory) and exits 0 if everything applies, 1 if anything fails, 2 if the source could not be fetched. It needs `curl`, `gpg`, `tar`, `git`, `patch`, `python3` and about 6 GB of disk per version.
 
