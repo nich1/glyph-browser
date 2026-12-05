@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.png binary
+# Patches are applied byte for byte; never convert their line endings.
+*.patch -text
