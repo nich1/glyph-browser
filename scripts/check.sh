@@ -255,9 +255,11 @@ check_map() {
 #    - pull_request and push (whichever the file has) ignore the same paths,
 #      the list in build-linux.yml (or the first file, without it);
 #    - concurrency cancels only pull-request runs, so builds on main finish;
-#    - every actions/checkout sets persist-credentials: false.
+#    - every actions/checkout sets persist-credentials: false;
+#    - MOZ_NOSPAM is set for the whole workflow, so mach sends no desktop
+#      notification (it hung a macOS build for 3.5 hours).
 check_build_workflows() {
-  local name="build workflows agree on paths-ignore, cancel-in-progress, persist-credentials"
+  local name="build workflows agree on paths-ignore, cancel-in-progress, persist-credentials, MOZ_NOSPAM"
   shopt -s nullglob
   local files=(.github/workflows/build-*.yml .github/workflows/build-*.yaml .github/workflows/preflight.y*ml)
   shopt -u nullglob
@@ -312,6 +314,9 @@ for path, doc in docs.items():
             bad.append(f"{path}: on.{event} has no paths-ignore list")
         elif ref is not None and ignore != ref:
             bad.append(f"{path}: on.{event}.paths-ignore is {ignore}, {ref_path} has {ref}")
+
+    if str((doc.get("env") or {}).get("MOZ_NOSPAM", "")) != "1":
+        bad.append(f"{path}: no workflow-level env MOZ_NOSPAM: \"1\" (mach's build notification hangs on macOS runners)")
 
     blocks = [("concurrency", doc.get("concurrency"))]
     for job_id, job in (doc.get("jobs") or {}).items():

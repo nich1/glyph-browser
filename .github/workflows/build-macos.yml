@@ -1,0 +1,210 @@
+# Spike S1: can a free GitHub-hosted runner build Firefox for macOS?
+# Builds the pinned Firefox release natively on an Apple Silicon runner,
+# unsigned apart from the ad-hoc signatures the linker adds, and records time
+# and disk use. Native rather than cross-compiled from Linux: Apple's SDK
+# licence only covers Apple hardware, and a native build can be smoke tested.
+name: Build (macOS arm64)
+
+on:
+  # Docs-only changes can't affect the build (same filter as the Linux job).
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "LICENSE"
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+# As in build-linux.yml: a newer push to a pull request replaces its running
+# build, but builds on main always finish (a macOS build takes over two hours,
+# so cancelling would leave main without one after a few merges).
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# mach ends a build with a desktop notification; on a macOS runner
+# terminal-notifier hung for 3.5 hours after a finished build until the job
+# timed out. MOZ_NOSPAM turns the notification off
+# (python/mozbuild/mozbuild/base.py:652 at 161.0.1).
+env:
+  MOZ_NOSPAM: "1"
+
+jobs:
+  build:
+    # Standard arm64 runner for public repositories: 3 M1 cores, 7 GB RAM.
+    runs-on: macos-15
+    timeout-minutes: 350
+    env:
+      # build/mozconfig turns sccache on, but this job keeps no cache between
+      # runs yet, so cap what it writes to the disk that also holds swap.
+      SCCACHE_CACHE_SIZE: 2G
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Runner resources
+        run: |
+          sw_vers
+          echo "CPUs: $(sysctl -n hw.ncpu), RAM: $(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 )) GB"
+          xcode-select -p
+          df -h "$HOME"
+
+      # GitHub lists 14 GB of SSD for this runner, but runs have shown about
+      # 44 GB free before this step and over 200 GB after. Firefox needs about
+      # 30 GB, and macOS swaps to the same
+      # disk when 7 GB of RAM runs out. Only the selected Xcode is kept: the
+      # build uses Mozilla's bootstrapped clang, lld and macOS SDK, so Xcode
+      # just has to be present for xcode-select and its command-line tools.
+      - name: Free disk space
+        run: |
+          echo "Before:"; df -h "$HOME"
+          start=$(date +%s)
+          keep="$(realpath "$(xcode-select -p)/../..")"
+          echo "Keeping $keep"
+          for app in /Applications/Xcode*.app; do
+            if [[ ! -L "$app" && "$(realpath "$app")" != "$keep" ]]; then
+              sudo rm -rf "$app"
+            fi
+          done
+          # Simulator runtimes are large; give their removal ten minutes at most.
+          sudo perl -e 'alarm shift; exec @ARGV' 600 xcrun simctl runtime delete all || true
+          sudo rm -rf ~/Library/Android /usr/local/share/dotnet ~/.dotnet \
+            /Users/runner/hostedtoolcache/CodeQL /usr/local/lib/node_modules \
+            ~/Library/Developer/CoreSimulator/Caches || true
+          echo "FREE_DISK_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          echo "After:"; df -h "$HOME"
+
+      - name: Fetch and verify Firefox source
+        run: |
+          start=$(date +%s)
+          bash scripts/fetch.sh
+          echo "FETCH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Apply Glyph patches and settings
+        run: bash scripts/apply.sh
+
+      - name: Turn off mach's own build telemetry
+        run: |
+          mkdir -p ~/.mozbuild
+          printf '[build]\ntelemetry = false\n' > ~/.mozbuild/machrc
+
+      # On a macOS host this downloads Mozilla's clang, lld, Rust tools and the
+      # macOS 26.5 SDK (the minimum Firefox 161 accepts) into ~/.mozbuild.
+      - name: Bootstrap toolchains
+        working-directory: firefox-src
+        run: |
+          start=$(date +%s)
+          ./mach --no-interactive bootstrap --application-choice browser
+          echo "BOOTSTRAP_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          ls -d ~/.mozbuild/MacOSX*.sdk || echo "No bootstrapped SDK found"
+          df -h "$HOME"
+
+      - name: Build
+        # A cold build takes 2 to 2.5 hours. Stop well before the job's limit so
+        # the diagnostics step below still runs if it hangs.
+        timeout-minutes: 240
+        working-directory: firefox-src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig.macos
+        run: |
+          start=$(date +%s)
+          ./mach build
+          echo "BUILD_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Package
+        working-directory: firefox-src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig.macos
+        run: |
+          ./mach package
+          ls -l obj-glyph/dist/*.dmg
+
+      # The bundle's name comes from the branding (Nightly.app unbranded,
+      # Glyph.app with Glyph's), so look it up rather than hard-coding it.
+      # macOS has no `timeout`; perl's alarm stands in.
+      - name: Smoke test
+        working-directory: firefox-src
+        run: |
+          with_timeout() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          app="$(ls -d obj-glyph/dist/*.app | head -1)"
+          echo "App bundle: $app"
+          file "$app/Contents/MacOS/firefox"
+          codesign -dv "$app/Contents/MacOS/firefox" 2>&1 || true
+          "$app/Contents/MacOS/firefox" --version
+          with_timeout 120 "$app/Contents/MacOS/firefox" --headless \
+            --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
+          test -s "$RUNNER_TEMP/about-blank.png"
+
+          # Check the packaged disk image too: it mounts, holds the app, and
+          # the app inside it starts.
+          dmg="$(ls obj-glyph/dist/*.dmg | head -1)"
+          mnt="$RUNNER_TEMP/dmg"
+          mkdir -p "$mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          ls "$mnt"
+          shipped="$(ls -d "$mnt"/*.app | head -1)"
+          "$shipped/Contents/MacOS/firefox" --version
+
+          # Check what ships: Glyph's files are in the disk image's app, and
+          # they take effect when it runs. On macOS they sit in
+          # Contents/Resources, and the executable in Contents/MacOS.
+          python3 ../scripts/check-package.py "$shipped/Contents/Resources"             --run --binary ../MacOS/firefox
+          # check-package looks for pingsender beside the files above; on
+          # macOS it would be in Contents/MacOS.
+          if [ -e "$shipped/Contents/MacOS/pingsender" ]; then
+            echo "pingsender is in the app bundle; the telemetry patches did not take" >&2
+            exit 1
+          fi
+          hdiutil detach "$mnt"
+
+      - name: Memory and disk diagnostics
+        if: failure()
+        run: |
+          sysctl vm.swapusage
+          vm_stat
+          memory_pressure -Q || true
+          df -h "$HOME"
+          du -sh firefox-src/obj-glyph ~/.mozbuild 2>/dev/null || true
+          log show --last 30m --style compact \
+            --predicate 'eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "low swap"' \
+            | tail -20 || true
+
+      - name: Record measurements
+        if: always()
+        run: |
+          {
+            echo "## S1 measurements (macOS arm64)"
+            echo ""
+            echo "| Step | Value |"
+            echo "|---|---|"
+            echo "| Firefox version | $(cat version) |"
+            echo "| Runner | $(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 )) GB RAM |"
+            echo "| Free disk space | $(( ${FREE_DISK_SECONDS:-0} / 60 )) min |"
+            echo "| Fetch and verify | $(( ${FETCH_SECONDS:-0} / 60 )) min |"
+            echo "| Bootstrap | $(( ${BOOTSTRAP_SECONDS:-0} / 60 )) min |"
+            echo "| Build | $(( ${BUILD_SECONDS:-0} / 60 )) min |"
+            echo "| Swap in use at end | $(sysctl -n vm.swapusage | awk '{print $6}') |"
+            echo "| Disk free at end | $(df -h "$HOME" | awk 'NR==2 {print $4}') |"
+            echo "| Object directory | $(du -sh firefox-src/obj-glyph 2>/dev/null | cut -f1) |"
+            echo "| ~/.mozbuild | $(du -sh ~/.mozbuild 2>/dev/null | cut -f1) |"
+            echo "| Disk image | $(du -h firefox-src/obj-glyph/dist/*.dmg 2>/dev/null | cut -f1) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-macos
+          path: firefox-src/obj-glyph/dist/*.dmg
+          retention-days: 7
+          if-no-files-found: error

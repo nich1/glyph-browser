@@ -33,6 +33,11 @@ permissions:
   contents: read
 
 env:
+  # mach ends a build with a desktop notification; on a macOS runner
+  # terminal-notifier hung for 3.5 hours after a finished build until the job
+  # timed out. MOZ_NOSPAM turns the notification off
+  # (python/mozbuild/mozbuild/base.py:652 at 161.0.1).
+  MOZ_NOSPAM: "1"
   OBJDIR: firefox-src/obj-glyph-win64
 
 jobs:
