@@ -62,6 +62,30 @@ def fail(msg):
     failures.append(msg)
 
 
+def parse_listing(text):
+    """{path: is_directory} from `7z l -slt`: one "Key = value" block per entry.
+
+    Entries follow the "----------" line (the block before it describes the
+    archive). A directory has "Folder = +" or, in 7z archives, which have no
+    Folder line, an "Attributes" value starting with D.
+    """
+    _, sep, body = text.replace("\r", "").partition("\n----------")
+    if not sep:
+        return {}
+    entries = {}
+    for block in body.split("\n\n"):
+        fields = {}
+        for line in block.splitlines():
+            key, eq, value = line.partition(" = ")
+            if eq:
+                fields[key.strip()] = value.strip()
+        if "Path" not in fields:
+            continue
+        is_dir = fields.get("Folder") == "+" or fields.get("Attributes", "").startswith("D")
+        entries[fields["Path"].replace("\\", "/")] = is_dir
+    return entries
+
+
 def find_7z(given):
     for candidate in [given, shutil.which("7zz"), str(Path.home() / ".mozbuild/7zz/7zz"),
                       shutil.which("7z")]:
@@ -135,14 +159,10 @@ def main():
         if out.returncode != 0:
             fail(f"7-Zip could not list the archive (exit {out.returncode}):\n{text[-2000:]}")
             return 1
-        entries = {}
-        path = None
-        for line in text.splitlines():
-            if line.startswith("Path = "):
-                path = line[len("Path = "):].replace("\\", "/")
-            elif line.startswith("Folder = ") and path is not None:
-                entries[path] = line.strip() == "Folder = +"
-                path = None
+        entries = parse_listing(text)
+        if not entries:
+            fail("7-Zip listed no entries; its output began:\n" + text[:3000])
+            return 1
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
