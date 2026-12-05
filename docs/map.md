@@ -14,7 +14,7 @@ marked planned.
 | `scripts/` | `fetch.sh` downloads and verifies the Firefox source; `apply.sh` installs Glyph's patches and settings into it; `check-package.py` checks a built package; `upstream.sh` looks for new Firefox releases; `check.sh` is the one verification command | In use |
 | `build/` | `mozconfig`, the Firefox build options | In use: stock Firefox, unofficial branding |
 | `.github/` | `build-linux.yml` builds Linux x64 (about 80 minutes); `checks.yml` runs `scripts/check.sh`; `upstream-watch.yml` opens an issue when Firefox releases | In use |
-| `docs/` | `PLAN.md` (milestones), `DECISIONS.md` (product decisions, authoritative), this map | In use |
+| `docs/` | `PLAN.md` (milestones), `DECISIONS.md` (product decisions, authoritative), `BUILDING.md` (how to build, CI, troubleshooting), `DEFAULTS.md`, `upstream.md`, `librewolf-audit.md`, `spikes/`, this map | In use |
 | `.claude/` | Agent roles (`agents/`) and procedures (`skills/`) | In use |
 | `patches/` | One small patch per change: `branding/`, `privacy/`, `ui/` | Planned (M1) |
 | `settings/` | `glyph.cfg` preferences and `policies.json` enterprise policies | In use |
