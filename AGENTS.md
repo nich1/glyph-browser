@@ -38,7 +38,7 @@ owner has allowed to merge.
 
 | Command | What it does |
 |---|---|
-| `scripts/check.sh` | The one verification command: workflows, scripts, `version`, the key's fingerprint, settings JSON, line endings, attribution, the map. Seconds; CI runs it on every pull request |
+| `scripts/check.sh` | The one verification command: workflows, scripts, `version`, the key's fingerprint, settings JSON, line endings, attribution, the map, the factory ledger. Seconds; CI runs it on every pull request |
 | `scripts/fetch.sh` | Downloads and verifies the pinned Firefox source into `firefox-src/`. Needs `curl`, `gpg`, `tar` and several GB of disk |
 | `gh issue list`, `gh issue view <n> --comments` | The backlog, and one issue with its resume notes |
 | `gh pr create`, `gh pr checks --watch` | Open a pull request, wait for its checks |

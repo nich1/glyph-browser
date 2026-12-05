@@ -20,8 +20,10 @@ every problem the pull request had goes in `docs/ledger.md` first.
    every CI failure that needed another push, every merge conflict, and
    anything the owner corrected. Read the pull request's commits and checks
    (`gh pr view <n> --comments`, `gh run list --branch <branch>`), not memory.
-   *Check:* a pull request with retries has rows; one that went straight
-   through has none, and that is fine.
+   *Check:* each row has evidence you looked at, not remembered: the commit,
+   the run, or `git merge-tree` showing the conflict. A pull request with
+   retries has rows; one that went straight through has none, and that is
+   fine.
 
 3. **Write the rows** in `docs/ledger.md`, following its columns. Reuse an
    existing pattern when the mistake is the same kind. When a pattern comes
@@ -31,7 +33,8 @@ every problem the pull request had goes in `docs/ledger.md` first.
 
 4. **Commit the rows to the pull request's branch** (`docs: record #<n> in
    the factory ledger`) and push. The docs-only change does not start a
-   build. Never rebase or force-push.
+   build. Never rebase or force-push. A commit that only adds ledger rows
+   needs no new verdict; any other push after the verdict does (step 1).
    *Check:* the checks on the new head are green.
 
 5. **Merge:** `gh pr merge <n> --squash --delete-branch`.

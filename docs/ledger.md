@@ -25,13 +25,13 @@ fails if it names none.
 | Column | What goes in it |
 |---|---|
 | Date | When it was found, `YYYY-MM-DD` |
-| PR | `#n`, the pull request it was found in |
+| PR | `#n`: the pull request it was found in; for a problem found after merging, the one that fixed it |
 | Pattern | kebab-case name for the kind of mistake |
 | What went wrong | One sentence a later reader understands without the session |
 | Caught by | Where it was found: `check`, `preflight`, `verifier`, `ci-build`, `merge-conflict`, `owner`, `after-merge` |
 | Earliest | The earliest of those that could have found it, the same words. Where it was caught minus where it could have been caught is the cost |
 | Class | `wrong`, `unguarded`, `observation` (the verifier's classes), or `friction` for process problems such as conflicts |
-| Process fix | What stops it coming back, with the pull request that adds it, or `none` |
+| Process fix | What stops it coming back, naming the pull request that adds it (`#n`), or the bare word none. A fix counts once that pull request merges |
 
 ## Entries
 
@@ -39,9 +39,11 @@ fails if it names none.
 |---|---|---|---|---|---|---|---|
 | 2026-12-05 | #13 | main-builds-cancelled | `cancel-in-progress: true` let each merge cancel the running Linux build on main, so after a few merges main had no build | after-merge | check | wrong | none |
 | 2026-12-05 | #18 | main-builds-cancelled | The Windows workflow from #2 copied the old concurrency setting, so Windows builds on main were cancelled the same way | after-merge | check | wrong | `scripts/check.sh` checks every build workflow for the same `cancel-in-progress`, `paths-ignore` and `persist-credentials` (#20) |
-| 2026-12-05 | #2 | glob-matches-many | The smoke test's `firefox-*.zip` also matched `firefox-*.win64.xpt_artifacts.zip`, failing only after a 1h38m build | ci-build | check | wrong | `scripts/ci/one-file.sh` fails when a glob does not match exactly one file (#20) |
+| 2026-12-05 | #2 | glob-matches-many | The smoke test's `firefox-*.zip` also matched `firefox-*.win64.xpt_artifacts.zip`, failing only after a two-hour build (run 47506387313) | ci-build | check | wrong | `scripts/ci/one-file.sh` fails when a glob does not match exactly one file (#20) |
 | 2026-12-05 | #15 | untrusted-artifact | `compat.yml` could have tested build artifacts from a pull request from a fork | verifier | check | unguarded | zizmor runs on every workflow in CI (#20) |
 | 2026-12-05 | #15 | http-error-counted-loaded | The compat test counted a page that answered with HTTP 400 or above as loaded | verifier | verifier | wrong | none |
-| 2026-12-05 | #16 | shared-hot-file | Parallel tracks conflicted in `docs/map.md`, `scripts/apply.sh` and `scripts/check-package.py`, each needing a manual merge | merge-conflict | merge-conflict | friction | none |
-| 2026-12-05 | #2 | shared-hot-file | The same three files conflicted again when the Windows build merged | merge-conflict | merge-conflict | friction | `apply.sh` and `check-package.py` split into one file per feature (#21) |
+| 2026-12-05 | #13 | shared-hot-file | `docs/map.md` conflicted with main and needed a manual merge (cb369c8) | merge-conflict | merge-conflict | friction | none |
+| 2026-12-05 | #15 | shared-hot-file | `docs/map.md` conflicted with main twice (ebbf0ae, a50d3ac) | merge-conflict | merge-conflict | friction | none |
+| 2026-12-05 | #16 | shared-hot-file | `docs/map.md`, `scripts/apply.sh` and `scripts/check-package.py` conflicted with parallel tracks and needed manual merges | merge-conflict | merge-conflict | friction | `apply.sh` and `check-package.py` split into one file per feature (#21); `docs/map.md` still needs a fix (one row file per area, or rows only for top-level folders) |
 | 2026-12-05 | #20 | wrong-comment | The reason given for zizmor's `dangerous-triggers` exception in `compat.yml` described the wrong trigger | verifier | verifier | observation | none |
+| 2026-12-05 | #25 | ledger-row-unverified | A seed row said #2 conflicted in three shared files; #2 touched none of them and merged cleanly. The row was written from memory | verifier | verifier | wrong | The `merge` skill's step 2 asks for the evidence (commit, run, `git merge-tree`) behind each row (#25) |

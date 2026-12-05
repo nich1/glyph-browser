@@ -6,6 +6,7 @@
 
 check prints one problem per line and exits 1 if there are any.
 """
+import datetime
 import re
 import sys
 from collections import Counter, defaultdict
@@ -18,8 +19,16 @@ STAGES = ["check", "preflight", "verifier", "ci-build", "merge-conflict", "owner
 CLASSES = {"wrong", "unguarded", "observation", "friction"}
 
 
+NONE_WORDS = {"", "none", "-", "n/a", "tbd", "todo"}
+
+
 def cells(line):
-    return [c.strip() for c in line.strip().strip("|").split("|")]
+    # Split on pipes that are not escaped as \| (Markdown's way to put one in a cell).
+    return [c.strip() for c in re.split(r"(?<!\\)\|",line.strip().strip("|"))]
+
+
+def is_none(fix):
+    return fix.strip("`*_ .").lower() in NONE_WORDS
 
 
 def read_rows():
@@ -33,10 +42,12 @@ def read_rows():
     for n, line in enumerate(lines[start + 1:], start + 2):
         if line.startswith("## "):
             break
-        if line.startswith("|"):
+        if line.lstrip().startswith("|"):
             table.append((n, line))
     if len(table) < 2 or cells(table[0][1]) != COLUMNS:
         return None, [f"docs/ledger.md: the Entries table must have the columns {' | '.join(COLUMNS)}"]
+    if not all(re.fullmatch(r":?-+:?", c) for c in cells(table[1][1])):
+        return None, [f"docs/ledger.md:{table[1][0]}: the line under the Entries header must be the |---| separator"]
     rows = []
     for n, line in table[2:]:
         values = cells(line)
@@ -50,8 +61,10 @@ def check(rows):
     problems = []
     for n, r in rows:
         where = f"docs/ledger.md:{n}"
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", r["Date"]):
-            problems.append(f"{where}: date '{r['Date']}' is not YYYY-MM-DD")
+        try:
+            datetime.date.fromisoformat(r["Date"])
+        except ValueError:
+            problems.append(f"{where}: date '{r['Date']}' is not a real YYYY-MM-DD date")
         if not re.fullmatch(r"#\d+", r["PR"]):
             problems.append(f"{where}: PR '{r['PR']}' is not #n")
         if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", r["Pattern"]):
@@ -59,17 +72,22 @@ def check(rows):
         for col in ("Caught by", "Earliest"):
             if r[col] not in STAGES:
                 problems.append(f"{where}: {col} '{r[col]}' is not one of {', '.join(STAGES)}")
+        if (r["Caught by"] in STAGES and r["Earliest"] in STAGES
+                and STAGES.index(r["Earliest"]) > STAGES.index(r["Caught by"])):
+            problems.append(f"{where}: Earliest '{r['Earliest']}' is later than Caught by '{r['Caught by']}'")
+        if not is_none(r["Process fix"]) and not re.search(r"#\d+", r["Process fix"]):
+            problems.append(f"{where}: a process fix must name the pull request that adds it (#n), or be none")
         if r["Class"] not in CLASSES:
             problems.append(f"{where}: class '{r['Class']}' is not one of {', '.join(sorted(CLASSES))}")
-        if not r["What went wrong"] or not r["Process fix"]:
-            problems.append(f"{where}: empty cell (write 'none' for no process fix)")
+        if not r["What went wrong"]:
+            problems.append(f"{where}: empty 'What went wrong'")
     by_pattern = defaultdict(list)
     for n, r in rows:
         by_pattern[r["Pattern"]].append((n, r))
     for pattern, hits in by_pattern.items():
         if len(hits) >= 2:
             n, newest = max(hits, key=lambda h: (h[1]["Date"], h[0]))
-            if newest["Process fix"].lower() == "none":
+            if is_none(newest["Process fix"]):
                 problems.append(
                     f"docs/ledger.md:{n}: pattern '{pattern}' has come back {len(hits)} times; "
                     "its newest row must name a process fix (a check, script, skill step, role line or rule)"
@@ -81,7 +99,7 @@ def stats(rows):
     print(f"{len(rows)} entries in {len({r['PR'] for _, r in rows})} pull requests\n")
     print("By pattern (repeats first):")
     for pattern, count in Counter(r["Pattern"] for _, r in rows).most_common():
-        fixed = any(r["Process fix"].lower() != "none" for _, r in rows if r["Pattern"] == pattern)
+        fixed = any(not is_none(r["Process fix"]) for _, r in rows if r["Pattern"] == pattern)
         print(f"  {count}  {pattern}{'' if fixed else '  (no process fix yet)'}")
     print("\nCaught by:")
     for stage in STAGES:
