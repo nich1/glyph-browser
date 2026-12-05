@@ -1,4 +1,6 @@
-# Runs the one verification command, scripts/check.sh, on every pull request.
+# Runs the one verification command, scripts/check.sh, on every pull request,
+# plus the compatibility harness's unit tests and the workflow linters
+# (actionlint with shellcheck, zizmor).
 name: Checks
 
 on:

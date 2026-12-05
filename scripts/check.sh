@@ -75,9 +75,9 @@ PY
 
 # 2. Shell scripts have valid syntax.
 check_scripts() {
-  local name="bash -n on scripts/*.sh and scripts/ci/*.sh" bad=() f err
+  local name="bash -n on scripts/*.sh and scripts/*/*.sh" bad=() f err
   shopt -s nullglob
-  local files=(scripts/*.sh scripts/ci/*.sh)
+  local files=(scripts/*.sh scripts/*/*.sh)
   shopt -u nullglob
   for f in "${files[@]}"; do
     if ! err="$(bash -n "$f" 2>&1)"; then
@@ -325,7 +325,7 @@ PY
 #     starts with #!. Git on Windows does not track the bit from the disk; set
 #     it with: git update-index --chmod=+x <file>
 check_exec_bits() {
-  local name="scripts and #! files are mode 100755 in git" bad=() mode path first
+  local name="scripts and #! files are mode 100755 in git" bad=() mode path first entry
   while IFS= read -r -d '' entry; do
     mode="${entry%% *}"
     path="${entry#*$'\t'}"

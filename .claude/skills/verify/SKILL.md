@@ -63,7 +63,8 @@ zizmor) catch some of these; the rest only you can check.
 - **Fork and pull-request trust in workflows.** A workflow that runs on
   `workflow_run`, `pull_request_target` or with a write token must never run
   or download a pull request's code or artifact (it may come from a fork):
-  filter on `event == 'push'` and the branch, as `compat.yml` does. A
+  filter on the event (`!= 'pull_request'`, or `== 'push'`) and the branch, as
+  `compat.yml` does. A
   value from the event (a branch name, a title, an input, a step output)
   reaches `run:` only through `env:`, never as `${{ }}` inside the script.
   Checkout sets `persist-credentials: false`.
