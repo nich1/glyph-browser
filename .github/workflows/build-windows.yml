@@ -22,9 +22,12 @@ on:
       - "LICENSE"
   workflow_dispatch:
 
+# As in build-linux.yml: a newer push to a pull request replaces its running
+# build, but builds on main always finish (a Windows build takes about two
+# hours, so cancelling would leave main without one after a few merges).
 concurrency:
   group: build-windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -38,6 +41,8 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Free disk space
         run: |
