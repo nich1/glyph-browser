@@ -14,7 +14,7 @@ path in its own row, not in its folder's.
 | Path | What it holds | Status |
 |---|---|---|
 | `.claude/` | Agent roles (`agents/`) and procedures (`skills/`) | In use |
-| `.github/` | Workflows: `build-linux.yml` builds Linux x64 (about 80 minutes); `checks.yml` runs `scripts/check.sh`; `upstream-watch.yml` opens an issue when Firefox releases; `compat.yml` runs the top-sites smoke test on each Linux build of main | In use |
+| `.github/` | Workflows: `build-linux.yml` builds Linux x64 (about 80 minutes); `preflight.yml` fetches, applies and runs `mach configure` for Linux, Windows and macOS in minutes, without compiling; `checks.yml` runs `scripts/check.sh`; `upstream-watch.yml` opens an issue when Firefox releases; `compat.yml` runs the top-sites smoke test on each Linux build of main | In use |
 | `branding/` | `glyph/`: Glyph names, icons, installer art; profile in Glyph's own folder | In use: placeholder icons |
 | `build/` | `mozconfig`, the Firefox build options | In use: Glyph branding, executable still `firefox` |
 | `docs/` | `PLAN.md` (milestones), `DECISIONS.md` (product decisions, authoritative), `BUILDING.md` (how to build, CI, troubleshooting), `DEFAULTS.md`, `upstream.md`, `librewolf-audit.md`, `spikes/`, this map | In use |

@@ -152,6 +152,19 @@ request": a manual (`workflow_dispatch`) run on another branch saves too.
 else as well still builds. `.github/workflows/checks.yml` (`scripts/check.sh`)
 runs on every pull request regardless.
 
+**Preflight.** `.github/workflows/preflight.yml` runs the same triggers and
+docs-only filter, and stops before compiling: for Linux (`build/mozconfig`),
+Windows cross-compiled on Linux (`build/mozconfig.win64`) and macOS
+(`build/mozconfig.macos`, skipped while that file doesn't exist) it fetches and
+verifies the source, runs `scripts/apply.sh`, bootstraps and runs `./mach
+configure`, which also reads every `moz.build`. A bad mozconfig option, patch,
+branding file or `apply.sh` change fails there in minutes rather than after a
+full build; compile errors still only show in the builds. On a configure
+failure the job prints the end of `config.log`; its summary lists each step's
+time. It restores the toolchain cache on Linux but never saves it, and
+downloads the source each time: caching the 820 MB tarball would crowd the
+compiler cache out of the repository's 10 GB allowance to save about 45 s.
+
 **Artifact:** `glyph-linux-x64`, the `firefox-*.tar.*` from `obj-glyph/dist/`,
 kept 7 days.
 
