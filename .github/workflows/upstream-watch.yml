@@ -1,0 +1,78 @@
+# Watch Mozilla's release data and open an issue when a newer Firefox
+# release is out. See docs/upstream.md.
+name: Upstream watch
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare pinned version with latest Firefox
+        id: check
+        run: |
+          set +e
+          scripts/upstream.sh | tee upstream.out
+          status=${PIPESTATUS[0]}
+          set -e
+          case "$status" in
+            0)  echo "newer=false" >> "$GITHUB_OUTPUT" ;;
+            10) echo "newer=true" >> "$GITHUB_OUTPUT"
+                echo "current=$(tr -d '[:space:]' < version)" >> "$GITHUB_OUTPUT"
+                echo "latest=$(sed -n 's/^latest=//p' upstream.out | tail -n 1)" >> "$GITHUB_OUTPUT" ;;
+            *)  echo "upstream.sh failed with exit $status" >&2; exit "$status" ;;
+          esac
+
+      - name: Open an issue for the new release
+        if: steps.check.outputs.newer == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CURRENT: ${{ steps.check.outputs.current }}
+          LATEST: ${{ steps.check.outputs.latest }}
+        run: |
+          set -euo pipefail
+          title="Firefox ${LATEST} is out (Glyph is on ${CURRENT})"
+
+          existing="$(gh issue list --state open --search "\"${title}\" in:title" \
+            --json title --jq "map(select(.title == \"${title}\")) | length")"
+          if [[ "$existing" != 0 ]]; then
+            echo "An open issue titled '${title}' already exists; nothing to do."
+            exit 0
+          fi
+
+          body="$(cat <<EOF
+          Mozilla has released Firefox ${LATEST}. Glyph is pinned to ${CURRENT} in \`version\`.
+
+          - Release notes: https://www.mozilla.org/firefox/${LATEST}/releasenotes/
+          - Security advisories: https://www.mozilla.org/security/advisories/
+
+          Check the advisories first: a security release takes the fast lane.
+          To move to it, open a PR that bumps \`version\` and re-runs the patch pipeline (see docs/upstream.md).
+
+          Opened by the upstream-watch workflow.
+          EOF
+          )"
+
+          label_args=()
+          if gh label list --limit 200 --json name --jq '.[].name' | grep -qx upstream; then
+            label_args=(--label upstream)
+          else
+            echo "No 'upstream' label in this repository; opening the issue without a label."
+          fi
+
+          gh issue create --title "$title" --body "$body" "${label_args[@]}"
