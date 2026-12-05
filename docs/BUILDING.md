@@ -9,8 +9,8 @@ Glyph's own branding and patches come in milestone M1 (`docs/PLAN.md`).
 
 | Step | Command | What happens |
 |---|---|---|
-| 1. Fetch | `scripts/fetch.sh` | Downloads `firefox-<version>.source.tar.xz` and its `.asc` for the version in `version` from archive.mozilla.org into `downloads/`. Imports `keys/mozilla-software-releases.asc` into a throwaway keyring, checks the key's fingerprint, then checks the signature. Only then deletes `firefox-src/` and unpacks the source into it |
-| 2. Apply | `scripts/apply.sh` | Applies every `patches/**/*.patch` with `git apply -p1`, in byte-wise sorted path order. Installs `settings/glyph.cfg` and `settings/policies.json` (each only if present) through a generated `firefox-src/glyph/moz.build` and three lines in `browser/installer/package-manifest.in` |
+| 1. Fetch | `bash scripts/fetch.sh` | Downloads `firefox-<version>.source.tar.xz` and its `.asc` for the version in `version` from archive.mozilla.org into `downloads/`. Imports `keys/mozilla-software-releases.asc` into a throwaway keyring, checks the key's fingerprint, then checks the signature. Only then deletes `firefox-src/` and unpacks the source into it |
+| 2. Apply | `bash scripts/apply.sh` | Applies every `patches/**/*.patch` with `git apply -p1`, in byte-wise sorted path order. Installs `settings/glyph.cfg` and `settings/policies.json` (each only if present) through a generated `firefox-src/glyph/moz.build`, a `DIRS += ["glyph"]` block appended to `firefox-src/moz.build`, and a short block of entries in `browser/installer/package-manifest.in` |
 | 3. Toolchains | `./mach --no-interactive bootstrap --application-choice browser` | Mozilla's pinned clang, sysroot, cbindgen, node, sccache and so on, into `~/.mozbuild` |
 | 4. Build | `MOZCONFIG=<abs path>/build/mozconfig ./mach build` | Compiles with the options in `build/mozconfig` into `firefox-src/obj-glyph/` |
 | 5. Package | `MOZCONFIG=<abs path>/build/mozconfig ./mach package` | Writes `obj-glyph/dist/firefox-*.tar.*` |
@@ -32,19 +32,23 @@ you do:
 
 - `bash`, `curl`, `gpg`, `tar` with xz support, `git` (`apply.sh` uses
   `git apply`), `python3`, and `sha256sum` or `shasum`.
-- Disk: about 40 GB free (the figure in `README.md`). The source, the object
-  directory and `~/.mozbuild` (about 1.6 GB of toolchains) all take space.
+- Disk: `README.md` says about 40 GB free; that figure has not been measured
+  here. The source, the object directory and `~/.mozbuild` all take space (the
+  CI cache of `~/.mozbuild`, without its `toolchains/`, is about 1.6 GB
+  compressed).
 - Memory: the CI runner has 16 GB of RAM and still gets 16 GB of swap added
   (see Troubleshooting). Plan for at least that much RAM plus swap.
-- Time: on CI's 4-core runner a build with an empty compiler cache took about
-  73 minutes, and one with a warm cache about 10 minutes. Packaging adds 2 to
-  3 minutes.
+- Time: on CI's 4-core runner, the build step with the current
+  `build/mozconfig` and an empty compiler cache took about 63 minutes (run
+  47499163909). A warm-cache build has not yet been measured with these
+  options; with the earlier options (debug symbols on) it took about 10
+  minutes (run 47497769002). Packaging adds 2 to 3 minutes.
 
 **Commands**, from the repository root:
 
 ```sh
-scripts/fetch.sh
-scripts/apply.sh
+bash scripts/fetch.sh
+bash scripts/apply.sh
 cd firefox-src
 ./mach --no-interactive bootstrap --application-choice browser
 export MOZCONFIG="$(cd .. && pwd)/build/mozconfig"
@@ -66,9 +70,9 @@ Notes:
   object directory lives inside it (`MOZ_OBJDIR=@TOPSRCDIR@/obj-glyph`). Re-
   fetching therefore throws away the object directory; the next build starts
   from scratch, helped only by sccache. The tarball in `downloads/` is reused.
-- `scripts/apply.sh` is safe to re-run with the same patches and settings (it
-  does nothing). After changing either, run `scripts/fetch.sh` again for a
-  clean tree first.
+- `scripts/apply.sh` is safe to re-run with the same patches, settings and
+  `apply.sh` (it does nothing). After changing any of them, run
+  `bash scripts/fetch.sh` again for a clean tree first.
 
 ## Windows and macOS
 
@@ -113,9 +117,13 @@ timeout, on pull requests, on pushes to `main`, and by hand
 GitHub scopes caches by branch: a run restores its own branch's newest entry,
 then `main`'s. The sccache restore falls back first to the same version and
 `build/mozconfig` hash, then to the same Firefox version; a version bump starts
-cold. After saving, the job deletes its own branch's older sccache entries,
-never `main`'s. The 3G cap keeps `main`'s entry, the toolchains and a couple of
-pull-request entries under the repository's 10 GB cache limit.
+cold. After saving, the job deletes its own branch's older sccache entries (a
+pull request never deletes `main`'s; a run on `main` deletes `main`'s older
+ones). The 3G cap is meant to keep `main`'s entry, the toolchains and a couple
+of pull-request entries under the repository's 10 GB cache limit; stale
+entries can still push the total over, and GitHub then evicts the least
+recently used. "From `main` only" in the table means "not from a pull
+request": a manual (`workflow_dispatch`) run on another branch saves too.
 
 **Docs-only changes skip the build.** The workflow ignores changes under
 `docs/`, `.claude/`, any `*.md` and `LICENSE`. A change that touches anything
@@ -164,11 +172,11 @@ in; PLAN.md's S1 gate lists the fallbacks (a self-hosted or larger runner).
 patch and prints a banner: `apply.sh: FAILED to apply <patch>`, git's error,
 how many patches applied before it, and that nothing from this patch was
 applied. Refresh the patch against the Firefox version in `version`, then run
-`scripts/fetch.sh` and `scripts/apply.sh` again (an interrupted or changed
+`bash scripts/fetch.sh` and `bash scripts/apply.sh` again (an interrupted or changed
 apply refuses to continue on the same tree). If git's error mentions
 whitespace, check line endings: `.gitattributes` marks `*.patch` as `-text`,
 so git stores patches byte for byte and will not convert CRLF to LF for you.
-`scripts/check.sh` fails on any committed text file with CRLF endings.
+`scripts/check.sh` fails on any tracked or untracked (not ignored) text file with CRLF endings.
 
 **fetch.sh: verification failure.**
 
