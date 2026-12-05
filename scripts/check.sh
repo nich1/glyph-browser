@@ -205,10 +205,38 @@ check_map() {
     fail "$name" "docs/map.md is missing"
     return
   fi
-  local bad=() row path top
+  local bad=() row path top desc cell cells=() all_files
+  # Every file and folder git would commit, for the name check below.
+  all_files="$(repo_files | tr '\0' '\n' | awk -F/ '{p=""; for (i=1;i<=NF;i++) {p=(i==1?$i:p"/"$i); print p}}' | sort -u)"
   while IFS= read -r row; do
-    path="$(sed -nE 's/^\| `([^`]+)`.*/\1/p' <<<"$row")"
-    [[ -z "$path" ]] && continue
+    [[ "$row" =~ ^[[:space:]]*\| ]] || continue
+    # Split the row into trimmed cells; the map has no escaped pipes.
+    cells=()
+    while IFS= read -r cell; do
+      cell="${cell#"${cell%%[![:space:]]*}"}"; cell="${cell%"${cell##*[![:space:]]}"}"
+      cells+=("$cell")
+    done < <(tr '|' '\n' <<<"$row")
+    # Drop the empty cells before the first pipe and after the last.
+    [[ -z "${cells[0]-}" ]] && cells=("${cells[@]:1}")
+    ((${#cells[@]})) && [[ -z "${cells[-1]}" ]] && unset 'cells[-1]'
+    [[ "${cells[0]-}" =~ ^\`([^\`]+)\`$ ]] || continue
+    path="${BASH_REMATCH[1]}"
+    if ((${#cells[@]} != 3)); then
+      bad+=("$path: row has ${#cells[@]} cells, expected 3 (path, what it holds, status)")
+      continue
+    fi
+    # A row lists a folder's entry points, not its files (docs/map.md says why).
+    desc="${cells[1]}"
+    if ((${#desc} > 300)); then
+      bad+=("$path: row description is ${#desc} characters, over 300 (describe the folder and its entry points, not each file)")
+    fi
+    # Every file name the description names in backticks exists somewhere.
+    local name_ re_
+    while IFS= read -r name_; do
+      [[ "$name_" =~ [.] && ! "$name_" =~ [[:space:]\<\>*] ]] || continue
+      re_="(^|/)${name_//./\\.}/?$"
+      grep -qE "$re_" <<<"$all_files" || bad+=("$path: row names \`$name_\`, which is not in the repository")
+    done < <(grep -oE '`[^`]+`' <<<"$desc" | tr -d '`')
     if [[ ! -e "$path" ]] && ! grep -qiE '\|[[:space:]]*planned[^|]*\|[[:space:]]*$' <<<"$row"; then
       bad+=("$path: listed in docs/map.md but does not exist (mark the row planned?)")
     fi
@@ -364,6 +392,25 @@ check_ledger() {
   fi
 }
 
+# 12. The upstream trial's checks (scripts/try-checks.py) still reject every
+#     kind of bad input they should, on small trees they build themselves, and
+#     settings/glyph.cfg is in the one form they can read.
+check_try_checks() {
+  local name="scripts/try-checks.py selftest"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  local out
+  if out="$("$python" -I scripts/try-checks.py selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 check_workflows
 check_scripts
 check_version
@@ -375,6 +422,7 @@ check_map
 check_build_workflows
 check_exec_bits
 check_ledger
+check_try_checks
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"

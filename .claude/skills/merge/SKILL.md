@@ -39,7 +39,13 @@ every problem the pull request had goes in `docs/ledger.md` first.
    needs no new verdict; any other push after the verdict does (step 1).
    *Check:* the checks on the new head are green.
 
-5. **Merge:** `gh pr merge <n> --squash --delete-branch`.
+5. **Retarget anything stacked on it.** `gh pr list --base <branch>` lists
+   pull requests whose base is this one's branch. Change each to `main`
+   (`gh pr edit <m> --base main`) first: deleting the branch on merge closes
+   them, and a closed pull request with a deleted base cannot be reopened.
+   *Check:* `gh pr list --base <branch>` prints nothing.
+
+6. **Merge:** `gh pr merge <n> --squash --delete-branch`.
    *Check:* `gh pr view <n> --json state` says `MERGED`.
 
 ## When a step fails
