@@ -143,6 +143,13 @@ time. It restores the toolchain cache on Linux but never saves it, and
 downloads the source each time: caching the 820 MB tarball would crowd the
 compiler cache out of the repository's 10 GB allowance to save about 45 s.
 
+**Windows at runtime.** The Windows build is cross-compiled, so its own job
+can only inspect the zip. `.github/workflows/test-windows.yml` runs after each
+successful Windows build of `main` (or by hand with a run id): on a
+`windows-2025` runner it unpacks `glyph-windows-x64` and runs
+`scripts/check-package.py <unpacked>/firefox --run`, then the compatibility
+smoke test for information only.
+
 **Artifact:** `glyph-linux-x64`, the `firefox-*.tar.*` from `obj-glyph/dist/`,
 kept 7 days.
 
