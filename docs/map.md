@@ -11,14 +11,14 @@ marked planned.
 |---|---|---|
 | `version` | The pinned Firefox release version | In use: 161.0.1 |
 | `keys/` | Mozilla's release signing key, used to verify the source | In use |
-| `scripts/` | `fetch.sh` downloads and verifies the Firefox source; `apply.sh` installs Glyph's patches and settings into it; `check-package.py` checks a built package; `upstream.sh` looks for new Firefox releases; `check.sh` is the one verification command | In use |
-| `build/` | `mozconfig`, the Firefox build options | In use: stock Firefox, unofficial branding |
+| `scripts/` | `fetch.sh` downloads and verifies the Firefox source; `apply.sh` installs Glyph's patches, branding and settings into it; `check-package.py` checks a built package; `upstream.sh` looks for new Firefox releases; `make-placeholder-icons.py` drew the placeholder icons in `branding/glyph/`; `check.sh` is the one verification command | In use |
+| `build/` | `mozconfig`, the Firefox build options | In use: Glyph branding, executable still `firefox` |
 | `.github/` | `build-linux.yml` builds Linux x64 (about 80 minutes); `checks.yml` runs `scripts/check.sh`; `upstream-watch.yml` opens an issue when Firefox releases; `compat.yml` runs the top-sites smoke test on each Linux build of main | In use |
 | `docs/` | `PLAN.md` (milestones), `DECISIONS.md` (product decisions, authoritative), `BUILDING.md` (how to build, CI, troubleshooting), `DEFAULTS.md`, `upstream.md`, `librewolf-audit.md`, `spikes/`, this map | In use |
 | `.claude/` | Agent roles (`agents/`) and procedures (`skills/`) | In use |
-| `patches/` | One small patch per change: `branding/`, `privacy/`, `ui/`. `privacy/` has the compile-time telemetry removal (Health Report, Normandy, Telemetry recording, Glean upload, mach telemetry, pingsender) and the no-op `runtime.setUninstallURL`; `scripts/apply-fixups.py` runs after them | In use: `privacy/`; `branding/` and `ui/` planned (M1) |
+| `patches/` | One small patch per change: `branding/`, `privacy/`, `ui/`. `branding/` sets the vendor and keeps Firefox in the user agent; `privacy/` has the compile-time telemetry removal (Health Report, Normandy, Telemetry recording, Glean upload, mach telemetry, pingsender) and the no-op `runtime.setUninstallURL`; `scripts/apply-fixups.py` runs after them | In use: `branding/`, `privacy/`; `ui/` planned (M1) |
 | `settings/` | `glyph.cfg` preferences and `policies.json` enterprise policies | In use |
-| `branding/` | Glyph names, icons, installer art | Planned (M1) |
+| `branding/` | `glyph/`: Glyph names, icons, installer art; profile in Glyph's own folder | In use: placeholder icons |
 | `extensions/` | Pinned uBlock Origin version and its checksum | Planned (M1) |
 | `tests/` | `compat/`: the top-sites smoke test (`sites.json`, `run.py`), run by `compat.yml` after each Linux build on main | In use (M2, first slice) |
 
