@@ -1,0 +1,20 @@
+# Firefox build options for Glyph on Windows x64, cross-compiled from Linux.
+# Shares every option with build/mozconfig and adds only what the Windows
+# target needs, so the two builds cannot drift apart.
+#
+# Procedure: "Cross-compiling for Windows (from Linux)" in
+# https://firefox-source-docs.mozilla.org/contributing/build/working_with_esr_115.html
+# The host also needs msitools (msiextract) and the Rust target
+# x86_64-pc-windows-msvc; the workflow installs both.
+
+# firefox-src/ sits inside the Glyph checkout (see scripts/fetch.sh).
+. "$topsrcdir/../build/mozconfig"
+
+ac_add_options --target=x86_64-pc-windows-msvc
+
+# Downloads clang-cl, lld-link, wine (to run midl.exe) and the other host
+# tools into ~/.mozbuild, and assembles the Visual Studio and Windows SDK
+# sysroot from Microsoft's packages, since Mozilla's prebuilt copy is private.
+ac_add_options --enable-bootstrap
+
+mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-glyph-win64
