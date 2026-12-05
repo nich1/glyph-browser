@@ -1,0 +1,246 @@
+# Fast check of everything a build depends on before it compiles: fetch and
+# verify the source, scripts/apply.sh (patches, fix-ups, branding, settings and
+# any bundled extensions), bootstrap, then `./mach configure` with each
+# platform's mozconfig, which also reads every moz.build file. A broken
+# mozconfig option, patch, branding file or apply.sh change fails here in
+# minutes instead of after a 75-minute Linux or two-hour Windows or macOS build.
+# It stops before compiling, so it cannot catch C++ or Rust errors.
+#
+# Each step is copied from the build workflow of its platform
+# (build-linux.yml, build-windows.yml, build-macos.yml), minus what only the
+# compile needs (freeing disk space, swap, the compiler cache).
+name: Preflight
+
+on:
+  # Same filter as the build workflows: docs-only changes can't affect them.
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "LICENSE"
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+# A newer push to a pull request replaces its running preflight; runs on main
+# finish (they seed the source cache).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    name: configure (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-24.04
+            mozconfig: build/mozconfig
+            objdir: obj-glyph
+          - platform: windows-cross
+            runner: ubuntu-24.04
+            mozconfig: build/mozconfig.win64
+            objdir: obj-glyph-win64
+          - platform: macos
+            runner: macos-15
+            mozconfig: build/mozconfig.macos
+            objdir: obj-glyph
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      MOZCONFIG_FILE: ${{ matrix.mozconfig }}
+      OBJDIR: ${{ matrix.objdir }}
+    steps:
+      - name: Start the clock
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      # No token left on disk: later steps run downloaded code (bootstrap
+      # toolchains, configure's checks).
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # build/mozconfig.macos arrives with the macOS build (pull request #4).
+      # Until a platform's mozconfig exists, its job passes without doing
+      # anything instead of failing.
+      - name: Check for this platform's mozconfig
+        id: mozconfig
+        run: |
+          if [[ -f "$MOZCONFIG_FILE" ]]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Preflight skipped ($PLATFORM)::$MOZCONFIG_FILE does not exist yet, so there is nothing to configure."
+          fi
+
+      - name: Prepare cache keys
+        id: keys
+        if: steps.mozconfig.outputs.present == 'true'
+        run: |
+          echo "version=$(tr -d '[:space:]' < version)" >> "$GITHUB_OUTPUT"
+          echo "home=$HOME" >> "$GITHUB_OUTPUT"
+
+      # The source tarball (about 800 MB). fetch.sh skips the download when
+      # it is already in downloads/ and still verifies its signature, so a
+      # restored copy is checked exactly like a fresh one.
+      - name: Restore Firefox source download
+        id: source-cache
+        if: steps.mozconfig.outputs.present == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          key: firefox-source-${{ steps.keys.outputs.version }}
+          path: downloads/firefox-${{ steps.keys.outputs.version }}.source.tar.xz
+
+      - name: Fetch and verify Firefox source
+        id: fetch
+        if: steps.mozconfig.outputs.present == 'true'
+        run: |
+          start=$(date +%s)
+          if ! bash scripts/fetch.sh; then
+            echo "::error title=fetch.sh failed ($PLATFORM)::Downloading or verifying the Firefox source failed; see the log above and docs/BUILDING.md, Troubleshooting."
+            exit 1
+          fi
+          echo "FETCH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # Saved only outside pull requests, like the toolchain cache, so pull
+      # requests don't each leave an 800 MB copy in the repository's 10 GB
+      # cache allowance. Linux and macOS save; the Windows job would only race
+      # the Linux one for the same entry.
+      - name: Save Firefox source download
+        if: >-
+          steps.fetch.outcome == 'success' && github.event_name != 'pull_request'
+          && steps.source-cache.outputs.cache-hit != 'true' && matrix.platform != 'windows-cross'
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ steps.source-cache.outputs.cache-primary-key }}
+          path: downloads/firefox-${{ steps.keys.outputs.version }}.source.tar.xz
+
+      - name: Apply Glyph patches and settings
+        if: steps.mozconfig.outputs.present == 'true'
+        run: |
+          start=$(date +%s)
+          if ! bash scripts/apply.sh; then
+            echo "::error title=apply.sh failed ($PLATFORM)::A patch, fix-up, branding file, setting or extension pin did not apply; the banner above names it."
+            exit 1
+          fi
+          echo "APPLY_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # The Linux-host toolchains that build-linux.yml saves from main (same
+      # key and paths, so the same entry). Restore only: preflight never saves
+      # it, to keep within the repository's 10 GB cache allowance. The Windows
+      # cross build runs on the same Linux host, so it can use them too.
+      # Bootstrap still replaces anything that doesn't match Firefox's pins.
+      - name: Restore Firefox toolchains
+        id: mozbuild-cache
+        if: steps.mozconfig.outputs.present == 'true' && runner.os == 'Linux'
+        uses: actions/cache/restore@v6
+        with:
+          key: mozbuild-linux-x64-${{ steps.keys.outputs.version }}
+          restore-keys: mozbuild-linux-x64-
+          path: |
+            ${{ steps.keys.outputs.home }}/.mozbuild
+            !${{ steps.keys.outputs.home }}/.mozbuild/toolchains
+            !${{ steps.keys.outputs.home }}/.mozbuild/srcdirs
+            !${{ steps.keys.outputs.home }}/.mozbuild/machrc
+
+      - name: Turn off mach's own build telemetry
+        if: steps.mozconfig.outputs.present == 'true'
+        run: |
+          mkdir -p ~/.mozbuild
+          printf '[build]\ntelemetry = false\n' > ~/.mozbuild/machrc
+
+      # From build-windows.yml: msiextract unpacks the Windows SDK .msi
+      # packages when configure assembles the Visual Studio sysroot.
+      - name: Install msitools
+        if: steps.mozconfig.outputs.present == 'true' && matrix.platform == 'windows-cross'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q msitools
+          msiextract --version
+          # build-windows.yml calls rustup from here.
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Bootstrap toolchains
+        if: steps.mozconfig.outputs.present == 'true'
+        working-directory: firefox-src
+        run: |
+          start=$(date +%s)
+          ./mach --no-interactive bootstrap --application-choice browser
+          if [[ "$PLATFORM" == windows-cross ]]; then
+            # Configure does not bootstrap Rust outside Mozilla's CI, so the
+            # Windows standard library comes from rustup (as in build-windows.yml).
+            rustup target add x86_64-pc-windows-msvc
+            rustc --version
+          fi
+          echo "BOOTSTRAP_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # Configure checks every option in the mozconfig, then writes the build
+      # backend, which reads every moz.build file (including the glyph/ one
+      # apply.sh generates). For Windows it also fetches clang-cl, lld-link,
+      # wine and the Visual Studio sysroot (--enable-bootstrap).
+      - name: Configure
+        if: steps.mozconfig.outputs.present == 'true'
+        working-directory: firefox-src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/${{ matrix.mozconfig }}
+        run: |
+          start=$(date +%s)
+          status=0
+          ./mach configure || status=$?
+          echo "CONFIGURE_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          if (( status != 0 )); then
+            echo "::error title=mach configure failed ($PLATFORM)::Configure with $MOZCONFIG_FILE failed; the end of config.log follows the output."
+            if [[ -f "$OBJDIR/config.log" ]]; then
+              echo ""
+              echo "===== Last 150 lines of firefox-src/$OBJDIR/config.log ====="
+              tail -n 150 "$OBJDIR/config.log"
+            else
+              echo "No firefox-src/$OBJDIR/config.log: configure stopped before writing it, which usually means the mozconfig itself is wrong."
+            fi
+            exit "$status"
+          fi
+
+      - name: Summary
+        if: always()
+        env:
+          PRESENT: ${{ steps.mozconfig.outputs.present }}
+          SOURCE_HIT: ${{ steps.source-cache.outputs.cache-hit }}
+          MOZBUILD_MATCHED: ${{ steps.mozbuild-cache.outputs.cache-matched-key }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          fmt() { if [[ -n "$1" ]]; then printf '%dm %02ds' $(( $1 / 60 )) $(( $1 % 60 )); else echo "n/a"; fi; }
+          {
+            echo "## Preflight: $PLATFORM"
+            echo ""
+            if [[ "$PRESENT" != true ]]; then
+              echo "Skipped: \`$MOZCONFIG_FILE\` does not exist yet."
+              exit 0
+            fi
+            if [[ "$SOURCE_HIT" == true ]]; then source_note="tarball from cache"; else source_note="downloaded"; fi
+            if [[ "$RUNNER_OS" != Linux ]]; then
+              toolchain_note="not cached on this platform"
+            else
+              toolchain_note="cache: ${MOZBUILD_MATCHED:-miss}"
+            fi
+            echo "| Step | Time | Note |"
+            echo "|---|---|---|"
+            echo "| Fetch and verify | $(fmt "${FETCH_SECONDS:-}") | $source_note |"
+            echo "| Apply | $(fmt "${APPLY_SECONDS:-}") | |"
+            echo "| Bootstrap | $(fmt "${BOOTSTRAP_SECONDS:-}") | $toolchain_note |"
+            echo "| Configure | $(fmt "${CONFIGURE_SECONDS:-}") | \`$MOZCONFIG_FILE\` |"
+            echo "| **Job, up to here** | **$(fmt $(( $(date +%s) - JOB_START )))** | $JOB_STATUS |"
+            echo ""
+            echo "Firefox $(cat version) on $RUNNER_OS; disk free at end: $(df -h "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')."
+          } >> "$GITHUB_STEP_SUMMARY"
