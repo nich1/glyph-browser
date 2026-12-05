@@ -1,0 +1,21 @@
+# Temporary: exercises upstream-trial.yml from this branch, since a
+# workflow_dispatch workflow can only be dispatched once it is on main.
+# Removed before review.
+name: Upstream trial (branch test)
+
+on:
+  push:
+    branches: [ci/upstream-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/upstream-trial.yml
+    with:
+      version: "160.0"
+      issue: "23"
