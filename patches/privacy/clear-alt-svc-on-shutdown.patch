@@ -1,0 +1,37 @@
+Glyph: when the cache is cleared on shutdown, Alt-Svc mappings are cleared too.
+
+A server's Alt-Svc header makes the browser remember an alternative endpoint
+for the origin; that mapping outlives a cache wipe and can be used to
+recognise a returning browser. This patch drops the mappings at network
+teardown when CacheObserver::ClearCacheOnShutdown() is true (the user turned on
+clearing the cache on exit). Glyph's default does not clear on exit, so this
+changes nothing until the user does.
+
+From LibreWolf 161.0.1-1 (https://codeberg.org/librewolf/source, commit 20ab89daf0db65407314a4da4f3d02b92f983864),
+patches/clear-alt-svc.patch, MPL 2.0. Unchanged; refreshed against Firefox
+161.0.1 (no offsets).
+---
+diff --git a/netwerk/protocol/http/nsHttpHandler.cpp b/netwerk/protocol/http/nsHttpHandler.cpp
+index 2dae4d2..506f929 100644
+--- a/netwerk/protocol/http/nsHttpHandler.cpp
++++ b/netwerk/protocol/http/nsHttpHandler.cpp
+@@ -8,6 +8,7 @@
+ #include <bitset>
+ 
+ #include "ASpdySession.h"
++#include "CacheObserver.h"
+ #include "EventTokenBucket.h"
+ #include "HttpLog.h"
+ #include "LoadContextInfo.h"
+@@ -2300,6 +2301,11 @@ nsHttpHandler::Observe(nsISupports* subject, const char* topic,
+     // clear cache of all authentication credentials.
+     mAuthCache->ClearAll();
+     mPrivateAuthCache->ClearAll();
++
++    if (CacheObserver::ClearCacheOnShutdown() && mAltSvcCache) {
++      mAltSvcCache->ClearAltServiceMappings();
++    }
++
+     if (mWifiTickler) mWifiTickler->Cancel();
+ 
+     // Inform nsIOService that network is tearing down.
