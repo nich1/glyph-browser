@@ -8,8 +8,10 @@ name: Windows runtime test
 
 on:
   # Runs from the default branch's copy of this file, after each successful
-  # build. Pull-request builds are filtered out below.
-  workflow_run:
+  # build. Pull-request builds are filtered out below. Accepted like compat.yml
+  # (.github/zizmor.yml): the job's `if:` takes only successful runs of main
+  # not triggered by a pull request, and the token can only read.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["Build (Windows x64)"]
     types: [completed]
     branches: [main]
