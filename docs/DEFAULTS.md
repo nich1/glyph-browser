@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 58 preferences (26 `lockPref`, 32 `defaultPref`) and 10 top-level policies.
+Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 10 top-level policies.
 
 ## Summary by decision
 
@@ -59,6 +59,8 @@ The per-site shield and the Strict switch are new UI: see [Needs a patch](#needs
 | `browser.safebrowsing.downloads.remote.enabled` | `defaultPref` false | true | `modules/libpref/init/all.js:3359` |
 
 The README must say this plainly: **turning Safe Browsing off also turns off download reputation checks.** The download protection feature is only active when both `browser.safebrowsing.downloads.enabled` and `browser.safebrowsing.malware.enabled` are true (`toolkit/components/url-classifier/SafeBrowsing.sys.mjs:81-84`), and the remote lookup of unknown executables to Google is `browser.safebrowsing.downloads.remote.enabled`. With the features off, the list manager does not register Google's tables, so no list updates go to Google either: each feature's update flag defaults to its enabled flag (`SafeBrowsing.sys.mjs:40-56`, `:496-523`).
+
+`browser.safebrowsing.globalCache.enabled` and `browser.safebrowsing.realTime.enabled` default to on only in Nightly builds (`modules/libpref/init/StaticPrefList.yaml:2013`, `:2019`); Glyph pins them false so an upstream change shows up.
 
 These are `defaultPref`, not `lockPref`, because the decision is "off, revisit if users ask", not "removed". Mozilla's own tracking protection lists (shavar) and `browser.safebrowsing.blockedURIs.enabled` stay at upstream defaults.
 
@@ -217,6 +219,8 @@ The OS providers stay at upstream defaults: `geo.provider.ms-windows-location` (
 
 There is no `network.predictor.*` switch to set in 161: the only remaining predictor pref, `network.predictor.enable-hover-on-ssl`, is already false (`StaticPrefList.yaml:15585`). The `NetworkPrediction` policy is not used because it locks the DNS prefetch prefs (`Policies.sys.mjs:2585`), and "off" is a default, not a removal.
 
+Not fully off: the search bar and the new-tab search box call `speculativeConnect` without a pref gate (`browser/components/search/content/searchbar.js:618`, `browser/actors/ContentSearchParent.sys.mjs:504`). With `speculative-parallel-limit` at 0 no socket opens, but when ECH is on an HTTPS-record DNS query is still sent to the resolver first (`netwerk/protocol/http/nsHttpConnectionMgr.cpp:3853-3858`). Removing that needs a patch.
+
 ## Background connections: Removed
 
 ### Telemetry, studies, crash upload
@@ -249,6 +253,8 @@ Firefox 161 no longer ships Pocket's save button or `extensions.pocket.*` prefs 
 | `FirefoxSuggest.OnlineEnabled` | false | `browser.urlbar.quicksuggest.online.enabled` | true | `firefox.js:617`; code `Policies.sys.mjs:2156-2160` |
 
 Schema at `policies-schema.json:2465`. A policy is used instead of `glyph.cfg` because Firefox Suggest rewrites its own default-branch prefs at startup according to the user's region (`browser/components/urlbar/QuickSuggest.sys.mjs:104-111`, `:980-983`), which would override autoconfig defaults. The policy applies after Suggest's initialisation (`Policies.sys.mjs:2140`).
+
+`glyph.cfg` also sets `lockPref("browser.urlbar.quicksuggest.enabled", false)` (upstream false, `firefox.js:620`). Suggest's region rewrite (`QuickSuggest.sys.mjs:980-983`) writes the default branch, and Firefox ignores default-branch writes to a locked pref (`modules/libpref/Preferences.cpp:905-908`), so the component stays off and does not sync its data. Not yet confirmed in a running build; the compatibility-test track should read the pref back after startup.
 
 ### Mozilla account
 
@@ -312,7 +318,9 @@ Sync needs a Mozilla account; `identity.fxaccounts.enabled` locked false (see [M
 | Background connections: search suggestions first-run toggle | First-run UI | A first-run page that sets `browser.search.suggest.enabled`. |
 | Background connections: OpenH264 only when a site first needs it | Firefox downloads OpenH264 in an idle task after every startup check (`browser/components/BrowserGlue.sys.mjs:1218-1226`), whether or not a site needs it. Setting `media.gmp-gmpopenh264.enabled` (`firefox.js:2654`) to false would stop WebRTC H.264 entirely. | A patch that skips OpenH264 in the startup check and installs it on the first H.264 WebRTC request. |
 | Background connections: push connects only once a site has permission | Push connects to `dom.push.serverURL` (`modules/libpref/init/all.js:3185`) at startup, also to receive Remote Settings broadcasts (`dom/push/PushService.sys.mjs:262-274`). `dom.push.connection.enabled` (`all.js:3202`) would turn push off entirely. | A patch that opens the push connection only when a push subscription or a granted notification permission exists. Remote Settings then falls back to polling, which still keeps CRLite and blocklists updated. |
-| Removed: Firefox Suggest, fully | The policy turns all Suggest results and online lookups off, but the Suggest component may still be initialised by region and sync its data. | A patch removing Suggest, or keeping `browser.urlbar.quicksuggest.enabled` false regardless of region. |
+| Privacy: uBlock Origin, bundled | An extension has to be shipped in the package. | The extension-bundling track: the pinned XPI in the package, plus an `ExtensionSettings` entry so it can't be removed. |
+| Security: uBlock Origin's lists instead of Safe Browsing | uBlock Origin's own settings, not Firefox prefs. | The same track: turn on the malware and phishing lists through uBlock Origin's managed storage (the `3rdparty` policy). |
+| Not decided: region lookup | Firefox asks `location.services.mozilla.com` for the user's region on first run when none is stored (`toolkit/modules/Region.sys.mjs:189-194`) and on a timer (`browser.region.update.enabled`, `all.js:3092`; URL `browser.region.network.url`, `all.js:3087`). It drives the default search engine and Suggest by region. DECISIONS.md doesn't cover it. | Owner decision: keep it, or set `browser.region.update.enabled` false and `browser.region.network.url` empty. |
 | Default search: DuckDuckGo | Works as a policy. DuckDuckGo receives Firefox's partner code `ffab` from the built-in search configuration (`search-config-v2.json:757-768`). | Decide whether Glyph should send Firefox's partner code; changing it needs a search configuration patch. |
 
 ## How the files get installed (later track)
