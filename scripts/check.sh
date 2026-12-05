@@ -202,10 +202,15 @@ check_map() {
     fail "$name" "docs/map.md is missing"
     return
   fi
-  local bad=() row path top
+  local bad=() row path top desc
   while IFS= read -r row; do
     path="$(sed -nE 's/^\| `([^`]+)`.*/\1/p' <<<"$row")"
     [[ -z "$path" ]] && continue
+    # A row lists a folder's entry points, not its files (docs/map.md says why).
+    desc="$(sed -nE 's/^\| `[^`]+` \| (.*) \| [^|]* \|$/\1/p' <<<"$row")"
+    if ((${#desc} > 300)); then
+      bad+=("$path: row description is ${#desc} characters, over 300 (describe the folder and its entry points, not each file)")
+    fi
     if [[ ! -e "$path" ]] && ! grep -qiE '\|[[:space:]]*planned[^|]*\|[[:space:]]*$' <<<"$row"; then
       bad+=("$path: listed in docs/map.md but does not exist (mark the row planned?)")
     fi
