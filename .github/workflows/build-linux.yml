@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Free disk space
         run: |
@@ -30,6 +30,20 @@ jobs:
             /usr/share/swift /usr/local/share/powershell
           sudo docker image prune --all --force > /dev/null
           echo "After:"; df -h /
+
+      # The first run was killed partway through compiling, most likely for
+      # lack of memory: Firefox's parallel C++ and Rust builds can exceed the
+      # runner's 16 GB. Swap gives headroom, and systemd-oomd would otherwise
+      # terminate the whole build under memory pressure.
+      - name: Add swap and stop the out-of-memory daemon
+        run: |
+          sudo systemctl stop systemd-oomd || true
+          sudo swapoff -a || true
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build > /dev/null
+          sudo swapon /swapfile-build
+          free -h
 
       - name: Fetch and verify Firefox source
         run: |
@@ -71,6 +85,13 @@ jobs:
           timeout 120 ./obj-glyph/dist/bin/firefox --headless --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
           test -s "$RUNNER_TEMP/about-blank.png"
 
+      - name: Memory diagnostics
+        if: failure()
+        run: |
+          free -h
+          sudo dmesg | grep -iE 'oom|killed process' | tail -20 || true
+          sudo journalctl -u systemd-oomd --no-pager | tail -20 || true
+
       - name: Record measurements
         if: always()
         run: |
@@ -83,13 +104,14 @@ jobs:
             echo "| Fetch and verify | $(( ${FETCH_SECONDS:-0} / 60 )) min |"
             echo "| Bootstrap | $(( ${BOOTSTRAP_SECONDS:-0} / 60 )) min |"
             echo "| Build | $(( ${BUILD_SECONDS:-0} / 60 )) min |"
+            echo "| Swap in use at end | $(free -h | awk '/^Swap/ {print $3}') |"
             echo "| Disk free at end | $(df -h / | awk 'NR==2 {print $4}') |"
             echo "| Object directory | $(du -sh firefox-src/obj-glyph 2>/dev/null | cut -f1) |"
             echo "| ~/.mozbuild | $(du -sh ~/.mozbuild 2>/dev/null | cut -f1) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: glyph-linux-x64
           path: firefox-src/obj-glyph/dist/firefox-*.tar.*
