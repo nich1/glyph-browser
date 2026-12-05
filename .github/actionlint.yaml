@@ -1,0 +1,11 @@
+# actionlint configuration, read by the "Lint workflows" steps in
+# .github/workflows/checks.yml. Every entry here is a finding that was looked
+# at and accepted, with the reason. Remove an entry once its reason is gone.
+paths:
+  # build-macos.yml (pull request #4) picks the app bundle and the disk image
+  # with `ls <glob> | head -1` (SC2012, info). The build workflows are about
+  # to be refactored to pick their output with scripts/ci/one-file.sh, which
+  # fails unless exactly one file matches; drop this entry in that change.
+  .github/workflows/build-macos.yml:
+    ignore:
+      - 'SC2012:'
