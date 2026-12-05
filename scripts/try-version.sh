@@ -163,6 +163,15 @@ prefs="$logs/prefs.txt"
 # Every line of the source naming one of them; the Python below checks the
 # exact name (grep -F would also match a longer pref with the same prefix).
 (cd "$src" && grep -rIF --exclude-dir=.git --exclude-dir='obj-*' -f "$prefs" . 2> /dev/null || true) > "$logs/pref-hits.txt"
+# New tab prefs are defined in its PREFS_CONFIG without the
+# "browser.newtabpage.activity-stream." prefix; look for the quoted rest there.
+newtab_prefix='browser.newtabpage.activity-stream.'
+while IFS= read -r name; do
+  if [[ "$name" == "$newtab_prefix"* ]]; then printf '"%s"\n' "${name#"$newtab_prefix"}"; fi
+done < "$prefs" > "$logs/newtab-prefs.txt" || true
+(cd "$src" && for d in browser/extensions/newtab browser/components/newtab; do
+   [[ -d "$d" && -s "$logs/newtab-prefs.txt" ]] && grep -rIF --include='*.mjs' --include='*.js' -f "$logs/newtab-prefs.txt" "$d"
+ done 2> /dev/null || true) >> "$logs/pref-hits.txt"
 
 settings_md="$logs/settings.md"
 if ! "$py" -I - "$prefs" "$logs/pref-hits.txt" "$root/settings/policies.json" \
@@ -172,6 +181,10 @@ prefs_file, hits_file, policies_file, schema_file = sys.argv[1:5]
 names = [l.strip() for l in open(prefs_file, encoding="utf-8") if l.strip()]
 # Files that give a preference its default value.
 DEFS = re.compile(r"^(modules/libpref/init/|browser/app/profile/|.*/pref/[^/]*\.js$|.*/defaults/preferences/[^/]*\.js$)")
+# New tab prefs: "browser.newtabpage.activity-stream." + a name in the new
+# tab's PREFS_CONFIG (lib/ActivityStream.sys.mjs).
+NEWTAB = "browser.newtabpage.activity-stream."
+NEWTAB_DEFS = re.compile(r"^browser/(extensions|components)/newtab/lib/[^/]*\.m?js$")
 defined, referenced = {n: set() for n in names}, {n: set() for n in names}
 pats = {n: re.compile(r"(?<![\w.\-])" + re.escape(n) + r"(?![\w.\-])") for n in names}
 with open(hits_file, encoding="utf-8", errors="replace") as f:
@@ -181,6 +194,8 @@ with open(hits_file, encoding="utf-8", errors="replace") as f:
         for n in names:
             if n in text and pats[n].search(text):
                 (defined if DEFS.match(path) else referenced)[n].add(path)
+            elif n.startswith(NEWTAB) and NEWTAB_DEFS.match(path) and f'"{n[len(NEWTAB):]}"' in text:
+                defined[n].add(path)
 missing = [n for n in names if not defined[n] and not referenced[n]]
 refonly = [n for n in names if not defined[n] and referenced[n]]
 out = []
