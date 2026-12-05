@@ -23,6 +23,20 @@ When there is a newer release, the workflow opens an issue titled "Firefox <new>
 
 It needs only `curl` and `python3`. Run it locally with `scripts/upstream.sh`. For testing, `GLYPH_PRODUCT_DETAILS_URL`, `GLYPH_ARCHIVE_BASE` and `GLYPH_VERSION_FILE` override the product-details URL, the archive base and the version file.
 
+## Trying the patches on the new release
+
+When the watcher opens an issue, the same run calls `.github/workflows/upstream-trial.yml`, which runs `scripts/try-version.sh <new version>` and posts its report as a comment on the issue. The run fails (red) if anything does not apply, so the issue and the run both say which patch needs work. Run the trial by hand from the Actions tab ("Upstream trial", input `version`, optional `issue`) for any release; without `issue` it comments on the open "Firefox <version> is out" issue if there is one, and always puts the report in the run summary.
+
+`scripts/try-version.sh <version>` does not build. In a scratch directory (`--work DIR`, default `$RUNNER_TEMP` or `$TMPDIR`/`glyph-try`; never `firefox-src/`) it:
+
+1. downloads and verifies that release's source with `scripts/fetch.sh` (through `GLYPH_FETCH_VERSION`, `GLYPH_FETCH_DOWNLOADS` and `GLYPH_FETCH_DEST`);
+2. checks each `patches/**/*.patch`, in `scripts/apply.sh`'s order, with `git apply --check` against the untouched source: applies cleanly, applies at an offset (fine, but worth refreshing), or fails. A patch git rejects is retried with `patch --dry-run -F3` to tell "applies only with fuzz" (a trivial refresh) from a real conflict, and the report quotes each failing hunk;
+3. checks the preferences in `settings/glyph.cfg` (and the `general.config.*` ones `apply.sh` writes) still appear in the new source, and the top-level policies in `settings/policies.json` are still in Firefox's policy schema;
+4. checks the anchors `apply.sh` relies on: the `@RESPATH@/browser/defaults/settings` line in `browser/installer/package-manifest.in`, the unofficial branding's Mac files, the root `moz.build`;
+5. applies the patches in order, as `apply.sh` would, and runs `scripts/apply-fixups.py` on the result.
+
+It writes a Markdown report (`--report FILE`, default in the work directory) and exits 0 if everything applies, 1 if anything fails, 2 if the source could not be fetched. It needs `curl`, `gpg`, `tar`, `git`, `patch`, `python3` and about 6 GB of disk per version.
+
 ## Bumping is still manual
 
-The watcher only opens an issue. To move to the new release, open a PR that bumps `version` and re-runs the patch pipeline (fetch, apply the patches, build). Read the security advisories first: a security release takes the fast lane. Automating the bump is part of M5 in `docs/PLAN.md`.
+To move to the new release, open a PR that bumps `version`, fixes the patches the trial report names, and re-runs the patch pipeline (fetch, apply the patches, build). Read the security advisories first: a security release takes the fast lane. Automating the bump is part of M5 in `docs/PLAN.md`.
