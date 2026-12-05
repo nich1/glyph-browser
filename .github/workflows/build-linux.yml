@@ -29,12 +29,19 @@ jobs:
       # file, and a Firefox build makes thousands, past the repository's limit
       # of 200 cache uploads a minute. SCCACHE_DIR itself is set in the
       # "Prepare cache keys" step because it needs $HOME.
-      SCCACHE_CACHE_SIZE: 6G
+      # 3G keeps main's entry, the toolchain cache (~1.6 GB) and a couple of
+      # pull-request entries under the repository's 10 GB cache limit, so a
+      # pull request's save doesn't evict main's.
+      SCCACHE_CACHE_SIZE: 3G
       # Mach only stops the sccache server in Mozilla's automation. Keep it
       # running so the stats step after the build can read its counters.
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
+      # No token left on disk: this job has actions: write, and later steps run
+      # downloaded code (bootstrap toolchains, crates' build scripts).
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Free disk space
         run: |
@@ -105,16 +112,20 @@ jobs:
       # sccache keys every result on the compiler, its flags and the exact
       # source and header contents, so entries from an older Firefox version or
       # an older Glyph change are only reused where nothing differs. Each run
-      # saves under a new key; the prefix restores the newest one this ref can
-      # see: its own (a re-run of a pull request), then the base branch's.
+      # saves under a new key. The key includes a hash of build/mozconfig, so
+      # after a flag change (which makes every entry miss) a pull request
+      # restores main's fresh entry rather than its own stale one. Each prefix
+      # restores the newest entry this ref can see: its own, then the base
+      # branch's. There is no bare fallback, so a Firefox version bump starts
+      # a fresh cache and the size stays bounded.
       - name: Restore compiler cache
         id: sccache-restore
         uses: actions/cache/restore@v6
         with:
-          key: sccache-linux-x64-${{ steps.keys.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: sccache-linux-x64-${{ steps.keys.outputs.version }}-${{ hashFiles('build/mozconfig') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            sccache-linux-x64-${{ steps.keys.outputs.version }}-${{ hashFiles('build/mozconfig') }}-
             sccache-linux-x64-${{ steps.keys.outputs.version }}-
-            sccache-linux-x64-
           path: ${{ steps.keys.outputs.home }}/.cache/sccache
 
       - name: Build
@@ -149,10 +160,18 @@ jobs:
 
       # Saved even when a later step fails: sccache only stores results of
       # compiles that succeeded, and a partial cache still speeds up the retry.
-      # Nothing new compiled means nothing new to save.
+      # configure's test compiles always miss (about 60 even on a warm build),
+      # so main saves whenever anything new compiled, but a pull request saves
+      # only when it compiled a lot that main's cache lacks (more than 300
+      # misses). That keeps the number of full-size copies down.
       - name: Save compiler cache
         id: sccache-save
-        if: always() && steps.sccache-stats.outputs.misses != '' && steps.sccache-stats.outputs.misses != '0'
+        if: >-
+          always() && steps.sccache-stats.outputs.misses != '' &&
+          (github.event_name == 'pull_request'
+            && fromJSON(steps.sccache-stats.outputs.misses) > 300
+            || github.event_name != 'pull_request'
+            && steps.sccache-stats.outputs.misses != '0')
         uses: actions/cache/save@v6
         with:
           key: ${{ steps.sccache-restore.outputs.cache-primary-key }}
@@ -176,8 +195,10 @@ jobs:
               gh cache delete "$id"
             done
 
+      # Saved from main only: a pull request (a version bump, say) would
+      # otherwise leave its own 1.6 GB copy that nothing deletes.
       - name: Save Firefox toolchains
-        if: always() && steps.bootstrap.outcome == 'success' && steps.mozbuild-cache.outputs.cache-hit != 'true'
+        if: always() && github.event_name != 'pull_request' && steps.bootstrap.outcome == 'success' && steps.mozbuild-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           key: ${{ steps.mozbuild-cache.outputs.cache-primary-key }}
