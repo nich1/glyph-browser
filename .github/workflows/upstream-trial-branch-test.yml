@@ -12,10 +12,14 @@ permissions:
 
 jobs:
   trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["161.0.1", "160.0"]
     permissions:
       contents: read
       issues: write
     uses: ./.github/workflows/upstream-trial.yml
     with:
-      version: "160.0"
+      version: ${{ matrix.version }}
       issue: "26"
