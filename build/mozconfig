@@ -10,4 +10,9 @@ ac_add_options --disable-tests
 ac_add_options --disable-crashreporter
 ac_add_options --disable-updater
 
+# Cache compiler output (C, C++ and Rust) with sccache, which mach bootstrap
+# installs in ~/.mozbuild/sccache. Results are keyed on the compiler, flags and
+# exact inputs, so a cache hit gives the same object a fresh compile would.
+ac_add_options --with-ccache=sccache
+
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-glyph
