@@ -26,6 +26,17 @@ ac_add_options --disable-tests
 ac_add_options --disable-crashreporter
 ac_add_options --disable-updater
 
+# Privacy > Telemetry: none. Telemetry reporting defaults to on only when
+# MOZILLA_OFFICIAL is set (toolkit/moz.configure:1224-1228); an empty value
+# turns it off either way (python/mozbuild/mozbuild/configure/options.py:453-455).
+# Health Report and Normandy can't be set here (project flags, only
+# imply_option sets them): patches/privacy/telemetry-no-healthreport-normandy.patch
+# turns them off.
+export MOZ_TELEMETRY_REPORTING=
+# Windows only (build/moz.configure/update-programs.configure:261-270): the
+# default browser agent exists to report telemetry. No effect on Linux.
+ac_add_options --disable-default-browser-agent
+
 # Cache compiler output (C, C++ and Rust) with sccache, which mach bootstrap
 # installs in ~/.mozbuild/sccache. Results are keyed on the compiler, flags and
 # exact inputs, so a cache hit gives the same object a fresh compile would.
