@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 10 top-level policies.
+Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 11 top-level policies.
 
 ## Summary by decision
 
@@ -20,7 +20,7 @@ Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 10 top-level polici
 | Foundation | Name and licence | Not a setting | Branding track |
 | Philosophy | Works by default, stricter on demand | Preferences, plus a patch for the UI | [Philosophy](#philosophy-works-by-default-stricter-on-demand) |
 | Security | Updates: own auto-updater, key and feed | Needs a patch or later track | [Needs a patch](#needs-a-patch-or-later-track) |
-| Security | Safe Browsing: off | Preferences | [Safe Browsing](#security-safe-browsing-off) |
+| Security | Safe Browsing: off; uBlock Origin's malware and phishing lists instead | Preferences; uBlock Origin's managed storage | [Safe Browsing](#security-safe-browsing-off), [uBlock Origin](#privacy-ublock-origin-bundled-and-security-its-malware-and-phishing-lists) |
 | Security | Certificate revocation: CRLite | Preferences (upstream default, pinned) | [CRLite](#security-certificate-revocation-crlite) |
 | Security | JIT: on everywhere for v1 | Upstream default, nothing set | [JIT and site isolation](#security-jit-and-site-isolation) |
 | Security | Site isolation: unchanged | Upstream default, nothing set | [JIT and site isolation](#security-jit-and-site-isolation) |
@@ -198,7 +198,24 @@ The alternative, `ExtensionSettings` with an `install_url`, would need a `file:/
 | `private_browsing` | true | uBlock Origin runs in private windows, re-granted at every startup, so its malware and phishing lists cover them too | Schema `policies-schema.json:2314`; code `toolkit/components/extensions/Extension.sys.mjs:4368-4373` |
 | `default_area` | `navbar` | Its button starts on the toolbar | Schema `policies-schema.json:2284`; code `toolkit/components/extensions/ExtensionActions.sys.mjs:547-549` |
 
-**Lists.** uBlock Origin's malware lists `ublock-badware` and `urlhaus-1` are on by default; its phishing list is not (see the `assets.json` bundled in the XPI).
+**Lists.** Firefox serves the `3rdparty` policy to the extension as `storage.managed` (`Policies.sys.mjs:152-155`, `toolkit/components/extensions/parent/ext-storage.js:83-86`). uBlock Origin 1.77.4 reads these managed keys (`platform/common/managed_storage.json` in gorhill/uBlock at tag 1.77.4, identical to the copy in the XPI): `adminSettings`, `advancedSettings`, `userSettings`, `disableDashboard`, `disabledPopupPanelParts`, `toAdd` (only `trustedSiteDirectives`) and `toOverwrite` (`filters`, `filterLists`, `trustedSiteDirectives`). **There is no key that adds a list to the user's selection.** Both `toOverwrite.filterLists` and `adminSettings.selectedFilterLists` replace the whole selection, and uBlock Origin applies them at every launch (`src/js/storage.js:1386-1453`, called from `src/js/start.js:348`).
+
+Glyph uses `toOverwrite.filterLists` with uBlock Origin's own default selection plus the phishing list:
+
+| Token | List | uBlock Origin's default | Verified at (`assets/assets.json`, tag 1.77.4) |
+|---|---|---|---|
+| `user-filters` | My filters | on | `src/js/background.js:216` |
+| `ublock-filters`, `ublock-privacy`, `ublock-unbreak`, `ublock-quick-fixes` | uBlock filters | on | `assets/assets.json` |
+| `ublock-badware` | uBlock filters: Badware risks | on | `:58` |
+| `easylist`, `easyprivacy`, `plowe-0` | EasyList, EasyPrivacy, Peter Lowe's list | on | `assets/assets.json` |
+| `urlhaus-1` | Online Malicious URL Blocklist | on | `:249` |
+| `curben-phishing` | Phishing URL Blocklist | **off** (`"off": true`, `:266`) | `:263` |
+
+The default set is every list in that `assets.json` with `content` "filters" and no `"off": true`; a uBlock Origin update that changes its defaults needs this list revisited.
+
+**Owner decision needed:** because the selection is overwritten at every launch, (1) a list the user adds or removes in uBlock Origin's settings comes back as Glyph set it at the next launch, and (2) uBlock Origin's first-run choice of regional lists for the user's language (`autoSelectRegionalFilterLists`, `src/js/storage.js:683`, used only when no selection is stored, `:450-461`) never happens. The user's own filters ("My filters") are kept. The alternatives are to leave `curben-phishing` off (the two malware lists are on by default without any policy) until uBlock Origin offers an additive key, or a small patch.
+
+The phishing list itself is fetched and updated by uBlock Origin from its own list servers, one of the "uBlock Origin list updates" in the Keep list.
 
 ## Background connections: Keep
 
@@ -335,7 +352,6 @@ Sync needs a Mozilla account; `identity.fxaccounts.enabled` locked false (see [M
 | Background connections: search suggestions first-run toggle | First-run UI | A first-run page that sets `browser.search.suggest.enabled`. |
 | Background connections: OpenH264 only when a site first needs it | Firefox downloads OpenH264 in an idle task after every startup check (`browser/components/BrowserGlue.sys.mjs:1218-1226`), whether or not a site needs it. Setting `media.gmp-gmpopenh264.enabled` (`firefox.js:2654`) to false would stop WebRTC H.264 entirely. | A patch that skips OpenH264 in the startup check and installs it on the first H.264 WebRTC request. |
 | Background connections: push connects only once a site has permission | Push connects to `dom.push.serverURL` (`modules/libpref/init/all.js:3185`) at startup, also to receive Remote Settings broadcasts (`dom/push/PushService.sys.mjs:262-274`). `dom.push.connection.enabled` (`all.js:3202`) would turn push off entirely. | A patch that opens the push connection only when a push subscription or a granted notification permission exists. Remote Settings then falls back to polling, which still keeps CRLite and blocklists updated. |
-| Security: uBlock Origin's lists instead of Safe Browsing | uBlock Origin's own settings, not Firefox prefs. | Turn on the phishing list through uBlock Origin's managed storage (the `3rdparty` policy). |
 | Not decided: region lookup | Firefox asks `location.services.mozilla.com` for the user's region on first run when none is stored (`toolkit/modules/Region.sys.mjs:189-194`) and on a timer (`browser.region.update.enabled`, `all.js:3092`; URL `browser.region.network.url`, `all.js:3087`). It drives the default search engine and Suggest by region. DECISIONS.md doesn't cover it. | Owner decision: keep it, or set `browser.region.update.enabled` false and `browser.region.network.url` empty. |
 | Default search: DuckDuckGo | Works as a policy. DuckDuckGo receives Firefox's partner code `ffab` from the built-in search configuration (`search-config-v2.json:757-768`). | Decide whether Glyph should send Firefox's partner code; changing it needs a search configuration patch. |
 
