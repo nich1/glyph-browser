@@ -169,6 +169,35 @@ nothing to download. Check which commit the run built: a run from before
 `scripts/apply.sh` existed is stock Firefox without Glyph's settings. Builds
 are unsigned and have no updater.
 
+## CI constraints
+
+What the free GitHub-hosted runners allow, measured on this repository.
+Plan changes to the build workflows around these numbers; each one names the
+run it came from (`gh run view <id> --repo nich1/glyph-browser`).
+
+| Constraint | Value | Source |
+|---|---|---|
+| Linux and Windows runner (`ubuntu-24.04`) | 4 vCPU, 16 GB RAM (mach: "4 jobs for 4 cores based on 15.3 GiB RAM"), plus the 16 GB swap file the workflows add | Run 47499163909, Build step |
+| macOS runner (`macos-15`, Apple Silicon) | 3 cores, 7 GB RAM; the build swaps heavily: mach reported 18,637 MB swapped in | Run 47506387116, "Runner resources" and Build steps |
+| Linux build step, empty compiler cache (0.06 % hits) | 62 to 103 minutes on the same runner type: 62 (47499163909), 83 (47518976805), 99 (47516430663), 103 (47518585114) | Build step durations of those runs |
+| Linux build step, partly warm cache (14 % hits) | 57 and 60 minutes | Runs 47516818642, 47522900197 |
+| macOS build step, no cache | 2 h 08 min (7,669 s); the whole job 2 h 21 min | Run 47506387116 |
+| Windows job (cross-compiled on Linux, no cache) | 1 h 38 min, of which the build step 88 min | Run 47518585131 |
+| Cache storage | 10 GB per repository; past that GitHub evicts the least recently used entries. The Linux job caps sccache at 3G (`SCCACHE_CACHE_SIZE`) to fit `main`'s entry, the toolchains and a few pull-request entries | `build-linux.yml`, "Caches" above |
+| Debug symbols | Off (`--disable-debug-symbols` in `build/mozconfig`): with them the `libxul` link exhausted memory and runners were lost | Troubleshooting below |
+
+**One pending run per concurrency group.** Each build workflow has a
+concurrency group per branch. GitHub keeps at most one running and one
+pending run in a group; a newer queued run cancels and replaces the pending
+one, unless the group sets `queue: max`, which none of ours does
+([docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)).
+On a pull request the running build is cancelled too
+(`cancel-in-progress` is true only for `pull_request`). On `main` the
+running build finishes, so a burst of merges builds the first merge and the
+latest one, not those in between. `scripts/check.sh` checks that every
+`build-*.yml` uses that `cancel-in-progress` expression, the same
+`paths-ignore` list and `persist-credentials: false`.
+
 ## Troubleshooting
 
 **"The hosted runner lost communication with the server."** The runner most

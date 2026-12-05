@@ -38,16 +38,73 @@ description: Prove a change works and collect the evidence a pull request needs.
    *Check:* you counted from the diff (`git diff <base>...HEAD`), not from
    memory, and each connection is allowed by `docs/DECISIONS.md`.
 
-6. **Write the evidence section.** Commands and output for steps 1 to 4, the
+6. **Run the self-check below** on your own diff, before you push. Each item
+   is a mistake a verifier has caught more than once; a fix after the push
+   costs another CI build of an hour or more.
+   *Check:* every item that applies has a line in the evidence: what you
+   ran or read, and what it showed.
+
+7. **Write the evidence section.** Commands and output for steps 1 to 4, the
    list from step 5, and a plain statement of anything not run, such as the
    CI build if the change touches the build.
    *Check:* someone who has not seen the session could repeat each command.
 
-7. **After the pull request is open, wait for its checks:**
+8. **After the pull request is open, wait for its checks:**
    `gh pr checks <number> --watch`. Do not check repeatedly by hand. The
    Linux build takes about 80 minutes.
    *Check:* every check has a result. For a failure, you have read the
    failing step's log (`gh run view <run-id> --log-failed`).
+
+## Self-check before pushing
+
+`scripts/check.sh` and the workflow linters in `checks.yml` (actionlint,
+zizmor) catch some of these; the rest only you can check.
+
+- **Fork and pull-request trust in workflows.** A workflow that runs on
+  `workflow_run`, `pull_request_target` or with a write token must never run
+  or download a pull request's code or artifact (it may come from a fork):
+  filter on the event (`!= 'pull_request'`, or `== 'push'`) and the branch, as
+  `compat.yml` does. A
+  value from the event (a branch name, a title, an input, a step output)
+  reaches `run:` only through `env:`, never as `${{ }}` inside the script.
+  Checkout sets `persist-credentials: false`.
+- **Platform paths.** macOS: the app is `<Name>.app`, the executable is in
+  `Contents/MacOS/`, Glyph's files (`glyph.cfg`, `distribution/`) in
+  `Contents/Resources/` (`scripts/apply.sh`, step 3). Windows: executables
+  end in `.exe`, and the package zip holds a `firefox/` folder
+  (`build-windows.yml`, smoke test). Linux: files sit in the package's top
+  folder beside the executable. Name the file in the Firefox source or the
+  CI log that shows the layout you assume, for each platform you touch.
+- **A glob matches exactly one file.** A step that picks build output with a
+  glob (`ls dist/firefox-*.zip`, `ls -d *.app | head -1`) silently takes the
+  wrong file when a second one matches: on Windows, `firefox-*.zip` also
+  matched `firefox-*.win64.xpt_artifacts.zip`. Use
+  `scripts/ci/one-file.sh '<glob>'`, which prints the one match or fails
+  listing them all, or count the matches yourself and fail unless one.
+- **Bash 3.2 and BSD tools** for anything macOS CI runs (its `/bin/bash` is
+  3.2): no `mapfile`, `${var,,}`, `declare -A` or `&>>`; an empty array under
+  `set -u` is an error (`"${a[@]}"` with `a=()`). BSD tools differ from GNU:
+  `sed -i` needs a suffix argument (`sed -i ''`), `grep -P` does not exist,
+  and there is no `timeout` (`build-macos.yml` uses `perl -e 'alarm ...'`).
+  Hash with `sha256sum` falling back to `shasum -a 256`, as
+  `scripts/apply.sh` does.
+  Test with `docker run --rm -v "$PWD:/w" bash:3.2 bash /w/<script>` if you
+  can.
+- **Every number and claim in a document has a source.** A duration, size,
+  count or "this works" names the file, command or CI run id (with its URL or
+  `gh run view <id>`) it came from. If you did not measure it, say so.
+- **A test fails on stock Firefox.** A check that cannot fail proves nothing:
+  run it against an unpatched build or a corrupted copy and show the failure
+  (step 1 above). Grepping for a string your own change writes is not a test
+  of the behaviour.
+- **No conflict with other open pull requests.** For each one
+  (`gh pr list`), after `git fetch origin`:
+  `git merge-tree --write-tree --name-only HEAD origin/<their-branch>`
+  (git 2.38 or later). Exit status 1 and a `CONFLICT` line mean the two
+  cannot both merge as they are; read the file it names. Also run
+  `scripts/check.sh` on a scratch merge of your branch and theirs when either
+  touches `scripts/check.sh` or `.github/`. Say in the description which pull
+  requests touch the same files and which must merge first.
 
 ## When a step fails
 
