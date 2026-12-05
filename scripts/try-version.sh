@@ -171,7 +171,7 @@ import json, os, re, sys
 prefs_file, hits_file, policies_file, schema_file = sys.argv[1:5]
 names = [l.strip() for l in open(prefs_file, encoding="utf-8") if l.strip()]
 # Files that give a preference its default value.
-DEFS = re.compile(r"^(modules/libpref/init/|browser/app/profile/|.*/(pref|prefs|preferences)/[^/]*\.js$)")
+DEFS = re.compile(r"^(modules/libpref/init/|browser/app/profile/|.*/pref/[^/]*\.js$|.*/defaults/preferences/[^/]*\.js$)")
 defined, referenced = {n: set() for n in names}, {n: set() for n in names}
 pats = {n: re.compile(r"(?<![\w.\-])" + re.escape(n) + r"(?![\w.\-])") for n in names}
 with open(hits_file, encoding="utf-8", errors="replace") as f:
