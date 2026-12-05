@@ -44,11 +44,9 @@ All paths are in the Firefox 161.0.1 release source (`version`;
   (`tests/compat/MANUAL.md`) confirms a breakage caused by Fingerprinting
   Protection. The built-in add-on waits for a breakage that preferences
   cannot fix.
-- **Owner questions** (section 4.3): whether the two Mozilla Remote Settings
-  collections for site fixes count as "blocklists from Mozilla" on the Keep
-  list (Glyph uses them today), and whether Firefox's system add-on update
-  check to Mozilla's update server, which Glyph also leaves on today, may
-  stay.
+- **Owner decisions** (section 4.3, 2026-12-05): the two Mozilla Remote
+  Settings collections for site fixes count as "blocklists from Mozilla" and
+  stay on; Firefox's system add-on update check is turned off (#27).
 
 ## 2. How Firefox 161's WebCompat add-on works
 
@@ -323,6 +321,10 @@ already happens in Glyph today.
 
 ### 4.3 Questions for the owner
 
+Both answered on 2026-12-05: the site-fix collections count as blocklists
+from Mozilla and stay on (`docs/DECISIONS.md`, Keep), and system add-on
+updates are turned off (#27).
+
 1. **Do Mozilla's site-fix collections count under "CRLite and blocklists
    from Mozilla"?** They add no new host or poll, `docs/DEFAULTS.md` already
    assumes the Fingerprinting Protection overrides stay on, and the audit
@@ -418,6 +420,6 @@ took, not setting them by default.
 3. **Only when needed, the built-in add-on (option B)**, for the first
    breakage that needs CSS, a script or a UA change and that Mozilla has not
    fixed.
-4. **Owner answers** to the two questions in section 4.3; then, if Glyph
-   ever adopts a Remote Settings allowlist, it must include
+4. **Owner answers** to the two questions in section 4.3 (given
+   2026-12-05); if Glyph ever adopts a Remote Settings allowlist, it must include
    `webcompat-interventions` and `fingerprinting-protection-overrides`.
