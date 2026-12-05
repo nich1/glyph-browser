@@ -32,6 +32,13 @@ concurrency:
 permissions:
   contents: read
 
+# mach ends a build with a desktop notification; on a macOS runner
+# terminal-notifier hung for 3.5 hours after a finished build until the job
+# timed out. MOZ_NOSPAM turns the notification off
+# (python/mozbuild/mozbuild/base.py:652 at 161.0.1).
+env:
+  MOZ_NOSPAM: "1"
+
 jobs:
   build:
     # Standard arm64 runner for public repositories: 3 M1 cores, 7 GB RAM.
@@ -104,6 +111,9 @@ jobs:
           df -h "$HOME"
 
       - name: Build
+        # A cold build takes 2 to 2.5 hours. Stop well before the job's limit so
+        # the diagnostics step below still runs if it hangs.
+        timeout-minutes: 240
         working-directory: firefox-src
         env:
           MOZCONFIG: ${{ github.workspace }}/build/mozconfig.macos

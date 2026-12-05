@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 10 top-level policies.
+Totals: 62 preferences (28 `lockPref`, 34 `defaultPref`) and 12 top-level policies.
 
 ## Summary by decision
 
@@ -20,13 +20,13 @@ Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 10 top-level polici
 | Foundation | Name and licence | Not a setting | Branding track |
 | Philosophy | Works by default, stricter on demand | Preferences, plus a patch for the UI | [Philosophy](#philosophy-works-by-default-stricter-on-demand) |
 | Security | Updates: own auto-updater, key and feed | Needs a patch or later track | [Needs a patch](#needs-a-patch-or-later-track) |
-| Security | Safe Browsing: off | Preferences | [Safe Browsing](#security-safe-browsing-off) |
+| Security | Safe Browsing: off; uBlock Origin's malware and phishing lists instead | Preferences; uBlock Origin's managed storage | [Safe Browsing](#security-safe-browsing-off), [uBlock Origin](#privacy-ublock-origin-bundled-and-security-its-malware-and-phishing-lists) |
 | Security | Certificate revocation: CRLite | Preferences (upstream default, pinned) | [CRLite](#security-certificate-revocation-crlite) |
 | Security | JIT: on everywhere for v1 | Upstream default, nothing set | [JIT and site isolation](#security-jit-and-site-isolation) |
 | Security | Site isolation: unchanged | Upstream default, nothing set | [JIT and site isolation](#security-jit-and-site-isolation) |
 | Security | Code signing: later | Not a setting | Release track |
 | Privacy | Telemetry: none; no studies or crash upload; crash reports stay local | Preferences and policies; crash copy button needs a patch | [Telemetry](#privacy-telemetry), [Studies](#privacy-telemetry-studies), [Crash reports](#privacy-telemetry-crash-reports) |
-| Privacy | Ad and tracker blocking: uBlock Origin, bundled | Not a setting here | Extension bundling track; Firefox's own tracking protection stays at upstream defaults |
+| Privacy | Ad and tracker blocking: uBlock Origin, bundled | The pinned XPI in the package, and a policy | [uBlock Origin](#privacy-ublock-origin-bundled-and-security-its-malware-and-phishing-lists); Firefox's own tracking protection stays at upstream defaults |
 | Privacy | Fingerprinting: randomize per site in all windows | Preferences | [Fingerprinting](#privacy-fingerprinting) |
 | Privacy | Cookies: partitioned per site, clearing on exit off | Preferences (upstream defaults, pinned) | [Cookies](#privacy-cookies) |
 | Privacy | DNS: DoH, Quad9 preselected, system DNS fallback | Preferences; first-run choice needs a patch | [DNS](#privacy-dns) |
@@ -36,7 +36,7 @@ Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 10 top-level polici
 | Background connections | Only when needed: OpenH264, push | Needs a patch | [Needs a patch](#needs-a-patch-or-later-track) |
 | Background connections | Location: OS services, after permission | Preference | [Location](#background-connections-location) |
 | Background connections | Off: link prefetch and speculative connections | Preferences | [Prefetch](#background-connections-off-prefetch-and-speculative-connections) |
-| Background connections | Removed: telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions | Preferences and policies | [Removed](#background-connections-removed) |
+| Background connections | Removed: telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, system add-on updates | Preferences and policies | [Removed](#background-connections-removed) |
 | Usability | DRM: asks on the first site | Preference (Firefox's own prompt) | [DRM](#usability-drm) |
 | Usability | Extensions: anything from addons.mozilla.org | Policy and preferences | [Extensions](#usability-extensions) |
 | Usability | Sync: none | Preference | [Mozilla account and Sync](#mozilla-account-and-sync) |
@@ -196,6 +196,39 @@ The engine name matches Firefox's built-in search configuration, where DuckDuckG
 
 The `SearchSuggestEnabled` policy is not used because it locks both prefs (`Policies.sys.mjs:3519`), and the decision wants a user toggle. The first-run toggle itself is a later track.
 
+## Privacy: uBlock Origin, bundled, and Security: its malware and phishing lists
+
+uBlock Origin is pinned in [`extensions/extensions.json`](../extensions/extensions.json): version 1.77.4, the AMO-signed file from addons.mozilla.org (the same bytes as uBlock Origin's GitHub release asset), with its size and SHA-256. The XPI is not committed. `scripts/apply.sh` runs `scripts/fetch-extensions.py`, which downloads it into `downloads/extensions/` and stops the build if the size or hash differ, then ships it in the package as `distribution/extensions/uBlock0@raymondhill.net.xpi`.
+
+**Install mechanism.** Firefox copies every `<id>.xpi` in the installation's `distribution/extensions/` into a new profile at startup (`installDistributionAddons`, `toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs:3197`, run from `checkForChanges` at `:3371` while `extensions.installDistroAddons` is true, its default). The file name must be the add-on ID (`getExpectedID`, `XPIProvider.sys.mjs:308`). The copy must be signed (`XPIInstall.sys.mjs:4367-4374`), which the AMO file is, and it is installed into the profile, so it is enabled at once and not treated as a sideload (`XPIDatabase.sys.mjs:3292`, `:3372`). Firefox records that it did this (`extensions.installedDistroAddon.<id>`) and never reinstalls it in that profile, except after an application update brings a newer pinned version (`XPIInstall.sys.mjs:4378-4400`). The add-on itself is not downloaded at first launch, and because it is a normal AMO add-on with no `update_url` in its manifest, Firefox's extension update check keeps it current from AMO. One request does follow the install: Firefox asks AMO's API for the add-on's listing metadata (`XPIInstall.sys.mjs:4421-4424`, URL `extensions.getAddons.get.url` at `browser/app/profile/firefox.js:40`, on while `extensions.getAddons.cache.enabled` is true, `:39`), the same request the daily add-on update check makes (`toolkit/mozapps/extensions/AddonManager.sys.mjs:1389`). It counts as an extension update check.
+
+The alternative, `ExtensionSettings` with an `install_url`, would need a `file://` URL to the installation directory, which differs per machine, and `installAddonFromURL` re-reads a `file://` source on every startup (`toolkit/components/enterprisepolicies/PoliciesHelpers.sys.mjs:793-802`).
+
+| Policy `ExtensionSettings` → `uBlock0@raymondhill.net` | Glyph | Effect | Verified at |
+|---|---|---|---|
+| `installation_mode` | `normal_installed` | The user can disable uBlock Origin but not remove it. No `install_url`: the add-on manager starts, and installs the distribution copy, at profile startup (`toolkit/xre/nsXREDirProvider.cpp:711`), before the policy's `onBeforeUIStartup` runs at `final-ui-startup` (`Policies.sys.mjs:1834`, `toolkit/components/enterprisepolicies/EnterprisePoliciesParent.sys.mjs:419-420`), so the policy finds it installed and installs nothing. Only if it were missing would Firefox fetch uBlock Origin from AMO. | Schema `policies-schema.json:2245-2268`; code `browser/components/enterprisepolicies/Policies.sys.mjs:1877-1916` (`installAddonFromRepository` only when no add-on is installed, `:1894-1908`; `disallowFeature("uninstall-extension:…")` at `:1910`); enforced in `XPIDatabase.sys.mjs:853` |
+| `private_browsing` | true | uBlock Origin runs in private windows, re-granted at every startup, so its malware and phishing lists cover them too | Schema `policies-schema.json:2314`; code `toolkit/components/extensions/Extension.sys.mjs:4368-4373` |
+| `default_area` | `navbar` | Its button starts on the toolbar | Schema `policies-schema.json:2284`; code `toolkit/components/extensions/ExtensionActions.sys.mjs:547-549` |
+
+**Lists.** Firefox serves the `3rdparty` policy to the extension as `storage.managed` (`Policies.sys.mjs:152-155`, `toolkit/components/extensions/parent/ext-storage.js:83-86`). uBlock Origin 1.77.4 reads these managed keys (`platform/common/managed_storage.json` in gorhill/uBlock at tag 1.77.4, identical to the copy in the XPI): `adminSettings`, `advancedSettings`, `userSettings`, `disableDashboard`, `disabledPopupPanelParts`, `toAdd` (only `trustedSiteDirectives`) and `toOverwrite` (`filters`, `filterLists`, `trustedSiteDirectives`). **There is no key that adds a list to the user's selection.** Both `toOverwrite.filterLists` and `adminSettings.selectedFilterLists` replace the whole selection, and uBlock Origin applies them at every launch (`src/js/storage.js:1386-1453`, called from `src/js/start.js:348`).
+
+Glyph uses `toOverwrite.filterLists` with uBlock Origin's own default selection plus the phishing list:
+
+| Token | List | uBlock Origin's default | Verified at (`assets/assets.json`, tag 1.77.4) |
+|---|---|---|---|
+| `user-filters` | My filters | on | `src/js/background.js:216` |
+| `ublock-filters`, `ublock-privacy`, `ublock-unbreak`, `ublock-quick-fixes` | uBlock filters | on | `assets/assets.json` |
+| `ublock-badware` | uBlock filters: Badware risks | on | `:58` |
+| `easylist`, `easyprivacy`, `plowe-0` | EasyList, EasyPrivacy, Peter Lowe's list | on | `assets/assets.json` |
+| `urlhaus-1` | Online Malicious URL Blocklist | on | `:249` |
+| `curben-phishing` | Phishing URL Blocklist | **off** (`"off": true`, `:266`) | `:263` |
+
+The default set is every list in that `assets.json` with `content` "filters" and no `"off": true`; a uBlock Origin update that changes its defaults needs this list revisited.
+
+**Owner decision needed:** because the selection is overwritten at every launch, (1) a list the user adds or removes in uBlock Origin's settings comes back as Glyph set it at the next launch, and (2) uBlock Origin's first-run choice of regional lists for the user's language (`autoSelectRegionalFilterLists`, `src/js/storage.js:683`, used only when no selection is stored, `:450-461`) never happens. The user's own filters ("My filters") are kept. The alternatives are to leave `curben-phishing` off (the two malware lists are on by default without any policy) until uBlock Origin offers an additive key, or a small patch.
+
+The phishing list is not inside the XPI: uBlock Origin downloads it on first run, and keeps it updated, from the list's own third-party hosts (curbengh.github.io, malware-filter.gitlab.io, phishing-filter.pages.dev, per uBlock Origin's `assets/assets.json`). These are among the "uBlock Origin list updates" in the Keep list. Until that first download completes, phishing protection is absent.
+
 ## Background connections: Keep
 
 Nothing is set; these are left at upstream defaults so they keep working.
@@ -205,7 +238,8 @@ Nothing is set; these are left at upstream defaults so they keep working.
 | Captive portal check | `network.captive-portal-service.enabled` | true | `browser/app/profile/firefox.js:1506`; URL `captivedetect.canonicalURL` at `modules/libpref/init/all.js:3263` |
 | CRLite | `security.remote_settings.crlite_filters.enabled` | true | `modules/libpref/init/all.js:58` |
 | Extension update checks | `extensions.update.enabled`, `extensions.update.autoUpdateDefault` | true, true | `browser/app/profile/firefox.js:236`, `:55` (pinned in `glyph.cfg`) |
-| Blocklists from Mozilla, uBlock Origin list updates | Remote settings and the extension's own fetches | on | Not changed |
+| Blocklists from Mozilla, uBlock Origin list updates | Remote settings and the extension's own fetches | on | Not changed; uBlock Origin itself updates from AMO through the extension update check |
+| Mozilla's site-fix lists (Remote Settings collections `webcompat-interventions` and `fingerprinting-protection-overrides`) | Remote settings, the same daily sync as the blocklists | on | Not changed; kept by the owner's decision of 2026-12-05. See [site-interventions.md](site-interventions.md) |
 | Update checks to Glyph's feed | Updater | n/a | Later track |
 
 ## Background connections: Location
@@ -238,6 +272,15 @@ Not fully off: the search bar and the new-tab search box call `speculativeConnec
 ### Telemetry, studies, crash upload
 
 See [Telemetry](#privacy-telemetry), [Studies](#privacy-telemetry-studies) and [Crash reports](#privacy-telemetry-crash-reports).
+
+### System add-on updates
+
+Firefox checks `aus5.mozilla.org` daily for newer versions of its built-in add-ons (such as WebCompat) and installs them between releases. That would put code in Glyph that did not pass through its patch set and package checks, so Glyph turns it off; the built-in add-ons update with each Glyph release, built from the next Firefox release. The site-fix *lists* (`webcompat-interventions`, `fingerprinting-protection-overrides`) still arrive through Remote Settings on the same daily check as the blocklists in [Keep](#background-connections-keep).
+
+| Policy | Value | Effect | Verified at |
+|---|---|---|---|
+| `DisableSystemAddonUpdate` | true | Disallows the `SysAddonUpdate` feature; `AddonManager.systemUpdateEnabled()` then returns false and no system add-on update check runs | Schema `policies-schema.json:1691`; code `Policies.sys.mjs:1448-1453`; check `toolkit/mozapps/extensions/AddonManager.sys.mjs:1350-1358` |
+| `lockPref` `extensions.systemAddon.update.enabled` | false (upstream true) | The same check reads this first (`AddonManager.sys.mjs:1352`, name at `:31`), so updates stay off if another `policies.json` replaces Glyph's | `browser/app/profile/firefox.js:59` |
 
 ### Pocket
 
@@ -308,11 +351,12 @@ The choice is global once made: after the user enables DRM, other sites play wit
 | Setting | Glyph | Upstream | Verified at |
 |---|---|---|---|
 | Policy `ExtensionSettings` `{"*": {"installation_mode": "allowed"}}` | Installs allowed | Allowed | Schema `policies-schema.json:2111`; code `Policies.sys.mjs:1813`, `:1837-1840` |
+| Policy `ExtensionSettings` `uBlock0@raymondhill.net` | `normal_installed`, private windows, toolbar | Not present | See [uBlock Origin](#privacy-ublock-origin-bundled-and-security-its-malware-and-phishing-lists) |
 | `xpinstall.signatures.required` | `defaultPref` true | true on desktop | `browser/app/profile/firefox.js:77` (false in `all.js:3099`) |
 | `extensions.update.enabled` | `defaultPref` true | true | `browser/app/profile/firefox.js:236` |
 | `extensions.update.autoUpdateDefault` | `defaultPref` true | true | `browser/app/profile/firefox.js:55` |
 
-Requiring signatures means anything signed by addons.mozilla.org installs. The policy states the default explicitly and gives the uBlock Origin bundling track a place to add its own entry. `install_sources` is not set, so self-hosted extensions signed by Mozilla also install; restricting to addons.mozilla.org only would be a stricter reading of the decision.
+Requiring signatures means anything signed by addons.mozilla.org installs. The policy states the default explicitly; uBlock Origin has its own entry. `install_sources` is not set, so self-hosted extensions signed by Mozilla also install; restricting to addons.mozilla.org only would be a stricter reading of the decision.
 
 ## Mozilla account and Sync
 
@@ -330,8 +374,6 @@ Sync needs a Mozilla account; `identity.fxaccounts.enabled` locked false (see [M
 | Background connections: search suggestions first-run toggle | First-run UI | A first-run page that sets `browser.search.suggest.enabled`. |
 | Background connections: OpenH264 only when a site first needs it | Firefox downloads OpenH264 in an idle task after every startup check (`browser/components/BrowserGlue.sys.mjs:1218-1226`), whether or not a site needs it. Setting `media.gmp-gmpopenh264.enabled` (`firefox.js:2654`) to false would stop WebRTC H.264 entirely. | A patch that skips OpenH264 in the startup check and installs it on the first H.264 WebRTC request. |
 | Background connections: push connects only once a site has permission | Push connects to `dom.push.serverURL` (`modules/libpref/init/all.js:3185`) at startup, also to receive Remote Settings broadcasts (`dom/push/PushService.sys.mjs:262-274`). `dom.push.connection.enabled` (`all.js:3202`) would turn push off entirely. | A patch that opens the push connection only when a push subscription or a granted notification permission exists. Remote Settings then falls back to polling, which still keeps CRLite and blocklists updated. |
-| Privacy: uBlock Origin, bundled | An extension has to be shipped in the package. | The extension-bundling track: the pinned XPI in the package, plus an `ExtensionSettings` entry so it can't be removed. |
-| Security: uBlock Origin's lists instead of Safe Browsing | uBlock Origin's own settings, not Firefox prefs. | The same track: turn on the malware and phishing lists through uBlock Origin's managed storage (the `3rdparty` policy). |
 | Not decided: region lookup | Firefox asks `location.services.mozilla.com` for the user's region on first run when none is stored (`toolkit/modules/Region.sys.mjs:189-194`) and on a timer (`browser.region.update.enabled`, `all.js:3092`; URL `browser.region.network.url`, `all.js:3087`). It drives the default search engine and Suggest by region. DECISIONS.md doesn't cover it. | Owner decision: keep it, or set `browser.region.update.enabled` false and `browser.region.network.url` empty. |
 | Default search: DuckDuckGo | Works as a policy. DuckDuckGo receives Firefox's partner code `ffab` from the built-in search configuration (`search-config-v2.json:757-768`). | Decide whether Glyph should send Firefox's partner code; changing it needs a search configuration patch. |
 
