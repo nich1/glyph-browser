@@ -78,6 +78,8 @@ READ_ONLY_OK = {
     "general.config.sandbox_enabled",
     # Set at startup from the update channel (modules/libpref/Preferences.cpp).
     "toolkit.telemetry.enabled",
+    # Read with a fallback (toolkit/components/thumbnails/PageThumbs.sys.mjs).
+    "browser.pagethumbnails.capturing_disabled",
 }
 
 DEF_FILES = re.compile(r"^(modules/libpref/init/|browser/app/profile/|(?!mobile/).*/pref/[^/]*\.js$|(?!mobile/).*/defaults/preferences/[^/]*\.js$)")

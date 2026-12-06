@@ -40,6 +40,7 @@ Totals: 62 preferences (28 `lockPref`, 34 `defaultPref`) and 12 top-level polici
 | Usability | DRM: asks on the first site | Preference (Firefox's own prompt) | [DRM](#usability-drm) |
 | Usability | Extensions: anything from addons.mozilla.org | Policy and preferences | [Extensions](#usability-extensions) |
 | Usability | Sync: none | Preference | [Mozilla account and Sync](#mozilla-account-and-sync) |
+| Usability | New tab shortcuts: YouTube, Ground News, X | Preferences | [New tab shortcuts](#usability-new-tab-shortcuts) |
 
 ## Philosophy: works by default, stricter on demand
 
@@ -262,6 +263,9 @@ The OS providers stay at upstream defaults: `geo.provider.ms-windows-location` (
 | `browser.places.speculativeConnect.enabled` | `defaultPref` false | true | `browser/app/profile/firefox.js:1675` |
 | `network.preconnect` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:15842` |
 | `network.early-hints.preconnect.enabled` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:15874` |
+| `browser.pagethumbnails.capturing_disabled` | `defaultPref` true | unset, read as false (`toolkit/components/thumbnails/PageThumbs.sys.mjs:627-635`) | `BackgroundPageThumbs.sys.mjs:87`, `:130`; `PageThumbs.sys.mjs:188`, `:401` |
+
+**Background page screenshots.** A new tab tile that has no bundled icon and no favicon of at least `MIN_FAVICON_SIZE` gets a screenshot (`browser/extensions/newtab/lib/TopSitesFeed.sys.mjs:2274-2290`). Firefox takes it with `BackgroundPageThumbs.captureIfMissing` (`browser/extensions/newtab/lib/Screenshots.sys.mjs:41-45`), which loads the site in a hidden browser: a connection the user never asked for, the same kind as a speculative one. With capturing off, those calls return before loading anything, and the tile shows a letter. It also stops storing page thumbnails on disk: for Ctrl+Tab (`browser/components/tabbrowser/content/browser-ctrlTab.js:113-117`, whose live preview still draws through `captureToCanvas`, `:132`), of visited top sites (`browser/base/content/browser-thumbnails.js:134`), and for the AI window's history (`browser/components/aiwindow/models/HistoryThumbnails.sys.mjs:36`). Places previews would stop too, but they are already off by default. The tab hover, drag-and-drop and Windows taskbar previews take other paths and keep working. The new tab never drew an ordinary screenshot anyway, only custom ones, so tiles look the same. See also [New tab shortcuts](#usability-new-tab-shortcuts): Ground News and X have no bundled icon.
 
 There is no `network.predictor.*` switch to set in 161: the only remaining predictor pref, `network.predictor.enable-hover-on-ssl`, is already false (`StaticPrefList.yaml:15585`). The `NetworkPrediction` policy is not used because it locks the DNS prefetch prefs (`Policies.sys.mjs:2585`), and "off" is a default, not a removal.
 
@@ -368,6 +372,20 @@ The choice is global once made: after the user enables DRM, other sites play wit
 | `extensions.update.autoUpdateDefault` | `defaultPref` true | true | `browser/app/profile/firefox.js:55` |
 
 Requiring signatures means anything signed by addons.mozilla.org installs. The policy states the default explicitly; uBlock Origin has its own entry. `install_sources` is not set, so self-hosted extensions signed by Mozilla also install; restricting to addons.mozilla.org only would be a stricter reading of the decision.
+
+## Usability: New tab shortcuts
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.topsites.useRemoteSetting` | `defaultPref` false | true | `browser/app/profile/firefox.js:1963` |
+| `browser.newtabpage.activity-stream.default.sites` | `defaultPref` `https://www.youtube.com/,https://ground.news/,https://x.com/` | Per region (`browser/extensions/newtab/lib/DefaultSites.sys.mjs`; US: Wikipedia, YouTube, AP News, Reddit) | `browser/extensions/newtab/lib/ActivityStream.sys.mjs:676-682` |
+| `browser.newtabpage.activity-stream.improvesearch.topSiteSearchShortcuts.searchEngines` | `defaultPref` empty | Per region (US: `google,amazon`) | `browser/extensions/newtab/lib/ActivityStream.sys.mjs:2253-2275` |
+
+**Where the shortcuts come from.** The new tab fills its shortcut row with these defaults behind the sites the user visits. With `browser.topsites.useRemoteSetting` true, `_readDefaults` takes them from the Remote Settings collection `top-sites` (`browser/extensions/newtab/lib/TopSitesFeed.sys.mjs:1226-1227`, `:1369`), whose bundled copy lists Wikipedia, YouTube, AP News (US only) and Reddit (`services/settings/dumps/main/top-sites.json`). With it false, `_readDefaults` uses the `default.sites` pref instead and returns before touching Remote Settings (`TopSitesFeed.sys.mjs:1191-1196`). The other top-sites module, `browser/components/topsites/TopSites.sys.mjs`, reads the same pref when the switch is off (`:340-344`). That pref's value is normally computed per region, but Activity Stream keeps a default already set by autoconfig: `DefaultPrefs.init` skips a pref that has one (`browser/extensions/newtab/lib/ActivityStreamPrefs.sys.mjs:82-86`) and `_updateDynamicPrefs` reuses it in place of the regional value (`ActivityStream.sys.mjs:3134-3137`). **Search shortcut tiles.** With `useRemoteSetting` false, the feed pins the search engines named in `improvesearch.topSiteSearchShortcuts.searchEngines` as tiles, instead of those flagged in the remote list (`TopSitesFeed.sys.mjs:1491-1502`); that pref is `google,amazon` in the US. The feature itself is on (`browser/app/profile/firefox.js:2105`). The remote list flags only Baidu, for China (`services/settings/dumps/main/top-sites.json`), so outside China an empty engine list keeps the row as it was, and in China it drops the Baidu tile: an empty name matches no provider and is dropped. The default search engine is never pinned either way.
+
+**Tile names and icons.** A tile's label is its host name without the domain suffix: "youtube", "ground", "x". YouTube has a bundled icon (`browser/components/topsites/content/tippytop/top_sites.json`); Ground News and X have none, so they show a letter until visited, and no screenshot is taken (see [Off](#background-connections-off-prefetch-and-speculative-connections)).
+
+All three are `defaultPref`, not locked, so the user can still pin, edit or remove shortcuts; a locked `default.sites` would be the enterprise-policy path at `TopSitesFeed.sys.mjs:1202-1209`, which Glyph does not need.
 
 ## Mozilla account and Sync
 
