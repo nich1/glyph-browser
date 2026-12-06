@@ -13,12 +13,34 @@ This takes gDefaultTheme's id from the default branch of
 extensions.activeThemeID, and keeps Firefox's default theme when that pref
 names no installed theme. Restore Defaults then returns to Dark, and Dark
 counts as the default state.
+
+On a new profile Dark is installed at final-ui-startup
+(browser/themes/BuiltInThemes.sys.mjs:40-54), after the add-on database
+decided what its ready promise waits for
+(toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs:2794), so the
+lookup in initialize() can miss it. The onInstalled listener the install
+calls (XPIInstall.sys.mjs:5047), and onEnabled, take it as the default when
+it arrives.
 ---
 diff --git a/browser/components/customizableui/CustomizableUI.sys.mjs b/browser/components/customizableui/CustomizableUI.sys.mjs
-index 0908641..96513f0 100644
+index 0908641..45aca28 100644
 --- a/browser/components/customizableui/CustomizableUI.sys.mjs
 +++ b/browser/components/customizableui/CustomizableUI.sys.mjs
-@@ -327,7 +327,15 @@ var CustomizableUIInternal = {
+@@ -51,6 +51,13 @@ const kExpectedWindowURL = AppConstants.BROWSER_CHROME_URL;
+ var gDefaultTheme;
+ var gSelectedTheme;
+ 
++// Glyph: the id of the theme settings/glyph.cfg makes the default.
++function glyphDefaultThemeID() {
++  return Services.prefs
++    .getDefaultBranch("")
++    .getStringPref("extensions.activeThemeID", kDefaultThemeID);
++}
++
+ /**
+  * The keys are the handlers that are fired when the event type (the value)
+  * is fired on the subview. A widget that provides a subview has the option
+@@ -327,7 +334,12 @@ var CustomizableUIInternal = {
        lazy.AddonManager.addAddonListener(this);
  
        let addons = await lazy.AddonManager.getAddonsByTypes(["theme"]);
@@ -26,12 +48,31 @@ index 0908641..96513f0 100644
 +      // Glyph: the default theme is the one extensions.activeThemeID names
 +      // on the default branch (settings/glyph.cfg), so Restore Defaults
 +      // returns to it. Firefox's own default if that theme isn't installed.
-+      let defaultThemeID = Services.prefs
-+        .getDefaultBranch("")
-+        .getStringPref("extensions.activeThemeID", kDefaultThemeID);
 +      gDefaultTheme =
-+        addons.find(addon => addon.id == defaultThemeID) ||
++        addons.find(addon => addon.id == glyphDefaultThemeID()) ||
 +        addons.find(addon => addon.id == kDefaultThemeID);
        gSelectedTheme = addons.find(addon => addon.isActive) || gDefaultTheme;
      });
+ 
+@@ -482,6 +494,21 @@ var CustomizableUIInternal = {
+   onEnabled(addon) {
+     if (addon.type == "theme") {
+       gSelectedTheme = addon;
++      this.onInstalled(addon);
++    }
++  },
++
++  /**
++   * Glyph: on a new profile the default theme is installed at
++   * final-ui-startup, which the add-on database doesn't wait for, so it can
++   * arrive after initialize() looked for it. Take it as the default then.
++   *
++   * @param {AddonInternal} addon
++   *   The add-on that was installed or enabled.
++   */
++  onInstalled(addon) {
++    if (addon.type == "theme" && addon.id == glyphDefaultThemeID()) {
++      gDefaultTheme = addon;
+     }
+   },
  
