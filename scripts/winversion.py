@@ -306,6 +306,7 @@ def selftest():
         "no strings": (build([]), strings, "has no version strings"),
         "node cut short": (build(STOCK, table_extra=b"\x04\0\0\0"), strings, "runs past its parent"),
         "node of length 0": (build(STOCK, table_extra=b"\0" * 8), strings, "has a bad length 0"),
+        "node longer than its parent": (build(STOCK, table_extra=b"\x40\0\0\0\0\0\0\0"), strings, "has a bad length 64"),
         "key with no end": (build(STOCK, table_extra=_raw_node(10, 0, 1, "AB".encode("utf-16-le"))), strings, "has no end"),
         "value past its node": (build(STOCK, table_extra=bytes(long_value)), strings, "runs past its node"),
         "Glyph's name too long": (build(STOCK), lambda d: rename(d, {"ProductName": ("Firefox", "Glyph Browser")}), "does not fit"),
@@ -332,8 +333,14 @@ def guard_mutations():
         count += 1
         mutated = lines[:i] + [line[:len(line) - len(line.lstrip())] + "pass"] + lines[i + 1:]
         ns = {"__name__": "winversion_mutant", "__file__": __file__}
+        # A mutant that does not even load proves nothing (a raise written
+        # over two lines, say): that is a failure, not a catch.
         try:
             exec(compile("\n".join(mutated), f"{__file__} (line {i + 1} removed)", "exec"), ns)
+        except Exception as e:
+            survivors.append(f"selftest: removing the raise at line {i + 1} leaves a file that does not load: {e!r}")
+            continue
+        try:
             caught, _ = ns["selftest"]()
         except Exception:
             caught = True
