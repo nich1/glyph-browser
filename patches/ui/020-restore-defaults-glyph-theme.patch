@@ -1,0 +1,37 @@
+Make Customize's Restore Defaults return to Glyph's default theme.
+
+Glyph sets Dark as the default theme with a default-branch value of
+extensions.activeThemeID (settings/glyph.cfg). Customize's Restore Defaults
+does not read that pref: it enables gDefaultTheme, the theme add-on whose id
+is kDefaultThemeID, "default-theme@mozilla.org"
+(browser/components/customizableui/CustomizableUI.sys.mjs:23, :330, :4698),
+so it switched Glyph to the System theme. The same gDefaultTheme decides
+whether the window is in its default state (:5159-5163), which enables the
+Restore Defaults button.
+
+This takes gDefaultTheme's id from the default branch of
+extensions.activeThemeID, and keeps Firefox's default theme when that pref
+names no installed theme. Restore Defaults then returns to Dark, and Dark
+counts as the default state.
+---
+diff --git a/browser/components/customizableui/CustomizableUI.sys.mjs b/browser/components/customizableui/CustomizableUI.sys.mjs
+index 0908641..96513f0 100644
+--- a/browser/components/customizableui/CustomizableUI.sys.mjs
++++ b/browser/components/customizableui/CustomizableUI.sys.mjs
+@@ -327,7 +327,15 @@ var CustomizableUIInternal = {
+       lazy.AddonManager.addAddonListener(this);
+ 
+       let addons = await lazy.AddonManager.getAddonsByTypes(["theme"]);
+-      gDefaultTheme = addons.find(addon => addon.id == kDefaultThemeID);
++      // Glyph: the default theme is the one extensions.activeThemeID names
++      // on the default branch (settings/glyph.cfg), so Restore Defaults
++      // returns to it. Firefox's own default if that theme isn't installed.
++      let defaultThemeID = Services.prefs
++        .getDefaultBranch("")
++        .getStringPref("extensions.activeThemeID", kDefaultThemeID);
++      gDefaultTheme =
++        addons.find(addon => addon.id == defaultThemeID) ||
++        addons.find(addon => addon.id == kDefaultThemeID);
+       gSelectedTheme = addons.find(addon => addon.isActive) || gDefaultTheme;
+     });
+ 
