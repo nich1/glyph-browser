@@ -20,6 +20,8 @@ Checks that:
   - the installer's version strings (Properties > Details, Task Manager)
     are Glyph's, and none names Firefox or Mozilla (scripts/apply-fixups.py,
     step 3);
+  - the installer's icon (Explorer, the download list) is made of the images
+    of Glyph's branding/glyph/firefox.ico, byte for byte (the same step);
   - the archive holds setup.exe, and under core/ exactly the files of the zip
     (whose top folder is the executable name, glyph);
   - none of the programs Glyph's build turns off is in it: the updater and
@@ -41,7 +43,10 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import winicon  # noqa: E402
 import winversion  # noqa: E402
+
+GLYPH_ICON = Path(__file__).resolve().parent.parent.parent / "branding" / "glyph" / "firefox.ico"
 
 MIN_SIZE = 40 * 1024 * 1024
 # Files the build must not contain (browser/installer/package-manifest.in
@@ -159,6 +164,18 @@ def main():
             ok("installer version strings name Glyph (" + ", ".join(f"{k} = {v}" for k, v in sorted(want.items())) + ")")
     except winversion.VersionError as e:
         fail(f"cannot read the installer's version strings: {e}")
+
+    # The icon is the self-extractor's too.
+    try:
+        glyph = winicon.read_ico(GLYPH_ICON.read_bytes())
+        found = winicon.images(data[:tag_end])
+        wrong = [f"{w}x{h}" for w, h, bpp, blob in found if glyph.get((w, h, bpp)) != blob]
+        if wrong or not found:
+            fail("installer icon is not Glyph's: " + (", ".join(wrong) + " differ" if wrong else "it has no images"))
+        else:
+            ok("installer icon is Glyph's (" + ", ".join(f"{w}x{h}" for w, h, _, _ in found) + ")")
+    except winicon.IconError as e:
+        fail(f"cannot read the installer's icon: {e}")
 
     archive_at = data.find(SEVEN_Z_SIGNATURE, tag_end)
     if archive_at < 0:

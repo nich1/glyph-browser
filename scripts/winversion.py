@@ -320,23 +320,26 @@ def selftest():
     return failures, 4 + len(cases)
 
 
-def guard_mutations():
-    """Each `raise VersionError` replaced by `pass` in turn must fail the selftest."""
-    with open(__file__, encoding="utf-8") as f:
+def guard_mutations(path=__file__, error="VersionError"):
+    """Each `raise <error>` in path replaced by `pass` in turn must fail its selftest.
+
+    scripts/winicon.py uses this too, with its IconError.
+    """
+    with open(path, encoding="utf-8") as f:
         lines = f.read().split("\n")
     survivors = []
     count = 0
     for i, line in enumerate(lines):
         stripped = line.strip()
-        if not stripped.startswith("raise VersionError("):
+        if not stripped.startswith(f"raise {error}("):
             continue
         count += 1
         mutated = lines[:i] + [line[:len(line) - len(line.lstrip())] + "pass"] + lines[i + 1:]
-        ns = {"__name__": "winversion_mutant", "__file__": __file__}
+        ns = {"__name__": "mutant", "__file__": path}
         # A mutant that does not even load proves nothing (a raise written
         # over two lines, say): that is a failure, not a catch.
         try:
-            exec(compile("\n".join(mutated), f"{__file__} (line {i + 1} removed)", "exec"), ns)
+            exec(compile("\n".join(mutated), f"{path} (line {i + 1} removed)", "exec"), ns)
         except Exception as e:
             survivors.append(f"selftest: removing the raise at line {i + 1} leaves a file that does not load: {e!r}")
             continue
@@ -347,7 +350,7 @@ def guard_mutations():
         if not caught:
             survivors.append(f"selftest: removing the raise at line {i + 1} still passes: {stripped[:70]}")
     if count == 0:
-        survivors.append("selftest: found no `raise VersionError` lines to remove")
+        survivors.append(f"selftest: found no `raise {error}` lines to remove")
     return survivors, count
 
 

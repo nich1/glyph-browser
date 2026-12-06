@@ -25,9 +25,9 @@ system font.
 | File | Size and format | Shown |
 |---|---|---|
 | `default16.png` ... `default256.png` | 16, 22, 24, 32, 48, 64, 128, 256 px square PNG | Linux window and taskbar icon; also `chrome://branding/content/icon*.png` in the UI |
-| `firefox.ico` | ICO with 16, 20, 24, 32, 40, 48, 64 (32-bit) and 256 (PNG) | Windows executable, taskbar and shortcut icon |
+| `firefox.ico` | ICO with 16, 20, 24, 32, 40, 48, 64 (32-bit) and 256 (PNG) | Windows executable, taskbar and shortcut icon; its 16, 32, 48 and 256 images also replace the installer file's icon (`scripts/winicon.py`) |
 | `firefox64.ico` | ICO with 16, 32, 48, 64 | Windows installer icon |
-| `document.ico`, `document_pdf.ico` | ICO, as above / 256 only | Windows icon for HTML and PDF files |
+| `document.ico`, `document_pdf.ico` | ICO with 16, 32, 48, 256 / 256 only | Windows icon for HTML and PDF files |
 | `newtab.ico`, `newwindow.ico` | ICO with 16, 32 | Windows jump-list entries |
 | `pbmode.ico` | ICO with 16, 20, 24, 32, 40, 48, 256 | Windows private-window icon |
 | `firefox.icns`, `document.icns`, `disk.icns` | ICNS, 16 to 1024 px | macOS app, document and disk-image icons |
@@ -72,6 +72,7 @@ The Windows tile colours are in `firefox.VisualElementsManifest.xml` and
 | Executable and package (`MOZ_APP_NAME`) | `glyph`: `glyph.exe`, `glyph-*.tar.xz`, `glyph-*.win64.zip`, `glyph-*.win64.installer.exe` | `build/mozconfig` |
 | Windows app manifest | `glyph.exe.manifest`, Firefox's with the names changed | `scripts/apply.sh` |
 | Windows installer: folder, Start menu, Settings > Apps, publisher | Glyph (`C:\Program Files\Glyph`) | `branding.nsi`, `patches/branding/040-installer-names-glyph.patch` |
+| Windows registry keys of the installer and browser | `Software\Glyph\Glyph` (launcher, installer prefs), `Software\Mozilla\Glyph` (taskbar IDs) | `patches/branding/060-registry-keys-glyph.patch` |
 | Name in the user agent (`MOZ_APP_UA_NAME`) | Firefox | `patches/branding/020-ua-name-firefox.patch` |
 
 Vendor and basename decide where the profile lives, so Glyph never shares
