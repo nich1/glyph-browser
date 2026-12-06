@@ -26,9 +26,11 @@ Nothing moves, and no other offset or length in the file changes. An image
 Glyph's icon lacks, or one too long for its place, stops it.
 
 Resources are a three-level tree (type, then ID, then language) at the
-address the PE optional header's resource data directory gives. Windows does
-not check the PE checksum of an application, and the renamed version
-strings (scripts/winversion.py) already leave it stale, so it is not updated.
+address the PE optional header's resource data directory gives. The PE
+checksum is not updated: Windows checks it only for drivers and DLLs loaded
+into critical system processes, not for an application. (The Win32
+self-extractor has one, already stale after scripts/winversion.py; the ARM64
+one has none.)
 
 Exits 1 on any error.
 """
@@ -162,6 +164,8 @@ def _group(data):
         leaves = icons.get(icon_id, [])
         if len(leaves) != 1:
             raise IconError(f"the group's {w}x{h} image (ID {icon_id}) has {len(leaves)} icon resources, not one")
+        if _u32(data, line + 8) != leaves[0][2]:
+            raise IconError(f"the group says its {w}x{h} image is {_u32(data, line + 8)} bytes; the image is {leaves[0][2]}")
         out.append((w, h, bpp, line) + leaves[0])
     return out
 
@@ -412,6 +416,7 @@ def selftest():
         ("group too short", lambda: images(build_exe(stock_tree(group=b"\0\0\1\0"))), "no icon header"),
         ("group count", lambda: images(build_exe(stock_tree(group=_group_blob(FIREFOX_IMAGES, (1, 2, 3, 4)) + b"\0" * 14))), "not the 62"),
         ("image missing", lambda: images(build_exe(stock_tree(group=_group_blob(FIREFOX_IMAGES, (1, 2, 3, 9))))), "has 0 icon resources"),
+        ("group length disagrees", lambda: images(build_exe(stock_tree(group=_group_blob(FIREFOX_IMAGES[:3] + [(256, 256, 32, b"x")], (1, 2, 3, 4))))), "the image is"),
         ("image in two languages", lambda: images(build_exe(stock_tree(extra={(RT_ICON, 4, 1031): b"x"}))), "has 2 icon resources"),
         ("not an ico", lambda: read_ico(b"\0\0\2\0\1\0"), "not an .ico file"),
         ("short ico", lambda: read_ico(b"\0\0"), "not an .ico file"),

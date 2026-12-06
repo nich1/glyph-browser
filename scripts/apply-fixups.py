@@ -121,6 +121,8 @@ GLYPH_ICON = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 
 
 def rename_installer_stub(src):
+    if not os.path.isfile(GLYPH_ICON):
+        die("branding/glyph/firefox.ico is missing; the installer's icon is made from it")
     with open(GLYPH_ICON, "rb") as f:
         icon = f.read()
     for rel in SFX_STUBS:
