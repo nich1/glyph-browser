@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed on 2026-12-05. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -46,3 +46,4 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed on
 - **DRM:** asks on the first site that needs it.
 - **Extensions:** on, anything from addons.mozilla.org.
 - **Sync:** none.
+- **New tab shortcuts:** YouTube, Ground News and X, in every region, in place of Firefox's (in the US: Wikipedia, YouTube, AP News, Reddit).

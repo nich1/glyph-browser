@@ -40,6 +40,7 @@ Totals: 62 preferences (28 `lockPref`, 34 `defaultPref`) and 12 top-level polici
 | Usability | DRM: asks on the first site | Preference (Firefox's own prompt) | [DRM](#usability-drm) |
 | Usability | Extensions: anything from addons.mozilla.org | Policy and preferences | [Extensions](#usability-extensions) |
 | Usability | Sync: none | Preference | [Mozilla account and Sync](#mozilla-account-and-sync) |
+| Usability | New tab shortcuts: YouTube, Ground News, X | Preferences | [New tab shortcuts](#usability-new-tab-shortcuts) |
 
 ## Philosophy: works by default, stricter on demand
 
@@ -368,6 +369,18 @@ The choice is global once made: after the user enables DRM, other sites play wit
 | `extensions.update.autoUpdateDefault` | `defaultPref` true | true | `browser/app/profile/firefox.js:55` |
 
 Requiring signatures means anything signed by addons.mozilla.org installs. The policy states the default explicitly; uBlock Origin has its own entry. `install_sources` is not set, so self-hosted extensions signed by Mozilla also install; restricting to addons.mozilla.org only would be a stricter reading of the decision.
+
+## Usability: New tab shortcuts
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.topsites.useRemoteSetting` | `defaultPref` false | true | `browser/app/profile/firefox.js:1963` |
+| `browser.newtabpage.activity-stream.default.sites` | `defaultPref` `https://www.youtube.com/,https://ground.news/,https://x.com/` | Per region (`browser/extensions/newtab/lib/DefaultSites.sys.mjs`; US: Wikipedia, YouTube, AP News, Reddit) | `browser/extensions/newtab/lib/ActivityStream.sys.mjs:676-682` |
+| `browser.newtabpage.activity-stream.improvesearch.topSiteSearchShortcuts.searchEngines` | `defaultPref` empty | Per region (US: `google,amazon`) | `browser/extensions/newtab/lib/ActivityStream.sys.mjs:2253-2275` |
+
+**Where the shortcuts come from.** The new tab fills its shortcut row with these defaults behind the sites the user visits. With `browser.topsites.useRemoteSetting` true, `_readDefaults` takes them from the Remote Settings collection `top-sites` (`browser/extensions/newtab/lib/TopSitesFeed.sys.mjs:1226-1227`, `:1369`), whose bundled copy lists Wikipedia, YouTube, AP News (US only) and Reddit (`services/settings/dumps/main/top-sites.json`). With it false, `_readDefaults` uses the `default.sites` pref instead and returns before touching Remote Settings (`TopSitesFeed.sys.mjs:1191-1196`). The other top-sites module, `browser/components/topsites/TopSites.sys.mjs`, reads the same pref when the switch is off (`:340-344`). That pref's value is normally computed per region, but Activity Stream keeps a default already set by autoconfig: `DefaultPrefs.init` skips a pref that has one (`browser/extensions/newtab/lib/ActivityStreamPrefs.sys.mjs:82-86`) and `_updateDynamicPrefs` reuses it in place of the regional value (`ActivityStream.sys.mjs:3134-3137`). **Search shortcut tiles.** With `useRemoteSetting` false, the feed pins the search engines named in `improvesearch.topSiteSearchShortcuts.searchEngines` as tiles, instead of those flagged in the remote list (`TopSitesFeed.sys.mjs:1491-1502`); that pref is `google,amazon` in the US. The feature itself is on (`browser/app/profile/firefox.js:2105`). The remote list has no search shortcuts, so an empty engine list keeps the row as it was: an empty name matches no provider and is dropped. The default search engine is never pinned either way.
+
+All three are `defaultPref`, not locked, so the user can still pin, edit or remove shortcuts; a locked `default.sites` would be the enterprise-policy path at `TopSitesFeed.sys.mjs:1202-1209`, which Glyph does not need.
 
 ## Mozilla account and Sync
 
