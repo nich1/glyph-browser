@@ -297,6 +297,19 @@ The Windows installer and uninstaller (`browser/installer/windows/nsis/`) are bu
 
 `scripts/try-checks.py pings` fails the Windows build, before and after compiling the installer, and the upstream trial if any of them comes back.
 
+### Windows installer: registry keys and folders
+
+[`patches/branding/060-registry-keys-glyph.patch`](../patches/branding/060-registry-keys-glyph.patch) makes the installer and uninstaller use the keys and folders the browser uses; its header lists every site, changed or left, with the lines.
+
+| What | Where (HKCU or `%APPDATA%`) | Browser side |
+|---|---|---|
+| Launcher settings | `Software\Glyph\Glyph\Launcher` | `toolkit/xre/LauncherRegistryInfo.cpp:145-147` (vendor and basename) |
+| Installer prefs | `Software\Glyph\Glyph\Installer\<install hash>` | `browser/components/installerprefs/InstallerPrefs.sys.mjs:45-53` (vendor and `glyph`; keys are case-insensitive) |
+| Taskbar IDs, reinstall marker | `Software\Mozilla\Glyph` (unchanged) | `widget/windows/WinTaskbar.cpp:259-262`, `ReinstallCheck.sys.mjs` (patch 050) |
+| Profile the uninstaller offers to refresh | `%APPDATA%\Glyph\Glyph\installs.ini` | the profile root, vendor and name |
+
+Glyph builds without the updater, so without the maintenance service: the installer no longer cleans the maintenance service's logs. Only the stub installer (`stub.nsh`, `test_stub.nsi`), which Firefox builds for 32-bit Windows only, still names `Mozilla\Firefox`; `scripts/try-checks.py pings` fails if any other installer source does, or includes one of those.
+
 ### Pocket
 
 Firefox 161 no longer ships Pocket's save button or `extensions.pocket.*` prefs (none appear in `browser/app/profile/firefox.js` or `modules/libpref/init/all.js`), and the `DisablePocket` policy is deprecated and does nothing (`browser/components/enterprisepolicies/content/aboutPolicies.js:446`; no handler in `Policies.sys.mjs`). What remains of Pocket is the new tab stories feed, formerly "Recommended by Pocket", which `FirefoxHome.Stories` locks off:

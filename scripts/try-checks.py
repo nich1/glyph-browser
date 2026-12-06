@@ -3,8 +3,9 @@
 
     scripts/try-checks.py settings SRC   preferences and policies (untouched source)
     scripts/try-checks.py anchors SRC    what scripts/apply.sh needs after the patches
-    scripts/try-checks.py pings DIR...   no installer source sends a ping or opens the survey
-    scripts/try-checks.py selftest       each check rejects the input it should
+    scripts/try-checks.py pings DIR...   no installer source sends a ping, opens the survey
+                                         or names Mozilla\\Firefox
+    scripts/try-checks.py selftest      each check rejects the input it should
 
 settings, anchors and pings print a Markdown section of the report and exit 1
 if a check fails. selftest prints one line per failed case and exits 1 if any
@@ -54,7 +55,11 @@ pings:
   installer-no-telemetry-pings.patch removes them). Nor the uninstaller's
   survey: URLUninstallSurvey, the host qsurvey.mozilla.com, its checkbox
   (MUI_FINISHPAGE_SHOWREADME, UN_SURVEY_CHECKBOX_LABEL, ShouldOpenSurvey) or
-  the Edge launch microsoft-edge: (patches/privacy/uninstaller-no-survey.patch). Comments count too, and
+  the Edge launch microsoft-edge: (patches/privacy/uninstaller-no-survey.patch).
+  Nor Firefox's registry key or folder, Mozilla\\Firefox, in any source but
+  the stub installer's (STUB_ONLY: Firefox builds the stub only for 32-bit
+  Windows, and Glyph builds win64), and no other source may !include one of
+  those (patches/branding/060-registry-keys-glyph.patch). Comments count too, and
   case and spacing do not matter. Files with a UTF-16 byte-order mark are read
   as UTF-16. A folder that is missing or holds no NSIS source fails, so a
   wrong path cannot pass. CI runs it on the patched source and on the sources
@@ -613,6 +618,13 @@ PING_PATTERNS = (
     ("ShouldOpenSurvey", re.compile(r"ShouldOpenSurvey", re.I)),
     ("microsoft-edge:", re.compile(r"microsoft-edge\s*:", re.I)),
 )
+# Firefox's registry key and folder (Software\Mozilla\Firefox, %APPDATA%\Mozilla\Firefox):
+# the installer must use Glyph's (patches/branding/060-registry-keys-glyph.patch).
+FIREFOX_KEY = ("Mozilla\\Firefox", re.compile(r"Mozilla\s*\\+\s*Firefox", re.I))
+# Only the stub installer uses these; it is built only for 32-bit Windows
+# (browser/moz.configure, requires_stub_installer), and Glyph builds win64.
+STUB_ONLY = ("stub.nsi", "stub.nsh", "test_stub.nsi")
+INCLUDE = re.compile(r'^\s*!include\s+(?:/\S+\s+)*"?([^"\s]+)', re.I)
 
 
 def nsis_text(path):
@@ -636,13 +648,21 @@ def check_installer_pings(dirs, w, base=None):
             w(f"- **FAIL**: `{shown}` has no NSIS sources (*.nsi, *.nsh, *.nsi.in, *.nsh.in) to check for pings.")
             bad += 1
             continue
-        hits = []
+        hits, firefox, includes = [], [], []
         for path in sorted(files):
+            rel = os.path.relpath(path, base if base else d).replace(os.sep, "/")
+            stub = os.path.basename(path).lower() in STUB_ONLY
             for number, line in enumerate(nsis_text(path).splitlines(), 1):
                 for label, pattern in PING_PATTERNS:
                     if pattern.search(line):
-                        rel = os.path.relpath(path, base if base else d).replace(os.sep, "/")
                         hits.append(f"`{rel}:{number}` ({label})")
+                if stub:
+                    continue
+                if FIREFOX_KEY[1].search(line):
+                    firefox.append(f"`{rel}:{number}` ({FIREFOX_KEY[0]})")
+                m = INCLUDE.match(line)
+                if m and m.group(1).replace("\\", "/").split("/")[-1].lower() in STUB_ONLY:
+                    includes.append(f"`{rel}:{number}` ({m.group(1)})")
         if hits:
             w(f"- **FAIL**: installer sources in `{shown}` can send a ping or open the survey: " + ", ".join(hits[:10])
               + (f" and {len(hits) - 10} more" if len(hits) > 10 else "") + ".")
@@ -650,6 +670,17 @@ def check_installer_pings(dirs, w, base=None):
         else:
             w(f"- OK: none of the {len(files)} NSIS sources in `{shown}` contains "
               + ", ".join(label for label, _ in PING_PATTERNS) + ".")
+        if firefox:
+            w(f"- **FAIL**: installer sources in `{shown}` name Firefox's registry key or folder: " + ", ".join(firefox[:10])
+              + (f" and {len(firefox) - 10} more" if len(firefox) > 10 else "") + ".")
+            bad += 1
+        if includes:
+            w(f"- **FAIL**: installer sources in `{shown}` include a stub-only source (" + ", ".join(STUB_ONLY)
+              + "), which this check skips: " + ", ".join(includes) + ".")
+            bad += 1
+        if not firefox and not includes:
+            w(f"- OK: no NSIS source in `{shown}` but the stub installer's ({', '.join(STUB_ONLY)}) "
+              f"names {FIREFOX_KEY[0]}, and none includes those.")
     return bad
 
 
@@ -882,7 +913,23 @@ CASES = {
         {}, "(ShouldOpenSurvey)"),
     "Edge launch": ("anchors", {NSIS + "uninstaller.nsi": 'ExecInExplorer::Exec "microsoft-edge :$R1"\n'},
         {}, "(microsoft-edge:)"),
-    "apply.sh without an anchor": ("anchors", {}, {"scripts/apply.sh": GOOD_APPLY.replace("anchor=", "anchr=")}, "could not read the anchor"),
+    # Firefox's registry key and folder (patches/branding/060-registry-keys-glyph.patch).
+    "Firefox profile folder in common.nsh": ("anchors", {"toolkit/mozapps/installer/windows/nsis/common.nsh":
+        '${If} ${FileExists} "$APPDATA\\Mozilla\\Firefox\\installs.ini"\n'},
+        {}, "`toolkit/mozapps/installer/windows/nsis/common.nsh:1` (Mozilla\\Firefox)"),
+    "Firefox key, other case and doubled backslashes": ("pings", {"shared.nsh": 'WriteRegStr HKCU "software\\\\MOZILLA\\\\firefox" x y\n'},
+        {}, "`shared.nsh:1` (Mozilla\\Firefox)"),
+    "Firefox key only in a comment": ("anchors", {NSIS + "uninstaller.nsi": "; ex: Software\\Mozilla\\Firefox\\TaskBarIDs\n"},
+        {}, "`browser/installer/windows/nsis/uninstaller.nsi:1` (Mozilla\\Firefox)"),
+    "Firefox key in a staged UTF-16 file": ("pings", {"defines.nsi": "﻿!define K \"Software\\Mozilla\\Firefox\\Launcher\"\r\n".encode("utf-16-le")},
+        {}, "`defines.nsi:1` (Mozilla\\Firefox)"),
+    "Firefox folder only in the stub installer": ("anchors", {NSIS + "stub.nsh": 'ReadINIStr $1 "$APPDATA\\Mozilla\\Firefox\\profiles.ini" a b\n',
+        NSIS + "test_stub.nsi": 'CreateDirectory "$0\\Mozilla\\Firefox"\n', NSIS + "stub.nsi": '!include "stub.nsh"\n'}, {}, None),
+    "full installer includes a stub-only source": ("anchors", {NSIS + "installer.nsi": '!include "stub.nsh"\n'},
+        {}, "include a stub-only source"),
+    "full installer includes a stub-only source by path": ("pings", {"installer.nsi": "  !include /NONFATAL nsis\\Test_Stub.nsi\n"},
+        {}, "(nsis\\Test_Stub.nsi)"),
+    "apply.sh without an anchor":("anchors", {}, {"scripts/apply.sh": GOOD_APPLY.replace("anchor=", "anchr=")}, "could not read the anchor"),
 }
 
 
