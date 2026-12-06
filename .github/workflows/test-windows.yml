@@ -1,0 +1,289 @@
+# Starts the Windows build on Windows. build-windows.yml cross-compiles on
+# Linux and can only inspect the zip and the installer; this job unpacks the
+# zip on a Windows runner and runs scripts/check-package.py --run, which
+# checks where a first start makes its profile (%APPDATA%\Glyph\Glyph), then
+# starts the browser headless and reads Glyph's settings, policies,
+# extensions and telemetry state back over Marionette. It then runs the
+# installer silently and checks the installed copy the same way. The
+# compatibility smoke test runs against the zip's build for information only:
+# it never fails the job.
+name: Windows runtime test
+
+on:
+  # Runs from the default branch's copy of this file, after each successful
+  # build. Pull-request builds are filtered out below. Accepted like compat.yml
+  # (.github/zizmor.yml): the job's `if:` takes only successful runs of main
+  # not triggered by a pull request, and the token can only read.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: ["Build (Windows x64)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: "Run id of a successful Build (Windows x64) run of a branch in this repository (a pull request's too, not a fork's). Empty: the latest successful run on main."
+        required: false
+        default: ""
+
+concurrency:
+  group: test-windows
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  # Find the build run and download its artifact.
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  runtime:
+    # Only builds of main itself: never a pull request's artifact, which could
+    # come from a fork.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.event != 'pull_request')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # Full history, to read settings/ and extensions/ as of the build's commit.
+          fetch-depth: 0
+
+      - name: Pick the build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_RUN: ${{ github.event.workflow_run.id }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_RUN: ${{ inputs.run-id }}
+        run: |
+          set -euo pipefail
+          if [ -n "$EVENT_RUN" ]; then
+            run="$EVENT_RUN" sha="$EVENT_SHA"
+          else
+            if [ -n "$INPUT_RUN" ]; then
+              run="$INPUT_RUN"
+            else
+              run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
+                --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+              if [ -z "$run" ]; then
+                echo "No successful Build (Windows x64) run on main." >&2
+                exit 1
+              fi
+            fi
+            field() { gh run view "$run" --repo "$GITHUB_REPOSITORY" --json "$1" --jq ".$1"; }
+            name="$(field workflowName)"
+            conclusion="$(field conclusion)"
+            sha="$(field headSha)"
+            branch="$(field headBranch)"
+            event="$(field event)"
+            if [ "$name" != "Build (Windows x64)" ] || [ "$conclusion" != "success" ]; then
+              echo "Run $run is \"$name\" with conclusion \"$conclusion\"; need a successful Build (Windows x64) run." >&2
+              exit 1
+            fi
+            if [ -n "$INPUT_RUN" ]; then
+              # Picked by hand (only someone with write access can start this
+              # workflow): a build of any branch of this repository, so a
+              # pull request's Windows build can be tested before it merges.
+              # Never a fork's: its code and artifact are not this repository's.
+              repo="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.head_repository.full_name')"
+              if [ "$repo" != "$GITHUB_REPOSITORY" ]; then
+                echo "Run $run built code from $repo; need a build of a branch of $GITHUB_REPOSITORY." >&2
+                exit 1
+              fi
+            # Only main's own builds: a fork's pull request can also have a
+            # head branch called main, so the event must be a push.
+            elif [ "$branch" != "main" ] || [ "$event" != "push" ]; then
+              echo "Run $run is a $event build of $branch; need a push build of main." >&2
+              exit 1
+            fi
+            echo "Run $run built $sha on $branch."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Download the build
+        uses: actions/download-artifact@v7
+        with:
+          name: glyph-windows-x64
+          path: ${{ runner.temp }}/artifact
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Download the installer
+        uses: actions/download-artifact@v7
+        with:
+          name: glyph-windows-x64-installer
+          path: ${{ runner.temp }}/installer
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Unpack
+        id: unpack
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          artifact="$(cygpath -u "$RUNNER_TEMP")/artifact"
+          pkgs=("$artifact"/*.win64.zip)
+          if [ "${#pkgs[@]}" -ne 1 ]; then
+            echo "Expected one *.win64.zip in the artifact, found ${#pkgs[@]}:" >&2
+            ls -la "$artifact" >&2
+            exit 1
+          fi
+          browser="$(cygpath -u "$RUNNER_TEMP")/browser"
+          python -I -m zipfile -e "$(cygpath -w "${pkgs[0]}")" "$(cygpath -w "$browser")"
+          if [ ! -f "$browser/glyph/glyph.exe" ]; then
+            echo "No glyph/glyph.exe in ${pkgs[0]}." >&2
+            exit 1
+          fi
+          # Windows paths for the Python scripts that get them.
+          {
+            echo "install=$(cygpath -w "$browser/glyph")"
+            echo "exe=$(cygpath -w "$browser/glyph/glyph.exe")"
+            echo "package=$(basename "${pkgs[0]}")"
+          } >> "$GITHUB_OUTPUT"
+
+      # Builds since #34 upload the settings they were made from. A pull
+      # request's build checks out its merge with main, which the run does not
+      # record, so its head sha below would give the pull request's own
+      # settings, not the merged ones. Older builds have no such artifact.
+      - name: Download the settings the build used
+        id: settings
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: glyph-windows-x64-settings
+          path: ${{ runner.temp }}/build-settings
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+
+      # check-package.py compares the package with settings/ and
+      # extensions/extensions.json, so use the ones the build used: from the
+      # build's settings artifact, or for older builds as of the build's head
+      # commit. A file the build did not have is removed: nothing to check.
+      - name: Settings the build was made with
+        env:
+          SHA: ${{ steps.build.outputs.sha }}
+          FROM_ARTIFACT: ${{ steps.settings.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          if [ "$FROM_ARTIFACT" = true ]; then
+            saved="$(cygpath -u "$RUNNER_TEMP")/build-settings"
+            for f in settings/glyph.cfg settings/policies.json extensions/extensions.json; do
+              if [ -f "$saved/$f" ]; then
+                cp "$saved/$f" "$f"
+              else
+                echo "::notice::The build had no $f; nothing to check for it."
+                rm -f "$f"
+              fi
+            done
+            if [ -f "$saved/settings/glyph.cfg" ]; then
+              cp "$saved/settings/glyph.cfg" "$RUNNER_TEMP/glyph.cfg"
+            else
+              : > "$RUNNER_TEMP/glyph.cfg"
+            fi
+            echo "Settings from the build's settings artifact."
+            exit 0
+          fi
+          echo "::notice::Run has no settings artifact; using settings as of $SHA (for a pull request's build, its head, not the merge it built)."
+          # A commit no branch holds any more (a squash-merged pull request's)
+          # is not in the clone; fetch it by id.
+          if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
+            git fetch --quiet --no-tags origin "$SHA"
+          fi
+          git cat-file -e "$SHA^{commit}"
+          for f in settings/glyph.cfg settings/policies.json extensions/extensions.json; do
+            if git cat-file -e "$SHA:$f" 2>/dev/null; then
+              git show "$SHA:$f" > "$f"
+            else
+              echo "::notice::No $f at $SHA; nothing to check for it."
+              rm -f "$f"
+            fi
+          done
+          if git cat-file -e "$SHA:settings/glyph.cfg" 2>/dev/null; then
+            git show "$SHA:settings/glyph.cfg" > "$RUNNER_TEMP/glyph.cfg"
+          else
+            : > "$RUNNER_TEMP/glyph.cfg"
+          fi
+
+      # The first start of the job: check-package.py checks the profile
+      # folder before anything else has started Glyph on this runner.
+      - name: Check the build at runtime
+        env:
+          INSTALL: ${{ steps.unpack.outputs.install }}
+        run: python scripts/check-package.py "$INSTALL" --run
+
+      # The full installer, silent (/S), as an administrator (the runner's
+      # account), so for all users into %ProgramFiles%\Glyph: InstallDir is
+      # $PROGRAMFILES64\${BrandFullName} (browser/installer/windows/nsis/installer.nsi)
+      # and BrandFullName is Glyph (branding/glyph/branding.nsi).
+      - name: Install with the installer
+        id: install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $found = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'installer') -Filter '*.win64.installer.exe')
+          if ($found.Count -ne 1) { throw "Expected one *.win64.installer.exe in the artifact, found $($found.Count)." }
+          $installer = $found[0].FullName
+          Write-Output "Installer: $($found[0].Name), $([math]::Round($found[0].Length / 1MB, 1)) MB"
+          $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer exited with $($p.ExitCode)." }
+          $dir = Join-Path $env:ProgramFiles 'Glyph'
+          $exe = Join-Path $dir 'glyph.exe'
+          # The self-extractor waits for setup.exe; allow a little longer anyway.
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $exe); $i++) { Start-Sleep -Seconds 5 }
+          if (-not (Test-Path $exe)) { throw "No $exe after the installer finished." }
+          Get-ChildItem $dir | Format-Table Name, Length -AutoSize | Out-String | Write-Output
+          if (Test-Path (Join-Path $dir 'firefox.exe')) { throw "firefox.exe is installed next to glyph.exe." }
+
+          # The uninstall entry (Settings > Apps) names Glyph and this folder.
+          $entries = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' |
+            Get-ItemProperty | Where-Object { $_.InstallLocation -and ($_.InstallLocation.TrimEnd('\') -eq $dir) })
+          if ($entries.Count -ne 1) { throw "Expected one uninstall entry for $dir, found $($entries.Count)." }
+          $entry = $entries[0]
+          Write-Output "Uninstall entry: $($entry.DisplayName); publisher $($entry.Publisher); $($entry.UninstallString)"
+          if ($entry.DisplayName -notlike 'Glyph *') { throw "The uninstall entry is named '$($entry.DisplayName)', not Glyph." }
+          if ("$($entry.DisplayName) $($entry.Publisher)" -match 'Firefox|Mozilla') { throw "The uninstall entry names Firefox or Mozilla." }
+
+          # The Start menu shortcut is named after the brand (BrandShortName).
+          $menus = @([Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('Programs'))
+          $lnk = @($menus | ForEach-Object { Join-Path $_ 'Glyph.lnk' } | Where-Object { Test-Path $_ })
+          if ($lnk.Count -lt 1) { throw "No Glyph.lnk in the Start menu ($($menus -join ', '))." }
+          Write-Output "Start menu shortcut: $($lnk[0])"
+          "install=$dir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Same checks on the installed copy. Its first start is not the
+      # runner's first any more, so the profile-folder check reports SKIP.
+      - name: Check the installed build at runtime
+        env:
+          INSTALL: ${{ steps.install.outputs.install }}
+        run: python scripts/check-package.py "$INSTALL" --run
+
+      - name: Compatibility smoke test (information only)
+        if: always() && steps.unpack.outcome == 'success'
+        continue-on-error: true
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+          SOURCE: >-
+            ${{ steps.unpack.outputs.package }} on Windows from
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.build.outputs.run }}
+            (commit ${{ steps.build.outputs.sha }})
+        run: >-
+          python tests/compat/run.py --browser "$EXE" --out compat-results-windows
+          --cfg "$RUNNER_TEMP/glyph.cfg" --source "$SOURCE"
+
+      - name: Upload smoke-test results
+        if: always() && steps.unpack.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: compat-results-windows
+          path: compat-results-windows/
+          retention-days: 14
+          if-no-files-found: warn

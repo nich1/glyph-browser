@@ -1,0 +1,58 @@
+Name the Windows installer, its registry key and its publisher Glyph.
+
+AppName in defines.nsi.in "should match application.ini" (its comment), and
+Glyph's application.ini Name is Glyph (build/mozconfig, --with-app-basename).
+The installer writes the taskbar ID under Software\Mozilla\${AppName}\TaskBarIDs
+(browser/installer/windows/nsis/shared.nsh:1494), which the browser reads back
+as Software\Mozilla\<application.ini Name>\TaskBarIDs
+(widget/windows/WinTaskbar.cpp:255-262). With "Firefox", a Glyph install wrote
+into Firefox's registry key and its own lookups missed.
+
+The uninstall entry's Publisher (Settings > Apps) is written as "Mozilla"
+(shared.nsh:704); use CompanyName from the branding's branding.nsi instead,
+which both installer.nsi and uninstaller.nsi include.
+
+app.tag configures the 7-Zip self-extractor in front of setup.exe; its Title
+is the window title while the installer unpacks
+(toolkit/mozapps/installer/windows/nsis/makensis.mk passes it to
+mach repackage installer).
+---
+diff --git a/browser/installer/windows/app.tag b/browser/installer/windows/app.tag
+index 479d9f7..98430ce 100644
+--- a/browser/installer/windows/app.tag
++++ b/browser/installer/windows/app.tag
+@@ -1,4 +1,4 @@
+ ;!@Install@!UTF-8!
+-Title="Mozilla Firefox"
++Title="Glyph"
+ RunProgram="setup.exe"
+ ;!@InstallEnd@!
+\ No newline at end of file
+diff --git a/browser/installer/windows/nsis/defines.nsi.in b/browser/installer/windows/nsis/defines.nsi.in
+index 54c5d79..8591735 100644
+--- a/browser/installer/windows/nsis/defines.nsi.in
++++ b/browser/installer/windows/nsis/defines.nsi.in
+@@ -19,7 +19,8 @@
+ !endif
+ 
+ # These defines should match application.ini settings
+-!define AppName               "Firefox"
++; Glyph: application.ini Name (MOZ_APP_BASENAME in build/mozconfig).
++!define AppName               "Glyph"
+ !define AppVersion            "@APP_VERSION@"
+ !define GREVersion            @MOZILLA_VERSION@
+ !define AB_CD                 "@AB_CD@"
+diff --git a/browser/installer/windows/nsis/shared.nsh b/browser/installer/windows/nsis/shared.nsh
+index b05ec32..26e87c6 100644
+--- a/browser/installer/windows/nsis/shared.nsh
++++ b/browser/installer/windows/nsis/shared.nsh
+@@ -701,7 +701,8 @@ FunctionEnd
+     ${WriteRegStr2} $RegHive "$0" "DisplayName" "${BrandFullNameInternal}$3 (${ARCH} ${AB_CD})" 0
+     ${WriteRegStr2} $RegHive "$0" "HelpLink" "${HelpLink}" 0
+     ${WriteRegStr2} $RegHive "$0" "InstallLocation" "$8" 0
+-    ${WriteRegStr2} $RegHive "$0" "Publisher" "Mozilla" 0
++    ; Glyph: the publisher shown in Settings > Apps (branding.nsi).
++    ${WriteRegStr2} $RegHive "$0" "Publisher" "${CompanyName}" 0
+     ${WriteRegStr2} $RegHive "$0" "UninstallString" "$\"$8\uninstall\helper.exe$\"" 0
+     DeleteRegValue SHCTX "$0" "URLInfoAbout"
+ ; Don't add URLUpdateInfo which is the release notes url except for the release

@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 11 top-level policies.
+Totals: 62 preferences (28 `lockPref`, 34 `defaultPref`) and 12 top-level policies.
 
 ## Summary by decision
 
@@ -36,10 +36,11 @@ Totals: 61 preferences (27 `lockPref`, 34 `defaultPref`) and 11 top-level polici
 | Background connections | Only when needed: OpenH264, push | Needs a patch | [Needs a patch](#needs-a-patch-or-later-track) |
 | Background connections | Location: OS services, after permission | Preference | [Location](#background-connections-location) |
 | Background connections | Off: link prefetch and speculative connections | Preferences | [Prefetch](#background-connections-off-prefetch-and-speculative-connections) |
-| Background connections | Removed: telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions | Preferences and policies | [Removed](#background-connections-removed) |
+| Background connections | Removed: telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, system add-on updates, the uninstall survey | Preferences, policies and patches | [Removed](#background-connections-removed) |
 | Usability | DRM: asks on the first site | Preference (Firefox's own prompt) | [DRM](#usability-drm) |
 | Usability | Extensions: anything from addons.mozilla.org | Policy and preferences | [Extensions](#usability-extensions) |
 | Usability | Sync: none | Preference | [Mozilla account and Sync](#mozilla-account-and-sync) |
+| Usability | New tab shortcuts: YouTube, Ground News, X | Preferences | [New tab shortcuts](#usability-new-tab-shortcuts) |
 
 ## Philosophy: works by default, stricter on demand
 
@@ -253,6 +254,7 @@ Nothing is set; these are left at upstream defaults so they keep working.
 | CRLite | `security.remote_settings.crlite_filters.enabled` | true | `modules/libpref/init/all.js:58` |
 | Extension update checks | `extensions.update.enabled`, `extensions.update.autoUpdateDefault` | true, true | `browser/app/profile/firefox.js:236`, `:55` (pinned in `glyph.cfg`) |
 | Blocklists from Mozilla, uBlock Origin list updates | Remote settings and the extension's own fetches | on | Not changed; uBlock Origin itself updates from AMO through the extension update check |
+| Mozilla's site-fix lists (Remote Settings collections `webcompat-interventions` and `fingerprinting-protection-overrides`) | Remote settings, the same daily sync as the blocklists | on | Not changed; kept by the owner's decision of 2026-12-05. See [site-interventions.md](site-interventions.md) |
 | Update checks to Glyph's feed | Updater | n/a | Later track |
 
 ## Background connections: Location
@@ -275,6 +277,9 @@ The OS providers stay at upstream defaults: `geo.provider.ms-windows-location` (
 | `browser.places.speculativeConnect.enabled` | `defaultPref` false | true | `browser/app/profile/firefox.js:1675` |
 | `network.preconnect` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:15842` |
 | `network.early-hints.preconnect.enabled` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:15874` |
+| `browser.pagethumbnails.capturing_disabled` | `defaultPref` true | unset, read as false (`toolkit/components/thumbnails/PageThumbs.sys.mjs:627-635`) | `BackgroundPageThumbs.sys.mjs:87`, `:130`; `PageThumbs.sys.mjs:188`, `:401` |
+
+**Background page screenshots.** A new tab tile that has no bundled icon and no favicon of at least `MIN_FAVICON_SIZE` gets a screenshot (`browser/extensions/newtab/lib/TopSitesFeed.sys.mjs:2274-2290`). Firefox takes it with `BackgroundPageThumbs.captureIfMissing` (`browser/extensions/newtab/lib/Screenshots.sys.mjs:41-45`), which loads the site in a hidden browser: a connection the user never asked for, the same kind as a speculative one. With capturing off, those calls return before loading anything, and the tile shows a letter. It also stops storing page thumbnails on disk: for Ctrl+Tab (`browser/components/tabbrowser/content/browser-ctrlTab.js:113-117`, whose live preview still draws through `captureToCanvas`, `:132`), of visited top sites (`browser/base/content/browser-thumbnails.js:134`), and for the AI window's history (`browser/components/aiwindow/models/HistoryThumbnails.sys.mjs:36`). Places previews would stop too, but they are already off by default. The tab hover, drag-and-drop and Windows taskbar previews take other paths and keep working. The new tab never drew an ordinary screenshot anyway, only custom ones, so tiles look the same. See also [New tab shortcuts](#usability-new-tab-shortcuts): Ground News and X have no bundled icon.
 
 There is no `network.predictor.*` switch to set in 161: the only remaining predictor pref, `network.predictor.enable-hover-on-ssl`, is already false (`StaticPrefList.yaml:15585`). The `NetworkPrediction` policy is not used because it locks the DNS prefetch prefs (`Policies.sys.mjs:2585`), and "off" is a default, not a removal.
 
@@ -285,6 +290,26 @@ Not fully off: the search bar and the new-tab search box call `speculativeConnec
 ### Telemetry, studies, crash upload
 
 See [Telemetry](#privacy-telemetry), [Studies](#privacy-telemetry-studies) and [Crash reports](#privacy-telemetry-crash-reports).
+
+### System add-on updates
+
+Firefox checks `aus5.mozilla.org` daily for newer versions of its built-in add-ons (such as WebCompat) and installs them between releases. That would put code in Glyph that did not pass through its patch set and package checks, so Glyph turns it off; the built-in add-ons update with each Glyph release, built from the next Firefox release. The site-fix *lists* (`webcompat-interventions`, `fingerprinting-protection-overrides`) still arrive through Remote Settings on the same daily check as the blocklists in [Keep](#background-connections-keep).
+
+| Policy | Value | Effect | Verified at |
+|---|---|---|---|
+| `DisableSystemAddonUpdate` | true | Disallows the `SysAddonUpdate` feature; `AddonManager.systemUpdateEnabled()` then returns false and no system add-on update check runs | Schema `policies-schema.json:1691`; code `Policies.sys.mjs:1448-1453`; check `toolkit/mozapps/extensions/AddonManager.sys.mjs:1350-1358` |
+| `lockPref` `extensions.systemAddon.update.enabled` | false (upstream true) | The same check reads this first (`AddonManager.sys.mjs:1352`, name at `:31`), so updates stay off if another `policies.json` replaces Glyph's | `browser/app/profile/firefox.js:59` |
+
+### Windows installer: pings and the uninstall survey
+
+The Windows installer and uninstaller (`browser/installer/windows/nsis/`) are built from Firefox's own NSIS scripts. Two patches in [`patches/privacy/`](../patches/privacy/) remove what they would send or open:
+
+| Patch | What it removes | Verified at |
+|---|---|---|
+| `installer-no-telemetry-pings.patch` | The install ping (`nsJSON::Set /http` to `incoming.telemetry.mozilla.org`) and the uninstall ping (`HttpPostFile::Post` to the same host) | `telemetry.nsh:48-53`, `installer.nsi:860-863`, `:1814-1817`, `:1034-1043`, `uninstaller.nsi:330-402`, `defines.nsi.in:152` |
+| `uninstaller-no-survey.patch` | The finish page's opt-in "Tell Mozilla why you uninstalled" checkbox and the Mozilla survey it opened in Edge | `uninstaller.nsi:153`, `:202-205`, `:216-223`, `:1123-1144`; label `browser/locales/en-US/installer/custom.properties:76` |
+
+`scripts/try-checks.py pings` fails the Windows build, before and after compiling the installer, and the upstream trial if any of them comes back.
 
 ### Pocket
 
@@ -361,6 +386,20 @@ The choice is global once made: after the user enables DRM, other sites play wit
 | `extensions.update.autoUpdateDefault` | `defaultPref` true | true | `browser/app/profile/firefox.js:55` |
 
 Requiring signatures means anything signed by addons.mozilla.org installs. The policy states the default explicitly; uBlock Origin has its own entry. `install_sources` is not set, so self-hosted extensions signed by Mozilla also install; restricting to addons.mozilla.org only would be a stricter reading of the decision.
+
+## Usability: New tab shortcuts
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.topsites.useRemoteSetting` | `defaultPref` false | true | `browser/app/profile/firefox.js:1963` |
+| `browser.newtabpage.activity-stream.default.sites` | `defaultPref` `https://www.youtube.com/,https://ground.news/,https://x.com/` | Per region (`browser/extensions/newtab/lib/DefaultSites.sys.mjs`; US: Wikipedia, YouTube, AP News, Reddit) | `browser/extensions/newtab/lib/ActivityStream.sys.mjs:676-682` |
+| `browser.newtabpage.activity-stream.improvesearch.topSiteSearchShortcuts.searchEngines` | `defaultPref` empty | Per region (US: `google,amazon`) | `browser/extensions/newtab/lib/ActivityStream.sys.mjs:2253-2275` |
+
+**Where the shortcuts come from.** The new tab fills its shortcut row with these defaults behind the sites the user visits. With `browser.topsites.useRemoteSetting` true, `_readDefaults` takes them from the Remote Settings collection `top-sites` (`browser/extensions/newtab/lib/TopSitesFeed.sys.mjs:1226-1227`, `:1369`), whose bundled copy lists Wikipedia, YouTube, AP News (US only) and Reddit (`services/settings/dumps/main/top-sites.json`). With it false, `_readDefaults` uses the `default.sites` pref instead and returns before touching Remote Settings (`TopSitesFeed.sys.mjs:1191-1196`). The other top-sites module, `browser/components/topsites/TopSites.sys.mjs`, reads the same pref when the switch is off (`:340-344`). That pref's value is normally computed per region, but Activity Stream keeps a default already set by autoconfig: `DefaultPrefs.init` skips a pref that has one (`browser/extensions/newtab/lib/ActivityStreamPrefs.sys.mjs:82-86`) and `_updateDynamicPrefs` reuses it in place of the regional value (`ActivityStream.sys.mjs:3134-3137`). **Search shortcut tiles.** With `useRemoteSetting` false, the feed pins the search engines named in `improvesearch.topSiteSearchShortcuts.searchEngines` as tiles, instead of those flagged in the remote list (`TopSitesFeed.sys.mjs:1491-1502`); that pref is `google,amazon` in the US. The feature itself is on (`browser/app/profile/firefox.js:2105`). The remote list flags only Baidu, for China (`services/settings/dumps/main/top-sites.json`), so outside China an empty engine list keeps the row as it was, and in China it drops the Baidu tile: an empty name matches no provider and is dropped. The default search engine is never pinned either way.
+
+**Tile names and icons.** A tile's label is its host name without the domain suffix: "youtube", "ground", "x". YouTube has a bundled icon (`browser/components/topsites/content/tippytop/top_sites.json`); Ground News and X have none, so they show a letter until visited, and no screenshot is taken (see [Off](#background-connections-off-prefetch-and-speculative-connections)).
+
+All three are `defaultPref`, not locked, so the user can still pin, edit or remove shortcuts; a locked `default.sites` would be the enterprise-policy path at `TopSitesFeed.sys.mjs:1202-1209`, which Glyph does not need.
 
 ## Mozilla account and Sync
 

@@ -1,0 +1,163 @@
+Glyph: remove the uninstaller's "Tell Mozilla why you uninstalled" survey.
+
+The uninstaller's finish page has an opt-in checkbox, made from the Modern UI
+"show readme" option (browser/installer/windows/nsis/uninstaller.nsi:202-205)
+with the label UN_SURVEY_CHECKBOX_LABEL
+(browser/locales/en-US/installer/custom.properties:76). Ticking it sets
+$ShouldOpenSurvey (un.Survey, uninstaller.nsi:216-223), and un.onGUIEnd then
+opens URLUninstallSurvey, Mozilla's survey at qsurvey.mozilla.com
+(uninstaller.nsi:153), in Edge with ExecInExplorer (uninstaller.nsi:1123-1144).
+The owner decided on 2026-12-05 to remove it (docs/DECISIONS.md).
+
+This removes the four MUI_FINISHPAGE_SHOWREADME defines, un.Survey, the
+variable, the URL, the launch in un.onGUIEnd and the en-US label. Without the
+checkbox the finish page has a Field 4 and Field 5 only when a reboot is
+needed (the radio buttons, uninstaller.nsi:1034-1036), so un.preFinish no
+longer makes Field 4 taller (:1006-1016, which existed for the checkbox's
+label) and un.ShowFinish styles Fields 4 and 5 only under the reboot flag.
+scripts/try-checks.py pings fails if the survey's URL, label, variable or
+the Edge launch come back.
+---
+diff --git a/browser/installer/windows/nsis/uninstaller.nsi b/browser/installer/windows/nsis/uninstaller.nsi
+index 4fd3f3a..d6c96d0 100644
+--- a/browser/installer/windows/nsis/uninstaller.nsi
++++ b/browser/installer/windows/nsis/uninstaller.nsi
+@@ -45,7 +45,6 @@ ManifestDPIAware true
+ 
+ Var TmpVal
+ Var MaintCertKey
+-Var ShouldOpenSurvey
+ Var ShouldSendPing
+ Var InstalledVersion
+ Var InstalledBuildID
+@@ -150,8 +149,6 @@ OutFile "helper.exe"
+ !endif
+ ShowUnInstDetails nevershow
+ 
+-!define URLUninstallSurvey "https://qsurvey.mozilla.com/s3/FF-Desktop-Post-Uninstall?channel=${UpdateChannel}&version=${AppVersion}&osversion="
+-
+ ; Support for the profile refresh feature
+ !define URLProfileRefreshHelp "https://support.mozilla.org/kb/refresh-firefox-reset-add-ons-and-settings"
+ 
+@@ -199,10 +196,7 @@ UninstPage custom un.preConfirm
+ !insertmacro MUI_UNPAGE_INSTFILES
+ 
+ ; Finish Page
+-!define MUI_FINISHPAGE_SHOWREADME
+-!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+-!define MUI_FINISHPAGE_SHOWREADME_TEXT $(UN_SURVEY_CHECKBOX_LABEL)
+-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION un.Survey
++; Glyph: no "Tell Mozilla why you uninstalled" survey checkbox.
+ !define MUI_PAGE_CUSTOMFUNCTION_PRE un.preFinish
+ !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.showFinish
+ !insertmacro MUI_UNPAGE_FINISH
+@@ -213,15 +207,6 @@ ChangeUI IDD_VERIFY "${NSISDIR}\Contrib\UIs\default.exe"
+ ################################################################################
+ # Helper Functions
+ 
+-Function un.Survey
+-  ; We can't actually call ExecInExplorer here because it's going to have to
+-  ; make some marshalled COM calls and those are not allowed from within a
+-  ; synchronous message handler (where we currently are); we'll be thrown
+-  ; RPC_E_CANTCALLOUT_ININPUTSYNCCALL if we try. So all we can do is record
+-  ; that we need to make the call later, which we'll do from un.onGUIEnd.
+-  StrCpy $ShouldOpenSurvey "1"
+-FunctionEnd
+-
+ ; This function is used to uninstall the maintenance service if the
+ ; application currently being uninstalled is the last application to use the
+ ; maintenance service.
+@@ -993,16 +978,7 @@ Function un.onUninstSuccess
+ FunctionEnd
+ 
+ Function un.preFinish
+-  ; Need to give the survey (readme) checkbox a few extra DU's of height
+-  ; to accommodate a potentially multi-line label. If the reboot flag is set,
+-  ; then we're not showing the survey checkbox and Field 4 is the "reboot now"
+-  ; radio button; setting it to go from 90 to 120 (instead of 90 to 100) would
+-  ; cover up Field 5 which is "reboot later", running from 110 to 120. For
+-  ; whatever reason child windows get created at the bottom of the z-order, so
+-  ; 4 overlaps 5.
+-  ${IfNot} ${RebootFlag}
+-    WriteINIStr "$PLUGINSDIR\ioSpecial.ini" "Field 4" Bottom "120"
+-  ${EndIf}
++  ; Glyph: no survey checkbox, so no Field 4 to make taller.
+ 
+   ; We don't want the header bitmap showing on the finish page.
+   GetDlgItem $0 $HWNDPARENT 1046
+@@ -1020,16 +996,15 @@ Function un.ShowFinish
+   ; scaling if the display is scaled at anything above 100%.
+   ${un.ChangeMUISidebarImage} "$PLUGINSDIR\modern-wizard.bmp"
+ 
+-  ; Either Fields 4 and 5 are the reboot option radio buttons, or Field 4 is
+-  ; the survey checkbox and Field 5 doesn't exist. Either way, we need to
+-  ; clear the theme from them before we can set their background colors.
+-  ReadINIStr $0 "$PLUGINSDIR\ioSpecial.ini" "Field 4" "HWND"
+-  System::Call 'uxtheme::SetWindowTheme(i $0, w " ", w " ")'
+-  SetCtlColors $0 SYSCLR:WINDOWTEXT SYSCLR:WINDOW
++  ; Fields 4 and 5 are the reboot option radio buttons, shown only when a
++  ; reboot is needed (Glyph: there is no survey checkbox). We need to clear
++  ; the theme from them before we can set their background colors.
++  ${If} ${RebootFlag}
++    ReadINIStr $0 "$PLUGINSDIR\ioSpecial.ini" "Field 4" "HWND"
++    System::Call 'uxtheme::SetWindowTheme(i $0, w " ", w " ")'
++    SetCtlColors $0 SYSCLR:WINDOWTEXT SYSCLR:WINDOW
+ 
+-  ClearErrors
+-  ReadINIStr $0 "$PLUGINSDIR\ioSpecial.ini" "Field 5" "HWND"
+-  ${IfNot} ${Errors}
++    ReadINIStr $0 "$PLUGINSDIR\ioSpecial.ini" "Field 5" "HWND"
+     System::Call 'uxtheme::SetWindowTheme(i $0, w " ", w " ")'
+     SetCtlColors $0 SYSCLR:WINDOWTEXT SYSCLR:WINDOW
+   ${EndIf}
+@@ -1055,7 +1030,6 @@ Function un.onInit
+   System::Call 'kernel32::SetDllDirectoryW(w "")'
+ 
+   StrCpy $LANGUAGE 0
+-  StrCpy $ShouldOpenSurvey "0"
+ 
+   ${un.UninstallUnOnInitCommon}
+ 
+@@ -1109,29 +1083,6 @@ FunctionEnd
+ Function un.onGUIEnd
+   ${un.OnEndCommon}
+ 
+-  ${If} $ShouldOpenSurvey == "1"
+-    ; Though these values are sometimes incorrect due to bug 444664 it happens
+-    ; so rarely it isn't worth working around it by reading the registry values.
+-    ${WinVerGetMajor} $0
+-    ${WinVerGetMinor} $1
+-    ${WinVerGetBuild} $2
+-    ${WinVerGetServicePackLevel} $3
+-    StrCpy $R1 "${URLUninstallSurvey}$0.$1.$2.$3"
+-
+-    ; We can't just open the URL normally because we are most likely running
+-    ; elevated without an unelevated process to redirect through, and we're
+-    ; not going to go around starting elevated web browsers. But to start an
+-    ; unelevated process directly from here we need a pretty nasty hack; see
+-    ; the ExecInExplorer plugin code itself for the details.
+-    ; If we were the default browser and we've now been uninstalled, we need
+-    ; to take steps to make sure the user doesn't see an "open with" dialog;
+-    ; they're helping us out by answering this survey, they don't need more
+-    ; friction.
+-    ; Windows 10 always seems to just clear the default browser, so for it
+-    ; we'll manually invoke Edge using Edge's custom URI scheme.
+-    ExecInExplorer::Exec "microsoft-edge:$R1"
+-  ${EndIf}
+-
+   ; Finally send the ping, there's no GUI to freeze in case it is slow.
+   ${If} $ShouldSendPing == "1"
+     Call un.SendUninstallPing
+diff --git a/browser/locales/en-US/installer/custom.properties b/browser/locales/en-US/installer/custom.properties
+index 8c33192..c4b3e69 100644
+--- a/browser/locales/en-US/installer/custom.properties
++++ b/browser/locales/en-US/installer/custom.properties
+@@ -73,8 +73,6 @@ STATUS_INSTALL_APP=Installing $BrandShortName…
+ STATUS_UNINSTALL_MAIN=Uninstalling $BrandShortName…
+ STATUS_CLEANUP=A Little Housekeeping…
+ 
+-UN_SURVEY_CHECKBOX_LABEL=Tell Mozilla why you uninstalled $BrandShortName
+-
+ # _DESC strings support approximately 65 characters per line.
+ # One line
+ OPTIONS_SUMMARY=Choose the type of setup you prefer, then click Next.

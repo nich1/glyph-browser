@@ -1,0 +1,108 @@
+Glyph: the Windows installer and uninstaller send no telemetry pings.
+
+The full installer sends Mozilla an install ping: a silent install calls
+SendPingIfApplicable at the end of its install section
+(browser/installer/windows/nsis/installer.nsi:860-863), the GUI installer
+calls it from .onGUIEnd (installer.nsi:1814-1817), and it calls
+SendTelemetryPing (installer.nsi:1034-1043), which POSTs the ping with
+nsJSON::Set /http (telemetry.nsh:48-53) to TELEMETRY_BASE_URL,
+https://incoming.telemetry.mozilla.org/submit (defines.nsi.in:152).
+
+The uninstaller POSTs an uninstall ping the browser left on disk with
+HttpPostFile::Post to the same base URL (uninstaller.nsi:330-402, called from
+un.onUninstSuccess at :1002 for silent uninstalls and from un.onGUIEnd at
+:1148).
+
+SendTelemetryPing now only drops the callback address its callers push, and
+un.SendUninstallPing only deletes the ping files. TELEMETRY_BASE_URL is gone,
+with the two places that built a URL from it and the test assertion on that
+URL (test_telemetry.nsh), so nothing in the installer can name the endpoint.
+scripts/try-checks.py checks that no installer source still contains
+nsJSON::Set /http, HttpPostFile::Post or TELEMETRY_BASE_URL.
+---
+diff --git a/browser/installer/windows/nsis/defines.nsi.in b/browser/installer/windows/nsis/defines.nsi.in
+index 54c5d79..8cf60fa 100644
+--- a/browser/installer/windows/nsis/defines.nsi.in
++++ b/browser/installer/windows/nsis/defines.nsi.in
+@@ -149,7 +149,8 @@ VIAddVersionKey "ProductVersion"  "${AppVersion}"
+ !define APPROXIMATE_REQUIRED_SPACE_MB "145"
+ 
+ # Constants for parts of the telemetry submission URL
+-!define TELEMETRY_BASE_URL https://incoming.telemetry.mozilla.org/submit
++# Glyph: no submission URL. The installer and uninstaller send no pings
++# (telemetry.nsh SendTelemetryPing, uninstaller.nsi un.SendUninstallPing).
+ !define TELEMETRY_NAMESPACE firefox-installer
+ !define TELEMETRY_INSTALL_PING_VERSION 1
+ !define TELEMETRY_INSTALL_PING_DOCTYPE install
+diff --git a/browser/installer/windows/nsis/telemetry.nsh b/browser/installer/windows/nsis/telemetry.nsh
+index 8447321..ddc32ba 100644
+--- a/browser/installer/windows/nsis/telemetry.nsh
++++ b/browser/installer/windows/nsis/telemetry.nsh
+@@ -46,11 +46,10 @@ FunctionEnd
+ ; not used. It also isn't directly tested, since it sends the HTTP request;
+ ; prefer putting logic into a Prepare...Ping function.
+ Function SendTelemetryPing
+-  Call PrepareTelemetryPing
+-
+-  ; Send the ping request. This call will block until a response is received,
+-  ; but we shouldn't have any windows still open, so we won't jank anything.
+-  nsJSON::Set /http ping
++  ; Glyph: send nothing. Only drop the callback address the caller pushed,
++  ; keeping $0 and the stack as they were.
++  Exch $0
++  Pop $0
+ FunctionEnd
+ 
+ ; Fills in the telemetry ping with baseline values common to the full and stub
+@@ -63,9 +62,8 @@ Function PrepareTelemetryPing
+   Exch $0 ; save $0 on the stack while we're at it
+ 
+   ; Configure the HTTP request for the ping
++  ; Glyph: no "Url": there is no submission URL (defines.nsi.in).
+   nsJSON::Set /tree ping /value "{}"
+-  nsJSON::Set /tree ping "Url" /value \
+-    '"${TELEMETRY_BASE_URL}/${TELEMETRY_NAMESPACE}/${TELEMETRY_INSTALL_PING_DOCTYPE}/${TELEMETRY_INSTALL_PING_VERSION}/$0"'
+   nsJSON::Set /tree ping "Verb" /value '"POST"'
+   nsJSON::Set /tree ping "DataType" /value '"JSON"'
+   ; If the user has a proxy set, use it. (The default is to bypass proxies.)
+diff --git a/browser/installer/windows/nsis/test_telemetry.nsh b/browser/installer/windows/nsis/test_telemetry.nsh
+index 9ec8228..bec683a 100644
+--- a/browser/installer/windows/nsis/test_telemetry.nsh
++++ b/browser/installer/windows/nsis/test_telemetry.nsh
+@@ -71,10 +71,6 @@ Function TestCommonPingHttpDetails
+ 
+   !insertmacro MakeTelemetryPing FakePingInfo
+ 
+-  nsJSON::Get /tree ping "Url" /end
+-  Pop $0
+-  ${AssertEqual} 0 "${TELEMETRY_BASE_URL}/${TELEMETRY_NAMESPACE}/${TELEMETRY_INSTALL_PING_DOCTYPE}/${TELEMETRY_INSTALL_PING_VERSION}/THIS_IS_A_UNIQUE_ID_FOR_TESTING"
+-
+   nsJSON::Get /tree ping "Verb" /end
+   Pop $0
+   ${AssertEqual} 0 "POST"
+diff --git a/browser/installer/windows/nsis/uninstaller.nsi b/browser/installer/windows/nsis/uninstaller.nsi
+index 92b6413..4fd3f3a 100644
+--- a/browser/installer/windows/nsis/uninstaller.nsi
++++ b/browser/installer/windows/nsis/uninstaller.nsi
+@@ -363,20 +363,7 @@ Function un.SendUninstallPing
+   StrCpy $6 "$2\$1"
+ 
+   ${IfNot} ${Errors}
+-    ; Copy the ping ID, starting after $AppUserModelID_, ending 5 from the end to remove .json
+-    StrCpy $5 $1 -5 $4
+-
+-    ; Build the full submission URL from the ID
+-    ; https://docs.telemetry.mozilla.org/concepts/pipeline/http_edge_spec.html#special-handling-for-firefox-desktop-telemetry
+-    ; It's possible for the path components to disagree with the contents of the ping,
+-    ; but this should be rare, and shouldn't affect the collection.
+-    StrCpy $5 "${TELEMETRY_BASE_URL}/${TELEMETRY_UNINSTALL_PING_NAMESPACE}/$5/${TELEMETRY_UNINSTALL_PING_DOCTYPE}/${AppName}/$InstalledVersion/${UpdateChannel}/$InstalledBuildID?v=4"
+-
+-    HttpPostFile::Post $6 "Content-Type: application/json$\r$\n" $5
+-    ; Pop the result. This could indicate an error if it's something other than
+-    ; "success", but we don't have any recovery path here anyway.
+-    Pop $5
+-
++    ; Glyph: send nothing; only delete the ping files this install left.
+     ${Do}
+       Delete $6
+ 

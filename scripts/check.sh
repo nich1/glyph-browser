@@ -75,8 +75,11 @@ PY
 
 # 2. Shell scripts have valid syntax.
 check_scripts() {
-  local name="bash -n on scripts/*.sh" bad=() f err
-  for f in scripts/*.sh; do
+  local name="bash -n on scripts/*.sh and scripts/*/*.sh" bad=() f err
+  shopt -s nullglob
+  local files=(scripts/*.sh scripts/*/*.sh)
+  shopt -u nullglob
+  for f in "${files[@]}"; do
     if ! err="$(bash -n "$f" 2>&1)"; then
       bad+=("$f: ${err%%$'\n'*}")
     fi
@@ -202,10 +205,38 @@ check_map() {
     fail "$name" "docs/map.md is missing"
     return
   fi
-  local bad=() row path top
+  local bad=() row path top desc cell cells=() all_files
+  # Every file and folder git would commit, for the name check below.
+  all_files="$(repo_files | tr '\0' '\n' | awk -F/ '{p=""; for (i=1;i<=NF;i++) {p=(i==1?$i:p"/"$i); print p}}' | sort -u)"
   while IFS= read -r row; do
-    path="$(sed -nE 's/^\| `([^`]+)`.*/\1/p' <<<"$row")"
-    [[ -z "$path" ]] && continue
+    [[ "$row" =~ ^[[:space:]]*\| ]] || continue
+    # Split the row into trimmed cells; the map has no escaped pipes.
+    cells=()
+    while IFS= read -r cell; do
+      cell="${cell#"${cell%%[![:space:]]*}"}"; cell="${cell%"${cell##*[![:space:]]}"}"
+      cells+=("$cell")
+    done < <(tr '|' '\n' <<<"$row")
+    # Drop the empty cells before the first pipe and after the last.
+    [[ -z "${cells[0]-}" ]] && cells=("${cells[@]:1}")
+    ((${#cells[@]})) && [[ -z "${cells[-1]}" ]] && unset 'cells[-1]'
+    [[ "${cells[0]-}" =~ ^\`([^\`]+)\`$ ]] || continue
+    path="${BASH_REMATCH[1]}"
+    if ((${#cells[@]} != 3)); then
+      bad+=("$path: row has ${#cells[@]} cells, expected 3 (path, what it holds, status)")
+      continue
+    fi
+    # A row lists a folder's entry points, not its files (docs/map.md says why).
+    desc="${cells[1]}"
+    if ((${#desc} > 300)); then
+      bad+=("$path: row description is ${#desc} characters, over 300 (describe the folder and its entry points, not each file)")
+    fi
+    # Every file name the description names in backticks exists somewhere.
+    local name_ re_
+    while IFS= read -r name_; do
+      [[ "$name_" =~ [.] && ! "$name_" =~ [[:space:]\<\>*] ]] || continue
+      re_="(^|/)${name_//./\\.}/?$"
+      grep -qE "$re_" <<<"$all_files" || bad+=("$path: row names \`$name_\`, which is not in the repository")
+    done < <(grep -oE '`[^`]+`' <<<"$desc" | tr -d '`')
     if [[ ! -e "$path" ]] && ! grep -qiE '\|[[:space:]]*planned[^|]*\|[[:space:]]*$' <<<"$row"; then
       bad+=("$path: listed in docs/map.md but does not exist (mark the row planned?)")
     fi
@@ -218,6 +249,182 @@ check_map() {
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
+# 9. The build workflows (and preflight.yml, if present) agree on what every
+#    one of them must get right: they went out of step once, and main's builds
+#    were cancelled on two platforms after Linux had been fixed.
+#    - pull_request and push (whichever the file has) ignore the same paths,
+#      the list in build-linux.yml (or the first file, without it);
+#    - concurrency cancels only pull-request runs, so builds on main finish;
+#    - every actions/checkout sets persist-credentials: false.
+check_build_workflows() {
+  local name="build workflows agree on paths-ignore, cancel-in-progress, persist-credentials"
+  shopt -s nullglob
+  local files=(.github/workflows/build-*.yml .github/workflows/build-*.yaml .github/workflows/preflight.y*ml)
+  shopt -u nullglob
+  if ((${#files[@]} == 0)); then
+    pass "$name (no build workflows)"
+    return
+  fi
+  if [[ -z "$python" ]] || ! "$python" -c 'import yaml' > /dev/null 2>&1; then
+    skip "$name: needs python with PyYAML"
+    return
+  fi
+  local out
+  if out="$("$python" - "${files[@]}" 2>&1 <<'PY'
+import sys, yaml
+
+WANT_CANCEL = "${{ github.event_name == 'pull_request' }}"
+bad = []
+docs = {}
+for path in sys.argv[1:]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            docs[path] = yaml.safe_load(f) or {}
+    except Exception as e:
+        bad.append(f"{path}: does not parse: {str(e).splitlines()[0]}")
+
+def triggers(doc):
+    # YAML 1.1 reads a bare `on` key as the boolean true.
+    on = doc.get("on", doc.get(True))
+    if isinstance(on, str):
+        on = {on: None}
+    elif isinstance(on, list):
+        on = {name: None for name in on}
+    return on if isinstance(on, dict) else {}
+
+ref_path = next((p for p in docs if p.endswith("/build-linux.yml")), next(iter(docs), None))
+ref = None
+if ref_path:
+    pr = triggers(docs[ref_path]).get("pull_request") or {}
+    ref = pr.get("paths-ignore") if isinstance(pr, dict) else None
+    if not isinstance(ref, list):
+        bad.append(f"{ref_path}: pull_request has no paths-ignore list to compare the others with")
+        ref = None
+
+for path, doc in docs.items():
+    on = triggers(doc)
+    for event in ("pull_request", "push"):
+        if event not in on:
+            continue
+        cfg = on[event] if isinstance(on[event], dict) else {}
+        ignore = cfg.get("paths-ignore")
+        if not isinstance(ignore, list):
+            bad.append(f"{path}: on.{event} has no paths-ignore list")
+        elif ref is not None and ignore != ref:
+            bad.append(f"{path}: on.{event}.paths-ignore is {ignore}, {ref_path} has {ref}")
+
+    blocks = [("concurrency", doc.get("concurrency"))]
+    for job_id, job in (doc.get("jobs") or {}).items():
+        if isinstance(job, dict) and "concurrency" in job:
+            blocks.append((f"jobs.{job_id}.concurrency", job["concurrency"]))
+    if doc.get("concurrency") is None:
+        bad.append(f"{path}: no top-level concurrency block")
+    for where, block in blocks:
+        if block is None:
+            continue
+        value = block.get("cancel-in-progress") if isinstance(block, dict) else None
+        if " ".join(str(value).split()) != WANT_CANCEL:
+            bad.append(f"{path}: {where}.cancel-in-progress is {value!r}, want {WANT_CANCEL}")
+
+    for job_id, job in (doc.get("jobs") or {}).items():
+        for i, step in enumerate((job or {}).get("steps") or []):
+            uses = str((step or {}).get("uses", ""))
+            if uses.split("@")[0] != "actions/checkout":
+                continue
+            persist = ((step.get("with") or {}).get("persist-credentials"))
+            if persist is not False and str(persist).strip().lower() != "false":
+                label = step.get("name") or uses
+                bad.append(f"{path}: jobs.{job_id} step {i + 1} ({label}) lacks persist-credentials: false")
+
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+PY
+)"; then
+    pass "$name (${#files[@]} files)"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
+# 10. Scripts are executable in the git index, so they run on a fresh checkout
+#     on Linux and macOS: every scripts/**/*.sh and every tracked file that
+#     starts with #!. Git on Windows does not track the bit from the disk; set
+#     it with: git update-index --chmod=+x <file>
+check_exec_bits() {
+  local name="scripts and #! files are mode 100755 in git" bad=() mode path first entry
+  while IFS= read -r -d '' entry; do
+    mode="${entry%% *}"
+    path="${entry#*$'\t'}"
+    [[ "$mode" == 100644 ]] || continue
+    first=""
+    if [[ "$path" == scripts/*.sh ]]; then
+      bad+=("$path: is $mode; run git update-index --chmod=+x $path")
+    elif [[ -f "$path" ]] && IFS= read -r -n 2 first < "$path" 2>/dev/null && [[ "$first" == '#!' ]]; then
+      bad+=("$path: starts with #! but is $mode; run git update-index --chmod=+x $path")
+    fi
+  done < <(git ls-files -s -z)
+  if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
+}
+
+# 11. The factory ledger is well formed, and every pattern that came back twice
+#     names a process fix (docs/ledger.md, "The rule"). The selftest first
+#     proves the check still rejects each kind of bad ledger it once missed.
+check_ledger() {
+  local name="docs/ledger.md is well formed and repeats have a process fix"
+  if [[ -z "$python" ]]; then
+    skip "$name"
+    return
+  fi
+  local out
+  if out="$("$python" scripts/ledger.py selftest 2>&1 && "$python" scripts/ledger.py check 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
+# 12. The upstream trial's checks (scripts/try-checks.py) still reject every
+#     kind of bad input they should, on small trees they build themselves, and
+#     settings/glyph.cfg is in the one form they can read.
+check_try_checks() {
+  local name="scripts/try-checks.py selftest"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  local out
+  if out="$("$python" -I scripts/try-checks.py selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
+# 13. scripts/winversion.py, which renames the installer self-extractor's
+#     version strings, still reads both length units Windows resource
+#     compilers write and refuses each kind of unexpected file.
+check_winversion() {
+  local name="scripts/winversion.py selftest"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  local out
+  if out="$("$python" -I scripts/winversion.py selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 check_workflows
 check_scripts
 check_version
@@ -226,6 +433,11 @@ check_json
 check_lf
 check_attribution
 check_map
+check_build_workflows
+check_exec_bits
+check_ledger
+check_try_checks
+check_winversion
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"

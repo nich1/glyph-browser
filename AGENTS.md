@@ -31,13 +31,14 @@ The roles in `.claude/agents/` and the procedures in
 your tool does not load them, read your role's file before starting, and the
 procedure for the step you are on: `task` to take an issue, `verify` before a
 pull request, `open-pr` to open one, `handoff` when you stop part way,
-`papercut` when something gets in your way.
+`papercut` when something gets in your way, and `merge` for a session the
+owner has allowed to merge.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `scripts/check.sh` | The one verification command: workflows, scripts, `version`, the key's fingerprint, settings JSON, line endings, attribution, the map. Seconds; CI runs it on every pull request |
+| `scripts/check.sh` | The one verification command: workflows, scripts, `version`, the key's fingerprint, settings JSON, line endings, attribution, the map, the factory ledger. Seconds; CI runs it on every pull request |
 | `scripts/fetch.sh` | Downloads and verifies the pinned Firefox source into `firefox-src/`. Needs `curl`, `gpg`, `tar` and several GB of disk |
 | `gh issue list`, `gh issue view <n> --comments` | The backlog, and one issue with its resume notes |
 | `gh pr create`, `gh pr checks --watch` | Open a pull request, wait for its checks |
@@ -64,6 +65,14 @@ policy name you use is checked against the Firefox source at the version in
 after `scripts/fetch.sh`). Never write one from memory. Cite where you found
 it in the pull request.
 
+**Claims about Firefox's behaviour.** A comment or doc that says what Firefox
+does (when something is logged, applied or skipped) cites the lines, and you
+have read the conditions around them first: the guarding `if`, the
+preference that gates it, any flag that resets. Write what the code does
+under those conditions, not what a name or a single line suggests. A claim
+about one of Firefox's data files (a Remote Settings dump, a JSON list) is
+checked against every entry in it, not a filtered view.
+
 **Zero telemetry.** No new network connection, of any kind, unless a line in
 `docs/DECISIONS.md` ("Background connections") allows it. If unsure, stop and
 ask.
@@ -81,7 +90,9 @@ it: a command and its output. Say what was not run. Never call an unverified
 change working.
 
 **Merging.** Never push to `main`, merge, force-push or enable auto-merge
-unless the owner says to. Your work ends at a pull request.
+unless the owner says to. Your work ends at a pull request. A session the
+owner allows to merge follows the `merge` skill, which records the pull
+request's problems in `docs/ledger.md` first.
 
 ## When something goes wrong
 
@@ -92,3 +103,7 @@ rule): file a `papercut` issue. Do not work around it quietly.
 it fits. From strongest to weakest: a check in `scripts/check.sh` or CI, a
 script, a step in a skill, a line in an agent's role, a rule in this file.
 A rule here is the last resort.
+
+**The same kind of problem comes back:** `docs/ledger.md` records every
+problem found after a change was called done. A pattern seen twice gets a
+process fix on that ladder; `scripts/check.sh` enforces it.
