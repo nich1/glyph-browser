@@ -94,7 +94,10 @@ Fairness:
   profile (`toolkit/components/telemetry/app/TelemetryReportingPolicy.sys.mjs`,
   `_shouldNotifyDataReportingPolicy` and `_shouldShowTOU`). Glyph shows
   neither anyway: `glyph.cfg` locks
-  `datareporting.policy.dataSubmissionEnabled` to false. No other setting
+  `datareporting.policy.dataSubmissionEnabled` to false, which the notice
+  checks (`TelemetryReportingPolicy.sys.mjs:866`), and Glyph is not built as
+  `MOZILLA_OFFICIAL`, so `termsofuse.bypassNotification` already defaults to
+  true (`browser/app/profile/firefox.js:1989-1993`). No other setting
   of any browser is changed.
 
 A URL on the command line takes the place of the first-run welcome page in

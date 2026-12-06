@@ -578,7 +578,10 @@ class Win32:
 # or terms-of-use dialog on a new profile (TelemetryReportingPolicy.sys.mjs,
 # _shouldNotifyDataReportingPolicy and _shouldShowTOU), which would load a
 # page from the internet in the middle of a measurement. Glyph shows neither:
-# its glyph.cfg locks datareporting.policy.dataSubmissionEnabled off.
+# its glyph.cfg locks datareporting.policy.dataSubmissionEnabled off, which the
+# notice checks (TelemetryReportingPolicy.sys.mjs:866), and it is not built as
+# MOZILLA_OFFICIAL, so termsofuse.bypassNotification defaults to true
+# (firefox.js:1989-1993).
 USER_JS = (
     'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);\n'
     'user_pref("termsofuse.bypassNotification", true);\n'
@@ -927,7 +930,9 @@ def selftest():
             got = results.wait("tok", 5)
             expect(got is not None and got[1] == {"score": 3}, f"report received: {got}")
             expect(results.wait("other", 0.2) is None, "unknown token times out")
-            expect(results.wait("other", 30, alive=lambda: False) is None, "dead browser stops the wait")
+            started = time.monotonic()
+            expect(results.wait("other", 30, alive=lambda: False) is None
+                   and time.monotonic() - started < 5, "dead browser stops the wait")
         finally:
             server.shutdown()
             server.server_close()
