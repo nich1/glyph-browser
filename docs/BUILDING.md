@@ -1,7 +1,7 @@
 # Building Glyph
 
 How a Glyph build is made, on CI and on your own machine, as the repository
-stands today. Linux x64 is the only platform `main` builds. For now the result
+stands today. `main` builds Linux x64 and Windows x64. For now the result
 is Firefox 161.0.1 with Mozilla's unofficial branding and Glyph's settings;
 Glyph's own branding and patches come in milestone M1 (`docs/PLAN.md`).
 
@@ -13,11 +13,13 @@ Glyph's own branding and patches come in milestone M1 (`docs/PLAN.md`).
 | 2. Apply | `bash scripts/apply.sh` | Applies every `patches/**/*.patch` with `git apply -p1`, in byte-wise sorted path order. Installs `settings/glyph.cfg` and `settings/policies.json` (each only if present) through a generated `firefox-src/glyph/moz.build`, a `DIRS += ["glyph"]` block appended to `firefox-src/moz.build`, and a short block of entries in `browser/installer/package-manifest.in` |
 | 3. Toolchains | `./mach --no-interactive bootstrap --application-choice browser` | Mozilla's pinned clang, sysroot, cbindgen, node, sccache and so on, into `~/.mozbuild` |
 | 4. Build | `MOZCONFIG=<abs path>/build/mozconfig ./mach build` | Compiles with the options in `build/mozconfig` into `firefox-src/obj-glyph/` |
-| 5. Package | `MOZCONFIG=<abs path>/build/mozconfig ./mach package` | Writes `obj-glyph/dist/firefox-*.tar.*` |
-| 6. Check | `python3 ../scripts/check-package.py obj-glyph/dist/firefox-*.tar.* --run` | Confirms `glyph.cfg`, `defaults/pref/glyph-autoconfig.js` (inside `omni.ja`) and `distribution/policies.json` are in the package, then starts the browser headless and reads back every `lockPref` and policy |
+| 5. Package | `MOZCONFIG=<abs path>/build/mozconfig ./mach package` | Writes `obj-glyph/dist/glyph-*.tar.*` (top folder `glyph/`, executable `glyph`) |
+| 6. Check | `python3 ../scripts/check-package.py obj-glyph/dist/glyph-*.tar.* --run` | Confirms `glyph.cfg`, `defaults/pref/glyph-autoconfig.js` (inside `omni.ja`) and `distribution/policies.json` are in the package, then starts the browser headless and reads back every `lockPref` and policy |
 
-Steps 3 to 6 run inside `firefox-src/`. There are no patches on `main` yet,
-so step 2 currently only installs the settings.
+Steps 3 to 6 run inside `firefox-src/`. Step 2 first applies the patches in
+`patches/branding/` (Glyph's names) and then `patches/privacy/` (telemetry
+and other pings off); the header of `scripts/apply.sh` lists everything else
+it does, such as the branding, the extensions and the Windows app manifest.
 
 `build/mozconfig` in brief: release, optimised, no debug build, **no debug
 symbols**, no tests, no crash reporter, no updater, sccache as the compiler
@@ -54,8 +56,8 @@ cd firefox-src
 export MOZCONFIG="$(cd .. && pwd)/build/mozconfig"
 ./mach build
 ./mach package
-python3 ../scripts/check-package.py obj-glyph/dist/firefox-*.tar.* --run
-./obj-glyph/dist/bin/firefox
+python3 ../scripts/check-package.py obj-glyph/dist/glyph-*.tar.* --run
+./obj-glyph/dist/bin/glyph
 ```
 
 Notes:
@@ -76,14 +78,30 @@ Notes:
 
 ## Windows and macOS
 
-Not on `main` yet. Two open pull requests, both still being tried on CI:
+**Windows x64** is cross-compiled on `ubuntu-24.04`
+(`--target=x86_64-pc-windows-msvc`, `--enable-bootstrap`) by
+`.github/workflows/build-windows.yml` with `build/mozconfig.win64`. `./mach
+package` writes two files into `obj-glyph-win64/dist/`, each uploaded as its
+own artifact:
 
-| Pull request | Approach | Adds |
+| Artifact | File | What it is |
 |---|---|---|
-| #2, Windows x64 | Cross-compile on `ubuntu-24.04` (`--target=x86_64-pc-windows-msvc`, `--enable-bootstrap`) | `build/mozconfig.win64`, `.github/workflows/build-windows.yml`, a zip artifact |
-| #4, macOS | Native build on a `macos-15` Apple Silicon runner (`--target=aarch64-apple-darwin`) | `build/mozconfig.macos`, `.github/workflows/build-macos.yml`, a `.dmg` artifact |
+| `glyph-windows-x64` | `glyph-<version>.en-US.win64.zip` | The browser in a `glyph/` folder; run `glyph\glyph.exe` from anywhere |
+| `glyph-windows-x64-installer` | `glyph-<version>.en-US.win64.installer.exe` | The full installer: installs into `C:\Program Files\Glyph` with a Start menu entry and an uninstaller (Settings > Apps). `/S` installs silently. Unsigned: code signing is not set up yet |
+| `glyph-windows-x64-settings` | `settings/`, `extensions/extensions.json` | The settings the build was made from, which `test-windows.yml` compares the package with |
 
-Until one of them merges, this guide covers Linux only.
+The installer comes from the same `./mach package`: on a Windows target it
+builds `setup.exe` with NSIS (`makensis`, which configure bootstraps) and packs
+it with the zip's files behind a 7-Zip self-extractor
+(`toolkit/mozapps/installer/windows/nsis/makensis.mk`). The build's smoke test
+checks both without running them (`scripts/check-package.py`,
+`scripts/ci/check-installer.py`); `test-windows.yml` runs them on Windows (see
+"Windows at runtime" below).
+
+**macOS** is not on `main` yet: pull request #4 builds natively on a
+`macos-15` Apple Silicon runner (`--target=aarch64-apple-darwin`) with
+`build/mozconfig.macos` and `.github/workflows/build-macos.yml`, producing a
+`.dmg` artifact.
 
 ## How CI builds
 
@@ -101,7 +119,7 @@ timeout, on pull requests, on pushes to `main`, and by hand
 4. Restore the compiler cache, `./mach build`, print sccache statistics, save
    the compiler cache, delete superseded entries, save the toolchain cache.
 5. `./mach package`.
-6. Smoke test: `firefox --version`, a headless screenshot of `about:blank`,
+6. Smoke test: `glyph --version`, a headless screenshot of `about:blank`,
    and `scripts/check-package.py ... --run`.
 7. On failure only, print memory diagnostics (`free`, `dmesg` OOM lines,
    `systemd-oomd` log).
@@ -145,12 +163,18 @@ compiler cache out of the repository's 10 GB allowance to save about 45 s.
 
 **Windows at runtime.** The Windows build is cross-compiled, so its own job
 can only inspect the zip. `.github/workflows/test-windows.yml` runs after each
-successful Windows build of `main` (or by hand with a run id): on a
+successful Windows build of `main`, or by hand with the run id of any Windows
+build of a branch here, a pull request's included (`gh workflow run
+test-windows.yml --ref <branch> -f run-id=<id>`; never a fork's): on a
 `windows-2025` runner it unpacks `glyph-windows-x64` and runs
-`scripts/check-package.py <unpacked>/firefox --run`, then the compatibility
-smoke test for information only.
+`scripts/check-package.py <unpacked>/glyph --run`, whose first start also
+checks that the profile is made in `%APPDATA%\Glyph\Glyph` and nothing in
+`%APPDATA%\Mozilla\Firefox`. It then runs the installer from
+`glyph-windows-x64-installer` silently (`/S`), checks the install folder,
+uninstall entry and Start menu shortcut, and runs the same check on the
+installed copy. Last, the compatibility smoke test, for information only.
 
-**Artifact:** `glyph-linux-x64`, the `firefox-*.tar.*` from `obj-glyph/dist/`,
+**Artifact:** `glyph-linux-x64`, the `glyph-*.tar.*` from `obj-glyph/dist/`,
 kept 7 days.
 
 **Measurements** in the job summary ("S1 measurements"): Firefox version;
@@ -168,7 +192,7 @@ run=$(gh run list --repo nich1/glyph-browser --workflow build-linux.yml \
   --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
 gh run view "$run" --repo nich1/glyph-browser   # check the commit it built
 gh run download "$run" --repo nich1/glyph-browser --name glyph-linux-x64 --dir glyph-build
-cd glyph-build && tar -xf firefox-*.tar.* && ./firefox/firefox
+cd glyph-build && tar -xf glyph-*.tar.* && ./glyph/glyph
 ```
 
 Artifacts expire after 7 days; if the latest green run is older, there is

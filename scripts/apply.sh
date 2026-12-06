@@ -17,6 +17,14 @@
 #    be made on a Mac (Assets.car, dsstore); while branding/glyph/ has none,
 #    Firefox's unofficial ones (browser/branding/unofficial/) are used.
 #
+#    Also writes the Windows app manifest for the executable name set in
+#    build/mozconfig (--with-app-name). config/create_rc.py embeds
+#    browser/app/<name>.exe.manifest in the executable; without one Windows
+#    treats glyph.exe as a legacy program (no visual styles, no DPI
+#    awareness, wrong OS compatibility). It is Firefox's firefox.exe.manifest
+#    with the assembly name and description changed to Glyph, so it follows
+#    Firefox's manifest on every release.
+#
 # 3. Installs settings/glyph.cfg and settings/policies.json, each only if it
 #    exists, so that `./mach package` ships them where Firefox reads them on
 #    Linux, Windows and macOS:
@@ -82,6 +90,13 @@ if [[ -d branding/glyph ]]; then
     branding+=("$f")
   done < <(find branding/glyph -type f -print0 | LC_ALL=C sort -z)
 fi
+# The executable name, from build/mozconfig's one --with-app-name line.
+mozconfig=build/mozconfig
+app_names="$(sed -n 's/^ac_add_options --with-app-name=\([A-Za-z0-9_-]*\)[[:space:]]*$/\1/p' "$mozconfig")"
+if [[ -z "$app_names" || "$app_names" == *$'\n'* ]]; then
+  die "expected one 'ac_add_options --with-app-name=<name>' line in $mozconfig."
+fi
+app_name="$app_names"
 # Mac-only branding files taken from Firefox's unofficial branding when
 # branding/glyph/ doesn't have them.
 mac_fallbacks=(Assets.car dsstore)
@@ -110,7 +125,7 @@ sha256() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi
 }
 fingerprint="$(
-  for f in scripts/apply.sh scripts/apply-fixups.py scripts/fetch-extensions.py            ${patches[@]+"${patches[@]}"} ${branding[@]+"${branding[@]}"}            ${settings[@]+"${settings[@]}"} ${pins[@]+"${pins[@]}"}; do
+  for f in scripts/apply.sh scripts/apply-fixups.py scripts/fetch-extensions.py "$mozconfig"            ${patches[@]+"${patches[@]}"} ${branding[@]+"${branding[@]}"}            ${settings[@]+"${settings[@]}"} ${pins[@]+"${pins[@]}"}; do
     printf '%s\n' "$f"
     sha256 < "$f"
   done | sha256 | cut -d' ' -f1
@@ -198,6 +213,34 @@ else
     fi
   done
   echo "Installed branding/glyph/ as browser/branding/glyph/ (${#branding[@]} files)"
+fi
+
+# Windows app manifest for the executable (see the header).
+if [[ "$app_name" != firefox ]]; then
+  stock="$src/browser/app/firefox.exe.manifest"
+  ours="$src/browser/app/$app_name.exe.manifest"
+  [[ -f "$stock" ]] || die "browser/app/firefox.exe.manifest is missing from the Firefox source: update the manifest step in scripts/apply.sh."
+  [[ ! -e "$ours" ]] || die "browser/app/$app_name.exe.manifest already exists in firefox-src/. Run scripts/fetch.sh for a clean tree."
+  # The two whole lines that name Firefox; scripts/try-checks.py reads these
+  # two assignments and checks each new Firefox release still has them.
+  exe_manifest_name='        name="Firefox"'
+  exe_manifest_description='<description>Firefox</description>'
+  awk -v a="$exe_manifest_name" -v b="$exe_manifest_description" '
+    $0 == a { sub(/Firefox/, "Glyph") }
+    $0 == b { sub(/Firefox/, "Glyph") }
+    { print }
+  ' "$stock" > "$ours"
+  # Each name is replaced exactly once, and no other "Firefox" is left.
+  for line in "${exe_manifest_name/Firefox/Glyph}" "${exe_manifest_description/Firefox/Glyph}"; do
+    count="$(grep -cxF "$line" "$ours" || true)"
+    if [[ "$count" != 1 ]] || grep -q Firefox "$ours"; then
+      rm -f "$ours"
+      die "browser/app/firefox.exe.manifest no longer has the lines scripts/apply.sh renames
+('$exe_manifest_name' and '$exe_manifest_description', once each, and no other Firefox).
+Firefox's app manifest changed: update the manifest step in scripts/apply.sh."
+    fi
+  done
+  echo "Wrote browser/app/$app_name.exe.manifest from firefox.exe.manifest"
 fi
 
 # --- 3. Settings --------------------------------------------------------------

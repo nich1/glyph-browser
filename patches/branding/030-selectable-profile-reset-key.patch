@@ -1,0 +1,27 @@
+Use the executable name in the migrator key for resetting a selectable profile.
+
+Refreshing ("Reset profile") a profile that belongs to a profile group starts
+the profile migrator with the key "firefox-selectable-profile", written out in
+toolkit/xre/nsAppRunner.cpp. The migrator registers itself under
+MOZ_APP_NAME + "-selectable-profile"
+(browser/components/migration/FirefoxSelectableProfileMigrator.sys.mjs:27-28),
+and MigrationUtils.startupMigration throws when no migrator has the key
+(browser/components/migration/MigrationUtils.sys.mjs:754-765). With the
+executable named glyph, the key must be "glyph-selectable-profile": this builds
+it from MOZ_APP_NAME, as the line below it does for ordinary profiles.
+---
+diff --git a/toolkit/xre/nsAppRunner.cpp b/toolkit/xre/nsAppRunner.cpp
+index acd570a..e1dc2e0 100644
+--- a/toolkit/xre/nsAppRunner.cpp
++++ b/toolkit/xre/nsAppRunner.cpp
+@@ -6403,7 +6403,9 @@ nsresult XREMain::XRE_mainRun() {
+             nsCString storeID;
+             gResetOldProfile->GetStoreID(storeID);
+             if (!storeID.IsVoid()) {
+-              aKey = "firefox-selectable-profile";
++              // Glyph: the migrator key follows the executable name, as
++              // FirefoxSelectableProfileMigrator.sys.mjs does.
++              aKey = MOZ_APP_NAME "-selectable-profile";
+               // In the case that Firefox is launched with --reset-profile,
+               // the storeID and path env variables won't be set, so we set
+               // them here if we are in a profile with a storeID.

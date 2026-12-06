@@ -82,6 +82,17 @@ jobs:
       - name: Apply Glyph patches and settings
         run: bash scripts/apply.sh
 
+      # The installer and uninstaller must not send Mozilla pings or open
+      # Mozilla's uninstall survey (patches/privacy/installer-no-telemetry-pings.patch,
+      # uninstaller-no-survey.patch). Checked here on
+      # the patched source, before the two-hour build, and again in the smoke
+      # test on the sources makensis compiled.
+      - name: Check the installer sources send no pings and open no survey
+        run: >-
+          python3 -I scripts/try-checks.py pings
+          firefox-src/browser/installer/windows
+          firefox-src/toolkit/mozapps/installer/windows
+
       - name: Turn off mach's own build telemetry
         run: |
           mkdir -p ~/.mozbuild
@@ -129,35 +140,61 @@ jobs:
           MOZCONFIG: ${{ github.workspace }}/build/mozconfig.win64
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
+          # On a Windows target, mach package writes the zip and then, from it,
+          # the full NSIS installer glyph-*.win64.installer.exe
+          # (toolkit/mozapps/installer/packager.mk, make-package; the installer
+          # target in toolkit/mozapps/installer/windows/nsis/makensis.mk).
           ./mach package
-          ls -l obj-glyph-win64/dist/firefox-*.win64.zip
+          ls -l obj-glyph-win64/dist/glyph-*.win64.zip obj-glyph-win64/dist/glyph-*.win64.installer.exe
 
-      # firefox.exe cannot run on this Linux host, so this only checks that
-      # the package holds a 64-bit Windows executable and Gecko's main library.
-      # Launching it is left to a Windows machine.
+      # glyph.exe cannot run on this Linux host, so this only checks that the
+      # package holds a 64-bit Windows executable and Gecko's main library, and
+      # that the installer holds the same files. test-windows.yml launches the
+      # zip's browser and runs the installer on Windows after builds of main.
       - name: Smoke test
         run: |
           set -euo pipefail
-          # mach package also writes firefox-*.win64.xpt_artifacts.zip beside the
+          # mach package also writes glyph-*.win64.xpt_artifacts.zip beside the
           # installable zip, so the pattern ends in .win64.zip.
-          zip=$(ls "$OBJDIR"/dist/firefox-*.win64.zip)
+          zip="$(scripts/ci/one-file.sh "$OBJDIR/dist/glyph-*.win64.zip")"
           echo "Package: $zip ($(du -h "$zip" | cut -f1))"
-          unzip -l "$zip" | grep -E ' firefox/(firefox\.exe|xul\.dll)$'
+          unzip -l "$zip" | grep -E ' glyph/(glyph\.exe|xul\.dll)$'
           check=$(mktemp -d)
-          unzip -q "$zip" firefox/firefox.exe firefox/xul.dll firefox/application.ini -d "$check"
-          file "$check/firefox/firefox.exe" "$check/firefox/xul.dll"
+          unzip -q "$zip" glyph/glyph.exe glyph/xul.dll glyph/application.ini -d "$check"
+          file "$check/glyph/glyph.exe" "$check/glyph/xul.dll"
           # grep reads a here-string, not a pipe: with pipefail, grep -q can
           # exit before the writer finishes and fail the step (SC2337).
-          grep -q 'PE32+ executable.*x86-64' <<<"$(file "$check/firefox/firefox.exe")"
-          grep -q 'PE32+ executable.*x86-64' <<<"$(file "$check/firefox/xul.dll")"
-          grep -E '^(Name|Version|BuildID)=' "$check/firefox/application.ini"
-          grep -qx "Version=$(tr -d '[:space:]' < version)" <<<"$(tr -d '\r' < "$check/firefox/application.ini")"
+          grep -q 'PE32+ executable.*x86-64' <<<"$(file "$check/glyph/glyph.exe")"
+          grep -q 'PE32+ executable.*x86-64' <<<"$(file "$check/glyph/xul.dll")"
+          # glyph.exe embeds Glyph's app manifest, the glyph.exe.manifest that
+          # scripts/apply.sh writes (config/create_rc.py embeds
+          # <binary>.manifest); a missing one would leave Windows without it.
+          if ! grep -aqF '<description>Glyph</description>' "$check/glyph/glyph.exe" \
+             || grep -aqF '<description>Firefox</description>' "$check/glyph/glyph.exe"; then
+            echo "glyph.exe does not embed Glyph's app manifest" >&2
+            exit 1
+          fi
+          grep -E '^(Name|Version|BuildID)=' "$check/glyph/application.ini"
+          grep -qx "Version=$(tr -d '[:space:]' < version)" <<<"$(tr -d '\r' < "$check/glyph/application.ini")"
 
           # Glyph's settings are in the package. The browser can't start on
           # this host, so this reads the files without launching it.
           full=$(mktemp -d)
           unzip -q "$zip" -d "$full"
-          python3 scripts/check-package.py "$full/firefox"
+          python3 scripts/check-package.py "$full/glyph"
+
+          # The installer: a Windows executable titled Glyph whose archive
+          # holds setup.exe and exactly the zip's files, without the programs
+          # Glyph's build turns off. 7zz is the 7-Zip that configure
+          # bootstrapped ("checking for 7z" in the configure log).
+          installer="$(scripts/ci/one-file.sh "$OBJDIR/dist/glyph-*.win64.installer.exe")"
+          file "$installer"
+          python3 scripts/ci/check-installer.py "$installer" "$zip" --7z "$HOME/.mozbuild/7zz/7zz"
+          # The NSIS sources makensis compiled setup.exe from
+          # (browser/installer/windows/Makefile.in, CONFIG_DIR = instgen).
+          # setup.exe holds the compiled script, which a text search cannot
+          # read reliably, so the staged sources are what is checked.
+          python3 -I scripts/try-checks.py pings "$OBJDIR/browser/installer/windows/instgen"
 
       - name: Failure diagnostics
         if: failure()
@@ -182,7 +219,8 @@ jobs:
             echo "| Bootstrap | $(( ${BOOTSTRAP_SECONDS:-0} / 60 )) min |"
             echo "| Configure (Windows toolchains) | $(( ${CONFIGURE_SECONDS:-0} / 60 )) min |"
             echo "| Build | $(( ${BUILD_SECONDS:-0} / 60 )) min |"
-            echo "| Package size | $(du -h "$OBJDIR"/dist/firefox-*.win64.zip 2>/dev/null | cut -f1) |"
+            echo "| Package size | $(du -h "$OBJDIR"/dist/glyph-*.win64.zip 2>/dev/null | cut -f1) |"
+            echo "| Installer size | $(du -h "$OBJDIR"/dist/glyph-*.win64.installer.exe 2>/dev/null | cut -f1) |"
             echo "| Swap in use at end | $(free -h | awk '/^Swap/ {print $3}') |"
             echo "| Disk free at end | $(df -h / | awk 'NR==2 {print $4}') |"
             echo "| Object directory | $(du -sh "$OBJDIR" 2>/dev/null | cut -f1) |"
@@ -194,6 +232,30 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: glyph-windows-x64
-          path: firefox-src/obj-glyph-win64/dist/firefox-*.win64.zip
+          path: firefox-src/obj-glyph-win64/dist/glyph-*.win64.zip
+          retention-days: 7
+          if-no-files-found: error
+
+      # Its own artifact, so a tester can download just the installer.
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-windows-x64-installer
+          path: firefox-src/obj-glyph-win64/dist/glyph-*.win64.installer.exe
+          retention-days: 7
+          if-no-files-found: error
+
+      # The settings this build was made from, for test-windows.yml to compare
+      # the package with. A pull request's build checks out its merge with
+      # main, a commit the run does not record (the run's head sha is the
+      # pull request's head), so the files themselves are kept.
+      - name: Upload the settings the build used
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-windows-x64-settings
+          path: |
+            settings/glyph.cfg
+            settings/policies.json
+            extensions/extensions.json
           retention-days: 7
           if-no-files-found: error

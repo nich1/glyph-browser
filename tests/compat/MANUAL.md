@@ -16,8 +16,8 @@ a setting is a failure.
 1. **Build.** Install the release candidate. Write down the Glyph version, the
    Firefox version (`version` in the repository) and the commit.
 2. **Fresh profile.** Start Glyph with a new profile
-   (`firefox --ProfileManager` from the install folder: the executable is still
-   named `firefox`; then *Create Profile*), or on a clean user
+   (`glyph --ProfileManager` from the install folder, `glyph.exe` on
+   Windows; then *Create Profile*), or on a clean user
    account. Do not import anything from another browser.
 3. **Stock Firefox next to it.** Have stock Firefox 161.0.1 (the version in
    `version`) installed with its own fresh profile. When a step fails in
