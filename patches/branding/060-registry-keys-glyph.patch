@@ -1,0 +1,269 @@
+Make the Windows installer and uninstaller use the registry keys and folders
+Glyph's browser uses, and never Firefox's.
+
+Line numbers are Firefox 161.0.1 with Glyph's other patches applied. ${AppName}
+is Glyph (patches/branding/040-installer-names-glyph.patch); the vendor is
+Glyph (patches/branding/010-app-vendor-glyph.patch). No C++ or JavaScript
+changes: each key pair is made to agree on the installer's side.
+
+Changed:
+
+- Launcher key. The launcher reads SOFTWARE\<MOZ_APP_VENDOR>\<MOZ_APP_BASENAME>\Launcher
+  (toolkit/xre/LauncherRegistryInfo.cpp:145-147), Software\Glyph\Glyph\Launcher.
+  MOZ_LAUNCHER_SUBKEY (browser/installer/windows/nsis/defines.nsi.in:76) was
+  Software\Mozilla\${AppName}\Launcher; it is now Software\Glyph\${AppName}\Launcher.
+  Its users, all HKCU: installer.nsi:557 (writes |Telemetry), shared.nsh:1619-1620
+  and uninstaller.nsi:616-619 (delete values).
+
+- Installer prefs. The browser mirrors prefs to HKCU
+  Software\<vendor>\<MOZ_APP_NAME>\Installer\<install hash>
+  (browser/components/installerprefs/InstallerPrefs.sys.mjs:45-53), which is
+  Software\Glyph\glyph\Installer\...; registry keys are case-insensitive, so
+  that is Software\Glyph\${AppName}. installer.nsi:758, shared.nsh:1088 and
+  uninstaller_helpers.nsh:609 now use Software\Glyph\${AppName}\Installer\$AppUserModelID.
+  On uninstall, RegCleanPrefs (toolkit/mozapps/installer/windows/nsis/common.nsh:2773-2798)
+  deletes <key>\Installer\$AppUserModelID and then <key>\Installer if empty;
+  uninstaller.nsi:440 now runs it for Software\Glyph\${AppName} and still for
+  Software\Mozilla\${AppName}, where Glyph installers before this patch wrote.
+
+- Uninstaller profile refresh. FindInstallSpecificProfile (common.nsh:7404-7408,
+  called from uninstaller.nsi:1041) read $APPDATA\Mozilla\Firefox\installs.ini;
+  Glyph's profile root is %APPDATA%\<vendor>\<name>, Glyph\Glyph, which holds
+  installs.ini and Profiles\. It now reads $APPDATA\Glyph\${AppName}.
+
+- Maintenance service logs. CleanMaintenanceServiceLogs (common.nsh:3469-3521)
+  reads the taskbar hash from SOFTWARE\<arg>\TaskBarIDs and deletes
+  $PROGRAMFILES32\Mozilla Maintenance Service\UpdateLogs\<hash>.*, then
+  removes that UpdateLogs folder if empty. Glyph builds with --disable-updater
+  (build/mozconfig), so --enable-maintenance-service defaults to off
+  (build/moz.configure/update-programs.configure:189-199): there is no Glyph
+  service and no Glyph logs. Pointing it at Glyph's key would only make it
+  remove the shared Mozilla folder's UpdateLogs when empty, so the calls
+  (installer.nsi:330, uninstaller.nsi:458) and their !insertmacro lines
+  (installer.nsi:117, uninstaller.nsi:114) are removed. Both files insert
+  GetLongPath themselves (installer.nsi:122, uninstaller.nsi:91 and :118), so
+  nothing else loses it.
+
+- postSigningData. PostUpdateInstallation and PostUpdateCurrentUser
+  (uninstaller_helpers.nsh:391-394, 489-492) moved
+  %LOCALAPPDATA%\Mozilla\Firefox\postSigningData into the install folder, or
+  deleted it: Firefox's stub installer's file. They now use Glyph's own local
+  folder, %LOCALAPPDATA%\Glyph\${AppName}.
+
+- GetProfileDirExisted (install_dir_helpers.nsh:65, called at installer.nsi:310)
+  checked %LOCALAPPDATA%\Mozilla\Firefox; it now checks Glyph's local folder.
+  Its result only fills profdir_existed in the install ping's JSON
+  (installer.nsi:1087), which patches/privacy/installer-no-telemetry-pings.patch
+  stops sending.
+
+- The example in InitHashAppModelId's comment (common.nsh:7284) names
+  Software\Mozilla\${AppName}\TaskBarIDs, so no full-installer source names
+  Mozilla\Firefox (scripts/try-checks.py pings checks it).
+
+Left as they are:
+
+- Software\Mozilla\${AppName}\TaskBarIDs (installer.nsi:327, shared.nsh:1495,
+  uninstaller.nsi:461-462 and others): the browser reads
+  Software\Mozilla\<app name>\TaskBarIDs (widget/windows/WinTaskbar.cpp:259-262,
+  toolkit/components/utils/WindowsInstallsInfo.sys.mjs:56), so they already agree.
+  The same for Uninstalled-<channel> (patches/branding/050-reinstall-key-glyph.patch),
+  32to64DidMigrate (shared.nsh:516-557) and Notification Helper (common.nsh:7502).
+- stub.nsh:488, :1102-1116 and test_stub.nsi:676, :702 name Mozilla\Firefox.
+  The stub installer is built only with MOZ_STUB_INSTALLER
+  (browser/installer/windows/Makefile.in:36-40), implied only for 32-bit
+  Windows (browser/moz.configure:31-54, "if have_64_bit: return False"); Glyph
+  builds win64. test_stub.nsi is built only with tests and the stub
+  (browser/installer/windows/moz.build:108); Glyph builds with --disable-tests.
+- Empty Software\Glyph\Glyph\Launcher and Software\Glyph\Glyph keys stay after
+  uninstall, as Firefox's Software\Mozilla\Firefox\Launcher does.
+---
+diff --git a/browser/installer/windows/nsis/defines.nsi.in b/browser/installer/windows/nsis/defines.nsi.in
+index 5850c98..1cbce56 100644
+--- a/browser/installer/windows/nsis/defines.nsi.in
++++ b/browser/installer/windows/nsis/defines.nsi.in
+@@ -73,7 +73,9 @@
+ 
+ #ifdef MOZ_LAUNCHER_PROCESS
+ !define MOZ_LAUNCHER_PROCESS
+-!define MOZ_LAUNCHER_SUBKEY "Software\Mozilla\${AppName}\Launcher"
++; Glyph: the key the launcher reads, SOFTWARE\<MOZ_APP_VENDOR>\<MOZ_APP_BASENAME>\Launcher
++; (toolkit/xre/LauncherRegistryInfo.cpp), which is Glyph\Glyph.
++!define MOZ_LAUNCHER_SUBKEY "Software\Glyph\${AppName}\Launcher"
+ #endif
+ 
+ #ifdef RELEASE_OR_BETA
+diff --git a/browser/installer/windows/nsis/install_dir_helpers.nsh b/browser/installer/windows/nsis/install_dir_helpers.nsh
+index 9145e22..1ea2f41 100644
+--- a/browser/installer/windows/nsis/install_dir_helpers.nsh
++++ b/browser/installer/windows/nsis/install_dir_helpers.nsh
+@@ -62,7 +62,8 @@
+ Function GetProfileDirExisted
+   Push $0
+   ${GetLocalAppDataFolder} $0
+-  ${If} ${FileExists} "$0\Mozilla\Firefox"
++  ; Glyph: its own local app data folder (%LOCALAPPDATA%\<vendor>\<name>).
++  ${If} ${FileExists} "$0\Glyph\${AppName}"
+     StrCpy $0 "true"
+   ${Else}
+     StrCpy $0 "false"
+diff --git a/browser/installer/windows/nsis/installer.nsi b/browser/installer/windows/nsis/installer.nsi
+index bdae08d..7b00854 100644
+--- a/browser/installer/windows/nsis/installer.nsi
++++ b/browser/installer/windows/nsis/installer.nsi
+@@ -114,7 +114,6 @@ VIAddVersionKey "OriginalFilename" "setup.exe"
+ !insertmacro ChangeMUIHeaderImage
+ !insertmacro ChangeMUISidebarImage
+ !insertmacro CheckForFilesInUse
+-!insertmacro CleanMaintenanceServiceLogs
+ !insertmacro CopyFilesFromDir
+ !insertmacro CopyPostSigningData
+ !insertmacro CreateRegKey
+@@ -326,8 +325,8 @@ Section "-InstallStartCleanup"
+   ; setup the application model id registration value
+   ${InitHashAppModelId} "$INSTDIR" "Software\Mozilla\${AppName}\TaskBarIDs"
+ 
+-  ; Clean up old maintenance service logs
+-  ${CleanMaintenanceServiceLogs} "Mozilla\Firefox"
++  ; Glyph: no maintenance-service log cleanup. Glyph builds without the
++  ; updater, so without the maintenance service, and has no logs there.
+ 
+   ${RemoveDeprecatedFiles}
+   ${RemovePrecompleteEntries} "false"
+@@ -755,7 +754,9 @@ Section "-Application" APP_IDX
+   ${EndIf}
+   ; Remember whether we were told to skip registering the agent, so that updates
+   ; won't try to create a registration when they don't find an existing one.
+-  WriteRegDWORD HKCU "Software\Mozilla\${AppName}\Installer\$AppUserModelID" \
++  ; Glyph: the browser's installer prefs key, Software\<vendor>\<app>\Installer
++  ; (browser/components/installerprefs/InstallerPrefs.sys.mjs).
++  WriteRegDWORD HKCU "Software\Glyph\${AppName}\Installer\$AppUserModelID" \
+                      "DidRegisterDefaultBrowserAgent" $RegisterDefaultAgent
+ !endif
+ 
+diff --git a/browser/installer/windows/nsis/shared.nsh b/browser/installer/windows/nsis/shared.nsh
+index 26e87c6..ed4f322 100644
+--- a/browser/installer/windows/nsis/shared.nsh
++++ b/browser/installer/windows/nsis/shared.nsh
+@@ -1085,7 +1085,7 @@ FunctionEnd
+       ClearErrors
+       WriteIniStr "$0" "TASKBAR" "Migrated" "true"
+       WriteRegDWORD HKCU \
+-        "Software\Mozilla\${AppName}\Installer\$AppUserModelID" \
++        "Software\Glyph\${AppName}\Installer\$AppUserModelID" \
+         "WasPinnedToTaskbar" 1
+       ${If} "${SHOULD_PIN}" == "1"
+         ${PinToTaskBar}
+diff --git a/browser/installer/windows/nsis/uninstaller.nsi b/browser/installer/windows/nsis/uninstaller.nsi
+index d6c96d0..4a29a61 100644
+--- a/browser/installer/windows/nsis/uninstaller.nsi
++++ b/browser/installer/windows/nsis/uninstaller.nsi
+@@ -111,7 +111,6 @@ VIAddVersionKey "OriginalFilename" "helper.exe"
+ !insertmacro un.ChangeMUIHeaderImage
+ !insertmacro un.ChangeMUISidebarImage
+ !insertmacro un.CheckForFilesInUse
+-!insertmacro un.CleanMaintenanceServiceLogs
+ !insertmacro un.CleanVirtualStore
+ !insertmacro un.GetCommonDirectory
+ !insertmacro un.DeleteShortcuts
+@@ -437,6 +436,9 @@ Section "Uninstall"
+ 
+   SetShellVarContext current  ; Set SHCTX to HKCU
+   ${un.RegCleanMain} "Software\Mozilla"
++  ; Glyph: the installer and the browser keep installer prefs under
++  ; Software\Glyph\${AppName}; builds before that used Software\Mozilla\${AppName}.
++  ${un.RegCleanPrefs} "Software\Glyph\${AppName}"
+   ${un.RegCleanPrefs} "Software\Mozilla\${AppName}"
+   ${un.RegCleanUninstall}
+   ${un.DeleteShortcuts}
+@@ -454,8 +456,7 @@ Section "Uninstall"
+     ApplicationID::UninstallJumpLists "$AppUserModelIDPrivate"
+   ${EndIf}
+ 
+-  ; Clean up old maintenance service logs
+-  ${un.CleanMaintenanceServiceLogs} "Mozilla\Firefox"
++  ; Glyph: no maintenance-service log cleanup (see installer.nsi).
+ 
+   ; Remove any app model id's stored in the registry for this install path
+   DeleteRegValue HKCU "Software\Mozilla\${AppName}\TaskBarIDs" "$INSTDIR"
+diff --git a/browser/installer/windows/nsis/uninstaller_helpers.nsh b/browser/installer/windows/nsis/uninstaller_helpers.nsh
+index 1528618..a409b2f 100644
+--- a/browser/installer/windows/nsis/uninstaller_helpers.nsh
++++ b/browser/installer/windows/nsis/uninstaller_helpers.nsh
+@@ -383,15 +383,16 @@ Function PostUpdateInstallation
+ 
+   ; https://bugzilla.mozilla.org/show_bug.cgi?id=1616355
+   ; Migrate postSigningData file if present, and if it doesn't already exist.
++  ; Glyph: from Glyph's local app data folder, never Firefox's.
+   ${GetLocalAppDataFolder} $0
+   ${If} ${FileExists} "$INSTDIR\postSigningData"
+     ; If it already exists, just delete the appdata one.
+     ; It's possible this was for a different install, but it's impossible to
+     ; know for sure, so we may as well just get rid of it.
+-    Delete /REBOOTOK "$0\Mozilla\Firefox\postSigningData"
++    Delete /REBOOTOK "$0\Glyph\${AppName}\postSigningData"
+   ${Else}
+-    ${If} ${FileExists} "$0\Mozilla\Firefox\postSigningData"
+-      Rename "$0\Mozilla\Firefox\postSigningData" "$INSTDIR\postSigningData"
++    ${If} ${FileExists} "$0\Glyph\${AppName}\postSigningData"
++      Rename "$0\Glyph\${AppName}\postSigningData" "$INSTDIR\postSigningData"
+     ${EndIf}
+   ${EndIf}
+ 
+@@ -481,15 +482,16 @@ Function PostUpdateCurrentUser
+ 
+   ; https://bugzilla.mozilla.org/show_bug.cgi?id=1616355
+   ; Migrate postSigningData file if present, and if it doesn't already exist.
++  ; Glyph: from Glyph's local app data folder, never Firefox's.
+   ${GetLocalAppDataFolder} $0
+   ${If} ${FileExists} "$INSTDIR\postSigningData"
+     ; If it already exists, just delete the appdata one.
+     ; It's possible this was for a different install, but it's impossible to
+     ; know for sure, so we may as well just get rid of it.
+-    Delete /REBOOTOK "$0\Mozilla\Firefox\postSigningData"
++    Delete /REBOOTOK "$0\Glyph\${AppName}\postSigningData"
+   ${Else}
+-    ${If} ${FileExists} "$0\Mozilla\Firefox\postSigningData"
+-      Rename "$0\Mozilla\Firefox\postSigningData" "$INSTDIR\postSigningData"
++    ${If} ${FileExists} "$0\Glyph\${AppName}\postSigningData"
++      Rename "$0\Glyph\${AppName}\postSigningData" "$INSTDIR\postSigningData"
+     ${EndIf}
+   ${EndIf}
+ 
+@@ -606,7 +608,7 @@ Function PostUpdateNonElevated
+   ;                not. See Bugs 1638509 and 1902719.
+ !ifdef MOZ_DEFAULT_BROWSER_AGENT
+   ClearErrors
+-  ReadRegDWORD $0 HKCU "Software\Mozilla\${AppName}\Installer\$AppUserModelID" \
++  ReadRegDWORD $0 HKCU "Software\Glyph\${AppName}\Installer\$AppUserModelID" \
+                     "DidRegisterDefaultBrowserAgent"
+   ${If} $0 != 0
+   ${OrIf} ${Errors}
+diff --git a/toolkit/mozapps/installer/windows/nsis/common.nsh b/toolkit/mozapps/installer/windows/nsis/common.nsh
+index f7228a8..85d3091 100644
+--- a/toolkit/mozapps/installer/windows/nsis/common.nsh
++++ b/toolkit/mozapps/installer/windows/nsis/common.nsh
+@@ -7281,7 +7281,7 @@
+  *          The main application executable path
+  * @param   _REG_PATH
+  *          The HKLM/HKCU agnostic registry path where the key hash should
+- *          be stored. ex: "Software\Mozilla\Firefox\TaskBarIDs"
++ *          be stored. ex: "Software\Mozilla\${AppName}\TaskBarIDs"
+  * @result  (Var) $AppUserModelID and $AppUserModelIDPrivate contain the
+  *          app model id and the private app model id, respectively.
+  */
+@@ -7401,11 +7401,12 @@
+   StrCpy $R0 ""
+   ; Look for an install-specific profile, which might be listed as
+   ; either a relative or an absolute path (installs.ini doesn't say which).
+-  ${If} ${FileExists} "$APPDATA\Mozilla\Firefox\installs.ini"
++  ; Glyph: its profile root is %APPDATA%\<vendor>\<name>, Glyph\Glyph.
++  ${If} ${FileExists} "$APPDATA\Glyph\${AppName}\installs.ini"
+     ClearErrors
+-    ReadINIStr $1 "$APPDATA\Mozilla\Firefox\installs.ini" "$AppUserModelID" "Default"
++    ReadINIStr $1 "$APPDATA\Glyph\${AppName}\installs.ini" "$AppUserModelID" "Default"
+     ${IfNot} ${Errors}
+-      ${${_MOZFUNC_UN}GetLongPath} "$APPDATA\Mozilla\Firefox\$1" $2
++      ${${_MOZFUNC_UN}GetLongPath} "$APPDATA\Glyph\${AppName}\$1" $2
+       ${If} ${FileExists} $2
+         StrCpy $R0 $2
+       ${Else}

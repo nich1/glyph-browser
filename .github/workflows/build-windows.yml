@@ -84,10 +84,11 @@ jobs:
 
       # The installer and uninstaller must not send Mozilla pings or open
       # Mozilla's uninstall survey (patches/privacy/installer-no-telemetry-pings.patch,
-      # uninstaller-no-survey.patch). Checked here on
+      # uninstaller-no-survey.patch), nor use Firefox's registry key or folder
+      # (patches/branding/060-registry-keys-glyph.patch). Checked here on
       # the patched source, before the two-hour build, and again in the smoke
       # test on the sources makensis compiled.
-      - name: Check the installer sources send no pings and open no survey
+      - name: Check the installer sources send no pings, open no survey and use no Firefox key
         run: >-
           python3 -I scripts/try-checks.py pings
           firefox-src/browser/installer/windows
