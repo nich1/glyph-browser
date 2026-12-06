@@ -46,7 +46,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 WINDOW = (1024, 768)
 STARTUP_TIMEOUT = 90
@@ -419,7 +419,7 @@ def chrome_version(exe):
 
 
 def browser_kind(exe):
-    return "chromium" if Path(exe).name.lower() in ("chrome.exe", "msedge.exe") else "gecko"
+    return "chromium" if PureWindowsPath(exe).name.lower() in ("chrome.exe", "msedge.exe") else "gecko"
 
 
 # ---------------------------------------------------------------- Windows processes

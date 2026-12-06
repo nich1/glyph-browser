@@ -77,7 +77,11 @@ Fairness:
   `--window-size` and `--window-position`; Firefox's and Glyph's `-width`,
   `-height`, `-left`, `-top`, read by `BrowserContentHandler.sys.mjs`,
   `getFeatures`). The window size each browser's page reported is in the
-  summary and in `results.json`;
+  summary and in `results.json`. The two flags do not mean quite the same:
+  in run 47715961885 Chrome's page saw an outer window of 1024 by 768 and a
+  viewport of 1008 by 673, Firefox's and Glyph's an outer window of 1040 by
+  776 and a viewport of 1024 by 683. Speedometer runs its apps in an iframe
+  of fixed size (800 by 600), so its score is not affected;
 - Firefox and Glyph get `-wait-for-browser`, so the process the benchmark
   starts stays the parent of the whole browser
   (`browser/app/winlauncher/LauncherProcessWin.cpp`, `ProcessCmdLine`) and
@@ -128,6 +132,13 @@ its settings). Chrome is there as an outside reference.
   work on a new profile (Chrome's component updates, Firefox's update check
   and remote settings) and network access. Glyph does what it ships to do,
   including uBlock Origin's filter list loading.
+- Every launch is a browser's first start on a new profile, so first-start
+  work counts in every sample. For Glyph that includes installing and
+  starting the bundled uBlock Origin and loading its filter lists, which a
+  user's browser does once; Firefox and Chrome have no such extension. Part
+  of any gap between Glyph and Firefox may be this. A variant that measures
+  a profile which has already started once would separate the two; it is
+  not built yet.
 - Memory counts every process the browser started, its uBlock Origin
   extension process included for Glyph. It does not count memory shared
   between processes, so it is not the whole cost of a browser either.
