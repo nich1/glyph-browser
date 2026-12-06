@@ -23,7 +23,7 @@ map. Parallel changes that each listed their new file here kept conflicting.
 | `.claude/` | Agent roles (`agents/`) and procedures (`skills/`) | In use |
 | `patches/` | One small patch per change, in a folder per area (`branding/`, `privacy/`, `ui/`); each patch's header says what it changes and where it came from. `scripts/apply-fixups.py` runs after them | In use: `branding/`, `privacy/`; `ui/` planned (M1) |
 | `settings/` | `glyph.cfg` preferences and `policies.json` enterprise policies | In use |
-| `branding/` | `glyph/`: Glyph names, icons, installer art; profile in Glyph's own folder | In use: placeholder icons |
+| `branding/` | `glyph/`: Glyph names, icons, installer art; profile in Glyph's own folder | In use: icons from the Glyph logo |
 | `extensions/` | `extensions.json` pins each bundled extension (uBlock Origin): download URLs, size, SHA-256. `scripts/fetch-extensions.py` downloads and verifies them for `scripts/apply.sh` | In use |
 | `tests/` | `compat/`: the top-sites smoke test run by `compat.yml` after each Linux build of main, and `MANUAL.md`, the checklist run by hand before a release | In use (M2, first slice) |
 

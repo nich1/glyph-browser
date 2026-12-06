@@ -406,6 +406,25 @@ check_try_checks() {
   fi
 }
 
+# 13. scripts/winversion.py, which renames the installer self-extractor's
+#     version strings, still reads both length units Windows resource
+#     compilers write and refuses each kind of unexpected file.
+check_winversion() {
+  local name="scripts/winversion.py selftest"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  local out
+  if out="$("$python" -I scripts/winversion.py selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 check_workflows
 check_scripts
 check_version
@@ -418,6 +437,7 @@ check_build_workflows
 check_exec_bits
 check_ledger
 check_try_checks
+check_winversion
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"
