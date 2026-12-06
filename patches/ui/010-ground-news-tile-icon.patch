@@ -1,0 +1,150 @@
+Show Ground News's logo on its new tab shortcut.
+
+The new tab draws a shortcut's logo from Firefox's bundled "tippy top" set
+(browser/components/topsites/TippyTopProvider.sys.mjs, which reads
+content/tippytop/top_sites.json, packaged by browser/components/topsites/
+jar.mn as chrome://activity-stream/content/data/content/tippytop/). A site
+not in it shows a letter until a visit stores a favicon, and Glyph turns
+off the screenshots Firefox would otherwise take (settings/glyph.cfg,
+browser.pagethumbnails.capturing_disabled). Ground News, Glyph's default
+shortcut, is not in Firefox's set.
+
+This adds it: images/ground-news@2x.png is the 192x192 PNG ground.news
+serves as /apple-touch-icon.png, the size of Firefox's other @2x images,
+and favicons/ground-news.ico is its /favicon.ico (16, 32, 48), both
+downloaded on 2026-12-06. Firefox's own entries are logos of the sites
+they link to in the same way. Nothing is fetched at run time.
+---
+diff --git a/browser/components/topsites/content/tippytop/favicons/ground-news.ico b/browser/components/topsites/content/tippytop/favicons/ground-news.ico
+new file mode 100644
+index 0000000000000000000000000000000000000000..1252b4c6f3f6d2f112cf02ea03e072544ad231f8
+GIT binary patch
+literal 15086
+zcmeI3Ux-yj9LHz7)<Q44y6uAz?v>iT8z`<1`WEd=1p5*MJw!fig{Uur1`_+S>%SF5
+z5F!;4(*8g}1%Y8u1Xk)2mj4md{Bu<ZOj9UoquoxQ@4aW1!{Hq7x#ynixwdoQvokw0
+zzdtkQcV_O)J=d5vQ!oPqhO}rt?loq)F{W7b|L-*BGG(2ls$V_Fm~k5P(*_YU3@Wc&
+zPgRpF|MvCut%M`+U5FuThw={C2ZsY~j*{O}DwPVhT^=buYy~fZSFJzPb-}5KHlOwP
+z_cP-8UHIhu&u{pR8-Ex7jf9_z9~VC^e%$)oNDMS0>*gOf|G4-`H2<9BSqbkGTKV(;
+zu<k29zv4gRzdUIE<L@KzeT3ikKD6}sJO3M*S(3>z#&P@K;Rk*E{pWWD{TP8aL#XUU
+z&QBgnHd4)Lg%5G#KXZQ49Lw2gb^d2Fj%l^bhViG5bD#tR0hW^QNjq*?$>BrI=a)9~
+z;9Ix@w|wrB?t!+fd`Y7R`$_zdJHPz^`IetQ@zMF8CO8tvxcG7LpCC+Po4ELK@e>;y
+z2`cUpKf_kspZ}xIA6j|+S{3lWn?9TYyKlE?EBLQ{l=UZ=?xnn4eIR`X^tmTkulzf<
+zk9no|p#9-=gl~UP_9?s#XCvz6|43ebTf6wM2%^rW!ebr&U;TT|>d7l*|NSt2ybEFf
+zYW@EeG97vO9kh!dPs8y#`f!c5gFzj6=kZ5-t1sX$h#UKVs5=JF=k0Hlef*jWdY(Ul
+z^PoBBHz>o`upSmf$)+vyyv>I^&lt}uv`RYW`-4vvzv5EQuTPpbxqlmd{bOxazryLE
+zLbd#Ado`WxQL6W}iZBQ>?`iQaSK5pCcmlLnzX(6Wf!^NUxza~|3@*V1_z4!LwG$_Y
+z&V``)!9IhhvESv}-yJB|`N6U{J!#9)>Fm4lck$<*KR5qWW8gG%;sO{2&HHv-?$`XQ
+z_hz4j9|N}K!)&o{$6ssj`>-G01D%~OOuNp-$w?=K=fB6|+GkxJW52TgXKgD=-@WWp
+zR{-tTESZ0IQN#Wk>JNhUDIckAR392ClTHZV|ESMjw`r%J2xNNIX@5zk#!=?%*LDAA
+z!}#mmu`>UW2KOJ$ihr%OSHP~b*U2x2N8$58`AzbRnh^i`t<6Nh&cEbOz&G$`p!^*9
+z`B~eSKJ;p>v;B`tchROP-@T&uaX0``=c4jQzeD0zQ_Z{3FCR96)_;B0`5m+;e+%li
+z?UlEA^}|s^*}^eN*)maEmyRjK-44&2?D2F?p<{_6%$!ps{N)q<)w@eNuhsfD1bUBP
+z994-f+HM5hw{`G>pWm5Cm`1e!zsRqrFE2IF|8Zo$Y(Rb+vii>E2Uwe8{5K${cVXI<
+zrjUOFIh}942KpIfqKmds_kTwsVH&l7{3t#s{?!llUHR>G`2RBPb@u%$+yKpsuh${3
+nbLqXHIZSKFhtM4*KfTYGzayCJF=p~v>O7x7n<?^B)QSH9p?R3o
+
+literal 0
+HcmV?d00001
+
+diff --git a/browser/components/topsites/content/tippytop/images/ground-news@2x.png b/browser/components/topsites/content/tippytop/images/ground-news@2x.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e9769b699db8312042b0646dbd49486f15a3bb4
+GIT binary patch
+literal 3999
+zcmW+(2{=^k7k}><vSgh>S;xLa30Vh&vSk}Y+2SJ_$@1BWCKR&GN8$_Fw-PB!gc(a2
+zj4auODGDED$-d-2{`Yy_d(ZoxbKY})?>+Z-o||B4Zpg~a#|!{qH8#3zMSGG?1|tLQ
+zZuQ0c6aefV#+P+%LZP42^nL<%O&``(9!tEHe?viehN)602^|#5Yl`=URR&YnH|-v5
+z>HZffn@O<VH(8%FXKl<fuumTyY&TvbPK&3NzW4fdzZ6&6GJZPwqT9#$!BCCp^F=p@
+zkg`P|YNKZg`f*}+OZoJ(afnFs)gcpmz0}V(`<I-I4Y4v?A{K>XTRLf{_Ze~xi3N?D
+zDtAT1$+qE{JOkoQ_*S!td1E;`!UN@hq6}GZ2$3t-hOC~MdRl6S4P}60O+nN2#cMC5
+zc5M*yWjdcZhqKXGpxKkJbekd4+;7-E9RI0AzzRV3OLQIxm9oa-D~c60l82BOzk9io
+zzB?utmKS|D1?j0(zi-RvYHW%+nP?&L$6E#2OLWnJ-JY9te8u3<ljG=-EED#hSDR9@
+zwxGfnm=*FxciJG1l9{<N|8?i*;l4>-7CTDWm&OnKF-001Nz0VoL1H!pFx8xCCZhwK
+z%qagiOXs7DpB&)uu=whL+w!_rRuWEC;I9jDLXx}DXtNk3##>;u*DkW6Scw}G_{U`J
+z(!T|u$w%!KDjqRY+=9d`<Y0o}{wDmnB|u{v5v_JN4K`j!75M(ojp1Y@_zvGlsyfVO
+zIHiT>+Rx%Jdh<XMehFVa<e`^uj1c6g1=}SadX`B-T6|)LDV+la`WM~F9H-AHa2)M#
+zu`kWu2MnxyvF+`8r-ik@M5)G$2nap_Y@+YHSH^1!jvKn4=jO8ZFFz8}3Kx}<;{EX9
+z!}y)*YM0fPosZBd0X!W$n&V)VDBQZ&=R4Wyd4`TKswuyzio@Z^{rwHcLQ$q;xzstJ
+zyw{b?&l{f6PbQx>qee&T3EV$i-)&<jrY?OhbD23*zuw}Zu6?wk?>)YIzr5Vhg5T1)
+zhV9N+WJ<`)p0IPM|5>5P6_LYVA;h-5g}gX_x2^)u{^ueR5)x;0qH;vnaNwW`y>6Jy
+z#~q$wVbM?W?-Gow_*_cWIX;rIx95NT`?kRy2d(?IaX+3m4IDSrO|90scC9a!34cqF
+z>hWu%UnugOZ9U!F@!GZHOnc~EwmoTlOL;Q&856=}u*@QFpfg9!U-YS*Q}guYs+ZLU
+zBR`TkD<<rreEP37;akj(QG2%v%!()!xhGGbHZ|jFiRU1sWpd)w-nQ(QR}LXQ%e-zs
+zC|w*vTdX7HmG-{rYLY88^$L&HuD@}=Xd;!=u;{Jjn4F*SabF7`xZnPv+t(X5$+nVt
+zGfF6`uHk2RcCA0wRb)6;4`bHn;o~LfwoKhH|66@)JpjC9tf~>jW`|1U_z6r-Ik<L6
+zdfpmg$Sz<1NFEhIe^TF(bKte3Q&`=*g#Q;lHXa-j;<GIfIPd^WG6f^MBt7&d6g%b?
+z-BN0c%<Fxs3|^Ccp~KFRBCTNY((-b~Wz~C3{NFPY@(x|=z4^Jh`Sqj*_UE^1f&wo^
+z>l{en#hkRW?_~2^p!cNJ+BKVuZ!NpbEqMwx1O*()ZTwpyL~`-^duxQ~+3&2jRE%&f
+zYK^)YnypjeE$Hp!o%453cYVrvB1;ywLV%PF=bcD6pY3=xQ$9BNak2M)V6%0z`_erJ
+zLkGJ|x?S`&y4|?mvF-7MGPhJM2Fy7=zB}IEN{|j^!L`)IqEtOwTb{9r2|y{T;30{?
+z?H;D?&1!vT^NUU0DnmL*@gKjN^Q{u*Va?8xg*J=j;dT>ssxhb7KNA16a0#e<wMt9Q
+zc<J15&g5q~VHv8mbe4s$iMQPf3ky>_T<g%!K5N!jhh43;^_{3qWSO<EX$-fv(HsqS
+zogST(eO{zSW*ch~!iSxofO7QwoOXU``Tg!wjqZ@dA*HHE3tzQxs?0>LnxWS_-9pz2
+z4%X(aZ-pMmG`JSMdNmkzp|GprwYOu$^rhfiUK}umOo?-Nq1p_phGy^n0`ZVj0GnIu
+zb?1(Oo3)@%<9EsV1>XFSRpsImPHrBauk};DtVhiybu!=H_Nqvl?Z0{zKxp-qmO2Yj
+zQ13pm$&{9q%>831lq8F98mQS<i6Vb@oHDLUy)tS1Qemo#@n|RUd@Bb=(`)&K7#sD^
+z!K!Yxb4$$TV2>w4kYvZG>yo$D)7SUmkUpT0nPf0AmpU%K;FdDEB%OS85YH*5r*reQ
+zUvOvdoAs5-GD2>y+p^FTK+#P&O*PZwIL)sjKzE9*v$q<}p2FDB*XughbM8U|Q|pvc
+z-S+Iyg@&2nfX)Mcm8a(&+%?;HYzVMjG#1J+V`M&Xd4D&r`ud)ICp5kQx3^#RKV0t;
+z(LDFQ<NJi6tdu#L8<QwFm>>-jgQ)qs!MiF(P}cICAV&2Cn?1O4<sp`SV7Qsv!K=rA
+zu^=wLUx>|Ovb48bDmQktUV}xd9XOLnZ80%tFmzjwJ%NrGd{r=?qt~vP?;5B-8#wM7
+zS7?!!LPzfD`B+i*ydC^UJDHM9x&t<sKb+M-vD^&0yw7IYmX3>)!FQhFNClDzfqd{K
+z<Ypxuxzv_EAKY^{lB3&|ZxdlAMSgbU#_)}t1N2n=$iFyAtngDZVCP7d2dcCN%%rk<
+ztNz=tEF-@xnBOe-Abjl+%o1qt_!L7);%XR(tSZJtO@*J528}vt-~}U_B^bKg(!@o=
+z!u_Rzdc!%0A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
+UIe$!d1hmWeiuvU#J(uYJ0nIuYfdBvi
+
+literal 0
+HcmV?d00001
+
+diff --git a/browser/components/topsites/content/tippytop/top_sites.json b/browser/components/topsites/content/tippytop/top_sites.json
+index 371355e..251812f 100644
+--- a/browser/components/topsites/content/tippytop/top_sites.json
++++ b/browser/components/topsites/content/tippytop/top_sites.json
+@@ -121,6 +121,11 @@
+     "image_url": "images/google-com@2x.png",
+     "favicon_url": "favicons/google-com.ico"
+   },
++  {
++    "domains": ["ground.news"],
++    "image_url": "images/ground-news@2x.png",
++    "favicon_url": "favicons/ground-news.ico"
++  },
+   {
+     "domains": ["hrblock.com"],
+     "image_url": "images/hrblock@2x.png",

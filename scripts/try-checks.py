@@ -80,6 +80,8 @@ READ_ONLY_OK = {
     "toolkit.telemetry.enabled",
     # Read with a fallback (toolkit/components/thumbnails/PageThumbs.sys.mjs).
     "browser.pagethumbnails.capturing_disabled",
+    # Read with a fallback (browser/themes/BuiltInThemes.sys.mjs).
+    "extensions.activeThemeID",
 }
 
 DEF_FILES = re.compile(r"^(modules/libpref/init/|browser/app/profile/|(?!mobile/).*/pref/[^/]*\.js$|(?!mobile/).*/defaults/preferences/[^/]*\.js$)")

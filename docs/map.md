@@ -21,7 +21,7 @@ map. Parallel changes that each listed their new file here kept conflicting.
 | `.github/` | CI workflows, each described in its header. `checks.yml` runs `scripts/check.sh` on every pull request; `build-linux.yml` and `build-windows.yml` build those platforms (about 80 minutes on Linux); `preflight.yml` configures all three in minutes; `upstream-watch.yml` watches for Firefox releases | In use |
 | `docs/` | Product and process documents, each described in its first lines. Start with `DECISIONS.md` (authoritative), `PLAN.md` (milestones) and `BUILDING.md`; `DEFAULTS.md` maps decisions to Firefox settings; `ledger.md` records what went wrong and its process fix | In use |
 | `.claude/` | Agent roles (`agents/`) and procedures (`skills/`) | In use |
-| `patches/` | One small patch per change, in a folder per area (`branding/`, `privacy/`, `ui/`); each patch's header says what it changes and where it came from. `scripts/apply-fixups.py` runs after them | In use: `branding/`, `privacy/`; `ui/` planned (M1) |
+| `patches/` | One small patch per change, in a folder per area (`branding/`, `privacy/`, `ui/`); each patch's header says what it changes and where it came from. `scripts/apply-fixups.py` runs after them | In use: `branding/`, `privacy/`, `ui/` |
 | `settings/` | `glyph.cfg` preferences and `policies.json` enterprise policies | In use |
 | `branding/` | `glyph/`: Glyph names, icons, installer art; profile in Glyph's own folder | In use: icons from the Glyph logo |
 | `extensions/` | `extensions.json` pins each bundled extension (uBlock Origin): download URLs, size, SHA-256. `scripts/fetch-extensions.py` downloads and verifies them for `scripts/apply.sh` | In use |
