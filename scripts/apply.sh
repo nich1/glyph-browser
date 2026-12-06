@@ -125,7 +125,7 @@ sha256() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi
 }
 fingerprint="$(
-  for f in scripts/apply.sh scripts/apply-fixups.py scripts/winversion.py scripts/fetch-extensions.py "$mozconfig"            ${patches[@]+"${patches[@]}"} ${branding[@]+"${branding[@]}"}            ${settings[@]+"${settings[@]}"} ${pins[@]+"${pins[@]}"}; do
+  for f in scripts/apply.sh scripts/apply-fixups.py scripts/winicon.py scripts/winversion.py scripts/fetch-extensions.py "$mozconfig"            ${patches[@]+"${patches[@]}"} ${branding[@]+"${branding[@]}"}            ${settings[@]+"${settings[@]}"} ${pins[@]+"${pins[@]}"}; do
     printf '%s\n' "$f"
     sha256 < "$f"
   done | sha256 | cut -d' ' -f1
