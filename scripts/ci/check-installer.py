@@ -17,9 +17,9 @@ Checks that:
   - it is a Windows executable (MZ and PE headers) of a sane size;
   - the self-extractor's title is Glyph, not Mozilla Firefox
     (patches/branding/040-installer-names-glyph.patch);
-  - the installer's version strings (Properties > Details, and the name in
-    Windows' warning for an unsigned download) name Glyph, not Firefox or
-    Mozilla (scripts/apply-fixups.py, step 3);
+  - the installer's version strings (Properties > Details, Task Manager)
+    are Glyph's, and none names Firefox or Mozilla (scripts/apply-fixups.py,
+    step 3);
   - the archive holds setup.exe, and under core/ exactly the files of the zip
     (whose top folder is the executable name, glyph);
   - none of the programs Glyph's build turns off is in it: the updater and
@@ -153,7 +153,8 @@ def main():
         wrong = {k: found.get(k) for k in want if found.get(k) != want[k]}
         left = winversion.forbidden_left(data[:tag_end])
         if wrong or left:
-            fail(f"installer version strings still name Firefox or Mozilla: {wrong or ''} {'; '.join(left)}".strip())
+            problems = [f"{k} is {v!r}, want {want[k]!r}" for k, v in sorted(wrong.items())] + left
+            fail("installer version strings are not Glyph's: " + "; ".join(problems))
         else:
             ok("installer version strings name Glyph (" + ", ".join(f"{k} = {v}" for k, v in sorted(want.items())) + ")")
     except winversion.VersionError as e:

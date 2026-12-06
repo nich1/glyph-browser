@@ -22,7 +22,7 @@
    with Firefox's prebuilt 7-Zip self-extractor (other-licenses/7zstub/
    firefox/7zSD.Win32.sfx and 7zSD.ARM64.sfx), whose version strings say
    Firefox and Mozilla; Windows shows them in the installer's Properties and
-   in its warning for an unsigned download. scripts/winversion.py renames the
+   in Task Manager. scripts/winversion.py renames the
    four values in place. A value that is neither Firefox's nor already Glyph's
    stops the script: the self-extractor changed and needs a look.
 

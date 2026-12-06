@@ -2,10 +2,11 @@
 """Read and rename the version strings of a Windows executable.
 
     scripts/winversion.py show FILE      print each version string
-    scripts/winversion.py selftest       each check rejects the input it should
+    scripts/winversion.py selftest       each check rejects the input it should,
+                                         and removing any one raise fails the selftest
 
-Windows shows these strings in a file's Properties > Details tab, and in the
-warning it shows before running an unsigned download. Firefox's Windows
+Windows shows these strings in a file's Properties > Details tab and in Task
+Manager. Firefox's Windows
 installer starts with a prebuilt 7-Zip self-extractor,
 other-licenses/7zstub/firefox/7zSD.Win32.sfx (and 7zSD.ARM64.sfx), whose
 strings come from other-licenses/7zstub/firefox/resource.rc:
@@ -93,10 +94,8 @@ def _children(data, at, end, base):
     while at < end:
         node = _node(data, at, end, base)
         yield node
-        nxt = _align(node[5], base)
-        if nxt <= at:
-            raise VersionError(f"version node at offset {at} does not advance")
-        at = nxt
+        # A node is at least 6 bytes long (_node checks), so this advances.
+        at = _align(node[5], base)
 
 
 def _root(data):
@@ -110,6 +109,8 @@ def _root(data):
     if base < 0:
         raise VersionError("VS_VERSION_INFO at the very start of the file")
     length = struct.unpack_from("<H", data, base)[0]
+    if length < 6 or base + length > len(data):
+        raise VersionError(f"VS_VERSION_INFO has a bad length {length}")
     return base, base + length
 
 
@@ -143,8 +144,8 @@ def strings(data):
     return out
 
 
-def rename(data):
-    """data with RENAMES applied in place. Already renamed: returned unchanged.
+def rename(data, renames=RENAMES):
+    """data with renames (default RENAMES) applied in place. Already renamed: returned unchanged.
 
     Any other value for a renamed key, a renamed key missing, or Firefox or
     Mozilla left in another version string is an error: the self-extractor
@@ -153,12 +154,12 @@ def rename(data):
     out = bytearray(data)
     seen = set()
     for k, value, value_at, size, unit, node_at in entries(data):
-        if k not in RENAMES:
+        if k not in renames:
             continue
         if k in seen:
             raise VersionError(f"version string {k} appears twice")
         seen.add(k)
-        old, new = RENAMES[k]
+        old, new = renames[k]
         if value == new:
             continue
         if value != old:
@@ -169,7 +170,7 @@ def rename(data):
         out[value_at:value_at + size] = encoded.ljust(size, b"\0")
         # wValueLength in the unit the file already uses.
         struct.pack_into("<H", out, node_at + 2, len(encoded) // unit)
-    missing = sorted(set(RENAMES) - seen)
+    missing = sorted(set(renames) - seen)
     if missing:
         raise VersionError("no version string " + ", ".join(missing))
     left = forbidden_left(bytes(out))
@@ -209,12 +210,17 @@ STOCK = [("CompanyName", "Mozilla"), ("FileDescription", "Firefox"), ("FileVersi
          ("ProductName", "Firefox"), ("ProductVersion", "18.05")]
 
 
-def build(pairs, lead=b"MZ\0\0", fixed=b"\xbd\x04\xef\xfe" + b"\0" * 48, unit=2):
-    """A file holding one VS_VERSIONINFO with these strings; unit=1 counts bytes as 7zSD.Win32.sfx does."""
-    table = _parent("040904b0", [_string_node(k, v, unit) for k, v in pairs])
+def build(pairs, lead=b"MZ\0\0", fixed=b"\xbd\x04\xef\xfe" + b"\0" * 48, unit=2, table_extra=b"", blocks=()):
+    """A file holding one VS_VERSIONINFO with these strings.
+
+    unit=1 counts wValueLength in bytes, as 7zSD.Win32.sfx does; table_extra is
+    raw bytes appended inside the StringTable; blocks are more nodes beside
+    StringFileInfo.
+    """
+    table = _parent("040904b0", [_string_node(k, v, unit) for k, v in pairs] + [table_extra])
     info = _parent("StringFileInfo", [table])
     var = _parent("VarFileInfo", [_parent("Translation", [], kind=0, value=b"\x09\x04\xb0\x04")])
-    root = _parent(ROOT_KEY, [info, var], kind=0, value=fixed)
+    root = _parent(ROOT_KEY, [info, *blocks, var], kind=0, value=fixed)
     return lead + root + b"\0" * 8
 
 
@@ -231,9 +237,9 @@ def _expect_error(name, fn, text, failures):
     failures.append(f"selftest: {name}: expected an error mentioning {text!r}, got none")
 
 
-def _round_trip(stock, unit, failures):
+def _round_trip(tag, stock, unit, failures):
     """The stock strings read back, rename to Glyph in place, and nothing else changes."""
-    tag = f"stock file ({'bytes' if unit == 1 else 'UTF-16 units'})"
+    tag = f"stock file, {tag}"
     try:
         got = strings(stock)
         if got != dict(STOCK):
@@ -270,37 +276,83 @@ def _round_trip(stock, unit, failures):
         failures.append(f"selftest: {tag}: crashed: {e!r}")
 
 
+def _raw_node(length, value_len, kind, key_bytes):
+    return struct.pack("<HHH", length, value_len, kind) + key_bytes
+
+
 def selftest():
     failures = []
-    _round_trip(build(STOCK), 2, failures)
-    _round_trip(build(STOCK, unit=1), 1, failures)
+    _round_trip("UTF-16 units", build(STOCK), 2, failures)
+    _round_trip("byte counts", build(STOCK, unit=1), 1, failures)
+    # Padding is measured from the resource's start, not the file's.
+    _round_trip("resource at an odd offset", build(STOCK, lead=b"MZ\0"), 2, failures)
+    # A block beside StringFileInfo is not version strings, whatever it holds.
+    other = _parent("OtherFileInfo", [_parent("040904b0", [_string_node("Comments", "Firefox")])])
+    _round_trip("another block holds Firefox", build(STOCK, blocks=[other]), 2, failures)
 
+    long_value = bytearray(_string_node("Comments", "x"))
+    struct.pack_into("<H", long_value, 2, 200)
     cases = {
         "value changed upstream": (build([(k, "Firefox Installer" if k == "FileDescription" else v) for k, v in STOCK]),
                                    rename, "FileDescription is 'Firefox Installer'"),
         "renamed key gone": (build([p for p in STOCK if p[0] != "LegalCopyright"]), rename, "no version string LegalCopyright"),
         "Firefox in another string": (build(STOCK + [("Comments", "Built by Firefox")]), rename, "Comments = 'Built by Firefox'"),
-        "key twice": (build(STOCK + [("ProductName", "Firefox")]), rename, "ProductName appears twice"),
+        "FIREFOX in capitals": (build(STOCK + [("Comments", "FIREFOX")]), rename, "Comments = 'FIREFOX'"),
+        "renamed key twice": (build(STOCK + [("ProductName", "Firefox")]), rename, "ProductName appears twice"),
+        "other key twice": (build(STOCK + [("FileVersion", "1")]), strings, "FileVersion appears twice"),
         "no version resource": (b"MZ" + b"\0" * 64, rename, "no VS_VERSION_INFO"),
         "two version resources": (build(STOCK) + build(STOCK), rename, "more than one VS_VERSION_INFO"),
+        "name with no header before it": ((ROOT_KEY + "\0").encode("utf-16-le") + b"\0" * 64, rename, "at the very start"),
         "no strings": (build([]), strings, "has no version strings"),
+        "node cut short": (build(STOCK, table_extra=b"\x04\0\0\0"), strings, "runs past its parent"),
+        "node of length 0": (build(STOCK, table_extra=b"\0" * 8), strings, "has a bad length 0"),
+        "key with no end": (build(STOCK, table_extra=_raw_node(10, 0, 1, "AB".encode("utf-16-le"))), strings, "has no end"),
+        "value past its node": (build(STOCK, table_extra=bytes(long_value)), strings, "runs past its node"),
+        "Glyph's name too long": (build(STOCK), lambda d: rename(d, {"ProductName": ("Firefox", "Glyph Browser")}), "does not fit"),
     }
-    truncated = bytearray(build(STOCK))
-    base, _ = _root(bytes(truncated))
-    struct.pack_into("<H", truncated, base, 0xFFF0)
-    cases["root length past the end"] = (bytes(truncated), rename, "bad length")
+    past_end = bytearray(build(STOCK))
+    base, _ = _root(bytes(past_end))
+    struct.pack_into("<H", past_end, base, 0xFFF0)
+    cases["root length past the end"] = (bytes(past_end), rename, "VS_VERSION_INFO has a bad length 65520")
     for name, (data, fn, text) in cases.items():
         _expect_error(name, lambda: fn(data), text, failures)
-    return failures, 2 + len(cases)
+    return failures, 4 + len(cases)
+
+
+def guard_mutations():
+    """Each `raise VersionError` replaced by `pass` in turn must fail the selftest."""
+    with open(__file__, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    survivors = []
+    count = 0
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith("raise VersionError("):
+            continue
+        count += 1
+        mutated = lines[:i] + [line[:len(line) - len(line.lstrip())] + "pass"] + lines[i + 1:]
+        ns = {"__name__": "winversion_mutant", "__file__": __file__}
+        try:
+            exec(compile("\n".join(mutated), f"{__file__} (line {i + 1} removed)", "exec"), ns)
+            caught, _ = ns["selftest"]()
+        except Exception:
+            caught = True
+        if not caught:
+            survivors.append(f"selftest: removing the raise at line {i + 1} still passes: {stripped[:70]}")
+    if count == 0:
+        survivors.append("selftest: found no `raise VersionError` lines to remove")
+    return survivors, count
 
 
 def main():
     if len(sys.argv) == 2 and sys.argv[1] == "selftest":
         failures, n = selftest()
+        if not failures:
+            failures, removed = guard_mutations()
         for f in failures:
             print(f)
         if not failures:
-            print(f"selftest: all {n} cases behave")
+            print(f"selftest: all {n} cases behave, and removing any of the {removed} raises fails one")
         sys.exit(1 if failures else 0)
     if len(sys.argv) == 3 and sys.argv[1] == "show":
         with open(sys.argv[2], "rb") as f:
