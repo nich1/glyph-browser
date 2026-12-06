@@ -25,9 +25,9 @@ system font.
 | File | Size and format | Shown |
 |---|---|---|
 | `default16.png` ... `default256.png` | 16, 22, 24, 32, 48, 64, 128, 256 px square PNG | Linux window and taskbar icon; also `chrome://branding/content/icon*.png` in the UI |
-| `firefox.ico` | ICO with 16, 20, 24, 32, 40, 48, 64 (32-bit) and 256 (PNG) | Windows executable, taskbar and shortcut icon |
+| `firefox.ico` | ICO with 16, 20, 24, 32, 40, 48, 64 (32-bit) and 256 (PNG) | Windows executable, taskbar and shortcut icon; its 16, 32, 48 and 256 images also replace the installer file's icon (`scripts/winicon.py`) |
 | `firefox64.ico` | ICO with 16, 32, 48, 64 | Windows installer icon |
-| `document.ico`, `document_pdf.ico` | ICO, as above / 256 only | Windows icon for HTML and PDF files |
+| `document.ico`, `document_pdf.ico` | ICO with 16, 32, 48, 256 / 256 only | Windows icon for HTML and PDF files |
 | `newtab.ico`, `newwindow.ico` | ICO with 16, 32 | Windows jump-list entries |
 | `pbmode.ico` | ICO with 16, 20, 24, 32, 40, 48, 256 | Windows private-window icon |
 | `firefox.icns`, `document.icns`, `disk.icns` | ICNS, 16 to 1024 px | macOS app, document and disk-image icons |
