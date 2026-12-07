@@ -19,9 +19,11 @@ beta: expect rough edges.
 - **Linux and macOS:** no download yet. Both are planned. Contributors can
   take a Linux build from CI ([docs/BUILDING.md](docs/BUILDING.md), "Getting a
   build without building").
-- **Testers:** a nightly pre-release, under the `nightly` tag, is the newest
-  build of `main` that passed the Windows test, published daily from
-  7 December 2026. It is for testing, not daily use.
+- **Testers:** nightly pre-releases are starting, under the `nightly` tag:
+  each is the newest build of `main` that passed the Windows test. They are
+  for testing, not daily use.
+- **Updates:** Glyph does not update itself yet. Install each new release
+  over the old one; a built-in updater is planned.
 
 ## Glyph does not use Google Safe Browsing
 
@@ -38,23 +40,27 @@ known malware and phishing sites with these lists:
 - Phishing URL Blocklist. uBlock Origin downloads this list the first time
   Glyph starts, so phishing protection begins once that download finishes.
 
-These lists block addresses: nothing checks a file once it has downloaded.
-Be careful with downloads from sites you don't know. If you
+These lists block addresses; Glyph itself does not check a file once it has
+downloaded. On Windows, files you save are marked as coming from the internet,
+so Windows' own SmartScreen and Microsoft Defender can still check them when
+you open them. Be careful with downloads from sites you don't know. If you
 would like Safe Browsing back as an option, say so in an issue: the decision
 will be revisited if users ask for it.
 
 ## What Glyph connects to in the background
 
-- **Kept:** update checks to Glyph's own feed; certificate revocation data
+- **Kept:** certificate revocation data
   (CRLite) and blocklists from Mozilla, including its site-fix lists; extension
   update checks; uBlock Origin list updates; the captive portal check that
   detects hotel and airport Wi-Fi sign-in pages.
 - **On:** search suggestions from DuckDuckGo, the default search engine. A
   choice to turn them off at first run is planned.
-- **Only when needed:** the OpenH264 video codec downloads when a site first
-  needs it. Push notifications connect only after you allow a site to send
-  them. Your location comes from your operating system, and only after you
-  allow a site to use it.
+- **Still as in Firefox, for now:** Firefox's check for the OpenH264 video
+  codec after startup, the push notification service connection at startup,
+  and Firefox's region lookup. Making these happen only when needed is
+  planned ([docs/DEFAULTS.md](docs/DEFAULTS.md)).
+- **Only when you allow it:** your location comes from your operating system,
+  and only after you allow a site to use it.
 - **Off:** link prefetching and speculative connections.
 - **Removed:** telemetry, studies, crash report upload, Pocket, sponsored
   content, Mozilla's sponsored and online address-bar suggestions, Mozilla
@@ -81,7 +87,7 @@ scripts/apply.sh   # apply patches/ and install settings/ into firefox-src/
 scripts/check.sh   # the checks CI runs on every pull request
 ```
 
-Building needs about 40 GB of free disk; Linux is the build host.
+Building needs tens of gigabytes of free disk; Linux is the build host.
 [docs/BUILDING.md](docs/BUILDING.md) has the full steps, measured build times
 and how CI builds. Start with [AGENTS.md](AGENTS.md) for how the repository is
 organised and its rules, and [docs/PLAN.md](docs/PLAN.md) for what comes next.
