@@ -130,43 +130,77 @@ jobs:
           ./mach package
           ls -l obj-glyph/dist/*.dmg
 
-      # The bundle's name comes from the branding (Nightly.app unbranded,
-      # Glyph.app with Glyph's), so look it up rather than hard-coding it.
+      # The bundle's name comes from the branding (Glyph.app) and the
+      # executable's from --with-app-name (Contents/MacOS/glyph: CFBundleExecutable
+      # is @MOZ_APP_NAME@ in browser/app/macbuild/Contents/Info.plist.in).
       # macOS has no `timeout`; perl's alarm stands in.
       - name: Smoke test
         working-directory: firefox-src
         run: |
+          set -euo pipefail
           with_timeout() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-          app="$(ls -d obj-glyph/dist/*.app | head -1)"
+          app="$(../scripts/ci/one-file.sh 'obj-glyph/dist/*.app')"
           echo "App bundle: $app"
-          file "$app/Contents/MacOS/firefox"
-          codesign -dv "$app/Contents/MacOS/firefox" 2>&1 || true
-          "$app/Contents/MacOS/firefox" --version
-          with_timeout 120 "$app/Contents/MacOS/firefox" --headless \
+          ls "$app/Contents/MacOS"
+          file "$app/Contents/MacOS/glyph"
+          codesign -dv "$app/Contents/MacOS/glyph" 2>&1 || true
+          "$app/Contents/MacOS/glyph" --version
+          with_timeout 120 "$app/Contents/MacOS/glyph" --headless \
             --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
           test -s "$RUNNER_TEMP/about-blank.png"
 
           # Check the packaged disk image too: it mounts, holds the app, and
           # the app inside it starts.
-          dmg="$(ls obj-glyph/dist/*.dmg | head -1)"
+          dmg="$(../scripts/ci/one-file.sh 'obj-glyph/dist/*.dmg')"
           mnt="$RUNNER_TEMP/dmg"
           mkdir -p "$mnt"
           hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
           ls "$mnt"
-          shipped="$(ls -d "$mnt"/*.app | head -1)"
-          "$shipped/Contents/MacOS/firefox" --version
+          shipped="$(../scripts/ci/one-file.sh "$mnt/*.app")"
+          "$shipped/Contents/MacOS/glyph" --version
 
-          # Check what ships: Glyph's files are in the disk image's app, and
-          # they take effect when it runs. On macOS they sit in
-          # Contents/Resources, and the executable in Contents/MacOS.
-          python3 ../scripts/check-package.py "$shipped/Contents/Resources"             --run --binary ../MacOS/firefox
-          # check-package looks for pingsender beside the files above; on
-          # macOS it would be in Contents/MacOS.
-          if [ -e "$shipped/Contents/MacOS/pingsender" ]; then
-            echo "pingsender is in the app bundle; the telemetry patches did not take" >&2
-            exit 1
-          fi
+          # Evidence for the check-package fix: earlier runs started the app as
+          # Contents/Resources/../MacOS/firefox and it printed "Couldn't load
+          # XPCOM". Record what the same path form does now; it does not fail
+          # this step.
+          echo "Started through Contents/Resources/..:"
+          rc=0
+          "$shipped/Contents/Resources/../MacOS/glyph" --version || rc=$?
+          echo "exit status $rc"
+
+          # Check what ships: Glyph's files are in the disk image's app (read
+          # from Contents/Resources and Contents/MacOS), and they take effect
+          # when it runs.
+          python3 ../scripts/check-package.py "$shipped" --run
           hdiutil detach "$mnt"
+
+      # If the app fails to start: how it is signed, what it links against,
+      # and any crash report macOS wrote for it in the last hour.
+      - name: Startup diagnostics
+        if: failure()
+        working-directory: firefox-src
+        run: |
+          for app in obj-glyph/dist/*.app "$RUNNER_TEMP"/dmg/*.app; do
+            [ -d "$app" ] || continue
+            echo "== $app"
+            ls -l "$app/Contents/MacOS" || true
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist" || true
+            codesign -dv --verbose=4 "$app" 2>&1 || true
+            codesign --verify --deep --verbose=2 "$app" 2>&1 || true
+            otool -L "$app/Contents/MacOS/glyph" || true
+            otool -L "$app/Contents/MacOS/XUL" || true
+            xattr -l "$app" || true
+          done
+          for dir in ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports; do
+            echo "== $dir"
+            find "$dir" -type f -mmin -60 2>/dev/null | while IFS= read -r f; do
+              echo "--- $f"
+              head -c 6000 "$f"; echo
+            done
+          done
+          log show --last 20m --style compact \
+            --predicate 'process == "glyph" OR eventMessage CONTAINS[c] "glyph"' \
+            | tail -60 || true
 
       - name: Memory and disk diagnostics
         if: failure()
