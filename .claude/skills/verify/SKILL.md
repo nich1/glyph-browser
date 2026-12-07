@@ -105,6 +105,16 @@ zizmor) catch some of these; the rest only you can check.
   `scripts/apply.sh` does.
   Test with `docker run --rm -v "$PWD:/w" bash:3.2 bash /w/<script>` if you
   can.
+- **Say what the build does, not what was decided.** DECISIONS.md says what
+  Glyph will do; a user-facing sentence about what Glyph does now is checked
+  against the build: `settings/`, `patches/`, `build/mozconfig`, and the
+  rows of `docs/DEFAULTS.md` that are not done yet. Anything not built yet is
+  written as planned (#46, #51).
+- **An absolute needs a search for exceptions.** Before writing "nothing",
+  "never", "no ... at all" or "every", search for the other code paths that
+  could make it false (a second check, a platform-specific path, a separate
+  permission) and name what you searched. Otherwise write what you checked,
+  not an absolute (#51, #54).
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.
