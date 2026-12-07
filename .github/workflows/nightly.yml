@@ -3,7 +3,7 @@
 #
 # Once a day it takes the latest successful Build (Windows x64) run of main,
 # and only if the Windows runtime test (test-windows.yml) passed for that same
-# commit. It then replaces the nightly release with that build's installer
+# build. It then replaces the nightly release with that build's installer
 # and a SHA256SUMS file. When main has not changed since the last nightly, it
 # does nothing. The nightly tag moves with each release; versioned releases
 # (v0.1.0-beta.1 and later) are never touched.
@@ -48,14 +48,18 @@ jobs:
           set -euo pipefail
           read -r run sha < <(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
             --branch main --event push --status success --limit 1 \
-            --json databaseId,headSha --jq '.[0] | "\(.databaseId) \(.headSha)"')
-          if [ -z "${run:-}" ]; then
+            --json databaseId,headSha --jq '.[0] // empty | "\(.databaseId) \(.headSha)"') || true
+          if ! [[ "${run:-}" =~ ^[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "No successful Build (Windows x64) run on main." >&2
             exit 1
           fi
+          # test-windows.yml names each run after the build run it tested (its
+          # run-name). Its head commit is main's head when it started, which is
+          # not always the commit that was built.
           tested="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test-windows.yml \
-            --commit "$sha" --status success --limit 1 --json databaseId --jq 'length')"
-          if [ "$tested" != "1" ]; then
+            --status success --limit 100 --json displayTitle \
+            --jq "[.[] | select(.displayTitle == \"Windows runtime test of build $run\")] | length")"
+          if [ "$tested" = "0" ]; then
             echo "::notice::Build run $run ($sha) has no passing Windows runtime test yet; no nightly today."
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -117,7 +121,7 @@ jobs:
                 --jq '.commits[] | "- " + (.commit.message | split("\n")[0])'
               echo
             fi
-            echo "Built by run $RUN; the Windows runtime test passed for this commit."
+            echo "Built by run $RUN; the Windows runtime test passed for this build."
           } > notes.md
           cat notes.md
 
