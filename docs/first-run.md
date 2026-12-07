@@ -45,12 +45,16 @@ exist at the tag.
   `startup.homepage_welcome_url` to `""`
   (`branding/glyph/pref/firefox-branding.js:9`), so a new profile opens the
   new tab page. DNS is Quad9 in mode 2 and suggestions are on, from
-  `settings/glyph.cfg:93-96`.
+  `settings/glyph.cfg:125-128`.
 - **Home: Firefox's about:welcome with Glyph's screens** (decided). Its
   content is a JSON pref, `browser.aboutwelcome.screens`; it does not need
-  Nimbus or Remote Settings. Four short screens: where Glyph will be used,
-  the recommended DNS behaviour for that use, the provider, search
-  suggestions.
+  Nimbus. Four short screens: where Glyph will be used, the recommended DNS
+  behaviour for that use, the provider, search suggestions.
+- **about:welcome is not connection-free as Firefox ships it.** Opening it
+  loads a Remote Settings collection (`ms-action-allowlists`) and, on a
+  system whose language differs from Glyph's, asks addons.mozilla.org for
+  language packs. The second is turned off by one pref; the first is listed
+  with decision 8 (section 6, Network).
 - **Firefox's DoH rollout cannot be reused as it runs today, but its
   heuristics can.** Firefox's `DoHController` never runs its checks in Glyph:
   Glyph's own `policies.json` makes it stop at "enterprise policy present"
@@ -60,13 +64,15 @@ exist at the tag.
   exported function, `Heuristics.run()`
   (`toolkit/components/doh/DoHHeuristics.sys.mjs:41-72`), which a Glyph
   module can call.
-- **Proposed mechanism: Glyph moves to Firefox's own "Default Protection"
-  mode.** `network.trr.mode` goes back to Firefox's default, 0, and Glyph
-  sets `doh-rollout.mode` on the default branch: 2 (DoH, system DNS fallback)
+- **Proposed mechanism: Glyph moves to Firefox's own "Default" DoH mode.**
+  `network.trr.mode` goes back to Firefox's default, 0, and Glyph sets
+  `doh-rollout.mode` on the default branch: 2 (DoH, system DNS fallback)
   normally, 0 (the network's DNS) while a filtering signal is seen. Firefox's
-  Settings then mean what the presets mean: "Default Protection" is "encrypted
-  except on filtering networks", "Increased Protection" is "encrypted always",
-  "Off" is "the network's DNS".
+  Settings radio (Default, Custom, Off) then holds the three presets: Default
+  is "encrypted except on filtering networks", Custom with Glyph's provider
+  is "encrypted always", Off is "the network's DNS". Firefox's description
+  under Default ("Use secure DNS in regions where it's available") does not
+  describe Glyph's behaviour; a Glyph wording is a follow-up (section 3.4).
 - **What detection catches.** A network whose resolver answers the canary
   domain `use-application-dns.net` with NXDOMAIN or a local address; one that
   forces Google or YouTube SafeSearch through DNS; Zscaler Shift; operating
@@ -76,8 +82,10 @@ exist at the tag.
 - **What it costs.** Each check sends 14 plain DNS queries to the network's
   own resolver, at startup and after each network change, and opens no other
   connection. `docs/DECISIONS.md` does not yet list these: decision 5.
-- **The use answer is not stored.** It lives in one namespaced pref for the
-  length of one screen and is then cleared; about:welcome's telemetry, which
+- **The use answer is kept only briefly, on this device.** It lives in one
+  namespaced pref for the length of one screen and is then cleared (session
+  restore may keep the page's radio state locally, section 6); about:welcome's
+  telemetry, which
   would carry it, returns early in Glyph because
   `browser.newtabpage.activity-stream.telemetry` is locked false
   (`settings/glyph.cfg:32`), and Glean neither records nor uploads
@@ -138,13 +146,33 @@ gate returns "skipped" without waiting (`shouldGateNimbusForAboutWelcome`,
 `:97-100`). So Glyph's screen does not wait the 8-second maximum
 (`firefox.js:2287`).
 
-**Remote Settings.** Nothing in the screen's path needs it. It appears only
-in the `SET_PREF` allow list, which Mozilla can extend from the Remote
-Settings collection `ms-action-allowlists`
+**Remote Settings.** The screen's content does not come from it, but opening
+the page loads one collection. The `SET_PREF` allow list can be extended
+from the Remote Settings collection `ms-action-allowlists`
 (`toolkit/components/messaging-system/lib/MessagingSystemAllowlists.sys.mjs:40`;
-merged at `SpecialMessageActions.sys.mjs:486-492`). The design does not
-depend on that collection. (The DoH configuration does use Remote Settings,
-already, today: section 3.6.)
+merged at `SpecialMessageActions.sys.mjs:486-492`), and
+`AboutWelcomeParent`'s constructor warms that cache with `ensureInit()`
+(`AboutWelcomeParent.sys.mjs:200-209`), which calls `get()` on the collection
+(`MessagingSystemAllowlists.sys.mjs:120-126`). ASRouter's own init does the
+same (`browser/components/asrouter/modules/ASRouter.sys.mjs:1276`). The
+collection has no dump in the 161 source, and `get()` on an empty local
+database pulls from the server (`services/settings/RemoteSettingsClient.sys.mjs:476-500`).
+The design does not depend on the collection's content, but the fetch is a
+connection `docs/DECISIONS.md` (Keep) does not list: section 3.6 and
+decision 8. (The DoH configuration uses Remote Settings too: section 3.6.)
+
+**Language packs.** about:welcome offers a language pack when the system's
+language differs from the browser's. The `languageMismatchEnabled` feature
+variable falls back to `intl.multilingual.aboutWelcome.languageMismatchEnabled`
+(`FeatureManifest.yaml:1022-1024`), which is true in release builds
+(`firefox.js:3157-3162`). The child then asks for the app and system locale
+(`AboutWelcomeChild.sys.mjs:241-245`), and on a "language-mismatch" the page
+calls `AWNegotiateLangPackForLanguageMismatch`
+(`aboutwelcome.bundle.js:4215-4227`), which fetches the list of language
+packs from addons.mozilla.org (`intl/locale/LangPackMatcher.sys.mjs:28-45`,
+`AddonRepository.getAvailableLangpacks` at `:160-162`). Glyph ships en-US
+only, so every non-English system would make that request on first run.
+PR 3 sets `defaultPref("intl.multilingual.aboutWelcome.languageMismatchEnabled", false)`.
 
 **Actions.** Buttons run "special message actions" in the parent
 (`AWPage:SPECIAL_ACTION`, `AboutWelcomeParent.sys.mjs:262-263`, into
@@ -175,7 +203,17 @@ Targeting is a JEXL expression evaluated by `FilterExpressions`
 which can read any pref with the `preferenceValue` transform
 (`toolkit/components/utils/FilterExpressions.sys.mjs:37`, `getPrefValue` at
 `:12-29`). This is how the second screen shows the preset that matches the
-first answer without a second page or a patch (section 2.2).
+first answer without a second page or a patch (section 2.2). Two limits:
+
+- Only whole screens and the items of a tile can be targeted
+  (`ASRouterScreenUtils.sys.mjs:76-91`, `:124-148`); a screen's title or
+  subtitle cannot. So screen 2 has one fixed heading, and only its items
+  vary.
+- A button's action is awaited before the page moves on only when the action
+  has `needsAwait: true` (`aboutwelcome.bundle.js:887-891`); the page
+  navigates after that point (`:925-926`); otherwise the next screen's targeting can run
+  before the `SET_PREF` has landed. Screens 1 and 2 set `needsAwait` on their
+  button actions.
 
 **Text fields.** about:welcome has a `textarea` tile, but what the user types
 is only sent with telemetry (`TEXT_INPUT`); the tile's own action is fixed
@@ -206,13 +244,25 @@ After applying each one, the module clears it.
 
 Why these prefs:
 
-- **DNS mode.** These are the values Firefox's own Settings write: its radio
-  group stores 0 for "Default Protection", 2 or 3 for "Increased" or "Max"
-  protection, and 5 for "Off" (`dohRadioGroup`,
-  `browser/components/preferences/config/privacy.mjs:3635-3660`). So after
-  the screen, Settings shows the choice in its own words, and changing it
-  there is the override the DNS decision asks for. Section 3.4 explains why 0
-  means "encrypted except on filtering networks" in Glyph.
+- **DNS mode.** These are the values Firefox's own Settings write. In 161
+  the redesigned Settings page is locked on (`browser.settings-redesign.enabled`,
+  `browser/app/profile/firefox.js:3912`), and its DNS over HTTPS group is a
+  radio group with three values, `default`, `custom` and `off`
+  (`config/privacy.mjs:1148-1180`): `default` stores mode 0, `custom` stores
+  2, or 3 when "Always warn me if secure DNS isn't available" is ticked, and
+  `off` stores 5 (`dohRadioGroup`, `get` and `set` at `:3635-3660`). Their labels are "Default"
+  ("Use secure DNS in regions where it's available"), "Custom" ("Always use
+  secure DNS with control over your provider and fallback behavior") and
+  "Off" ("Use your default DNS resolver")
+  (`browser/locales/en-US/browser/preferences/preferences.ftl:2439-2449`).
+  So after the screen, Settings shows the choice, and changing it there is
+  the override the DNS decision asks for: "Personal device" shows as
+  **Custom** with the warning box unticked, "School or work" as **Off**, and
+  the default as **Default**. Default's description is Firefox's and does not
+  describe Glyph's behaviour (Glyph uses secure DNS everywhere except on
+  networks that filter); rewording it is a follow-up, PR 7. Section 3.4
+  explains why mode 0 means "encrypted except on filtering networks" in
+  Glyph.
 - **Provider.** Firefox's own Settings write the same two prefs when the user
   picks a provider (`dohURL` is `network.trr.uri`, `config/privacy.mjs:3458`;
   `dohCustomProvider` is `network.trr.custom_uri`, `:3739-3757`). A non-empty
@@ -254,7 +304,7 @@ answer is the network's DNS.
 | Answer on screen 1 | Screen 2 preselects | Prefs written if the user keeps it | Provider screen |
 |---|---|---|---|
 | Personal device | Always use encrypted DNS | `network.trr.mode` = 2 (user value) | Shown, Quad9 preselected |
-| School or work | Use the network's DNS | `network.trr.mode` = 5 (user value) | Not shown (screen targeting on `…glyph.firstrun.dnsMode` ≠ `network`) |
+| School or work | Use the network's DNS | `network.trr.mode` = 5 (user value) | Not shown (screen targeting `'network.trr.mode'\|preferenceValue != 5`) |
 | Shared or family computer | Encrypted, except on networks that filter | none (Glyph's defaults) | Shown, Quad9 preselected |
 | Skipped, or no answer | Encrypted, except on networks that filter | none (Glyph's defaults) | Shown, Quad9 preselected |
 | Tab closed before screen 2 | nothing is shown | none: filtering detection stays on, as decided | not shown |
@@ -265,21 +315,30 @@ preselected item with the "recommended for this use" line and a plain item
 without it, each with `targeting` on
 `'messaging-system-action.glyph.firstrun.use'|preferenceValue`; the
 targeting pass keeps exactly one item per behaviour (section 1.2). Screen 2's
-button runs the chosen item's `SET_PREF` for `dnsMode`, then a `SET_PREF`
-with no value for `…glyph.firstrun.use`, which clears it
-(`SpecialMessageActions.sys.mjs:510-512`).
+heading is the same for every answer ("Recommended settings"), because a
+heading cannot be targeted; only the items and their reason lines vary.
+Screen 2's button runs the chosen item's `SET_PREF` for `dnsMode`, then a
+`SET_PREF` with no value for `…glyph.firstrun.use`, which clears it
+(`SpecialMessageActions.sys.mjs:510-512`), all with `needsAwait: true`.
+
+Screen 3 cannot be targeted on `…glyph.firstrun.dnsMode`: the module reads
+and clears that input as soon as it is written, before the page's next
+targeting pass (`aboutwelcome.bundle.js:217-230`) runs. It is targeted on
+the result instead, `'network.trr.mode'|preferenceValue != 5`, which the
+module has written by the time the awaited action returns.
 
 Two limits of mapping onto Firefox's Settings, to check in PR 3:
 
 - "Always encrypted" still falls back to the network's DNS when the provider
   cannot be reached: mode 2 is "TRR first", which the DNS decision asks for
-  ("falling back to system DNS"). Settings' "Max Protection" (mode 3) has no
-  fallback and is not offered on the screen.
-- Picking "Default Protection" in Settings clears the user value of
+  ("falling back to system DNS"). Mode 3 (Custom with "Always warn me" ticked)
+  has no fallback and is not offered on the screen.
+- Picking "Default" in Settings clears the user value of
   `network.trr.uri` (`config/privacy.mjs:3662-3667`), so a user who chose
-  Mullvad on the screen and later re-picks "Default Protection" in Settings
-  is back on Quad9. Firefox shows no provider menu for that mode; a Glyph
-  provider menu there is a later change, not in this plan.
+  Mullvad on the screen and later re-picks "Default" in Settings is back on
+  Quad9. Firefox's provider menu is an item of "Custom" only
+  (`config/privacy.mjs:1158-1176`); a Glyph provider menu under Default is a
+  later change, not in this plan.
 
 ## 3. Detecting filtering networks
 
@@ -320,7 +379,7 @@ changed or a captive portal was locked (`:361-376`), and writes its result to
   `DisableTelemetry`, `DisableFirefoxStudies` and others, but not
   `DNSOverHTTPS`, so case 2 above always applies: in Glyph the controller
   never runs a check, whatever the region.
-- **Glyph sets `network.trr.mode` to 2** (`settings/glyph.cfg:93`), so even
+- **Glyph sets `network.trr.mode` to 2** (`settings/glyph.cfg:125`), so even
   a rollout result would be ignored (`TRRServiceBase.cpp:136-138`), as
   `docs/DEFAULTS.md` (DNS) already says.
 - **The rollout picks its own provider** through `doh-rollout.uri`
@@ -365,8 +424,11 @@ Background connections does not mention them. Decision 5.
 Two protections apply whatever Glyph's mode, without any check:
 
 - **OS parental controls are enforced below the resolver.** When the parental
-  controls service reports "on", every lookup skips DoH, even in mode 3
-  (`netwerk/dns/nsHostResolver.cpp:1154-1158`, `:1176-1180`), and Settings
+  controls service reports "on", lookups skip DoH even in mode 3
+  (`netwerk/dns/nsHostResolver.cpp:1154-1158`, `:1176-1180`). The one
+  exception is a lookup sent to an explicit TRR server, which is decided
+  before the parental check (`:1165-1168`); excluded domains, checked just
+  before it (`:1170-1174`), skip DoH anyway. Settings
   says DoH is not active because of parental controls
   (`config/privacy.mjs:3532-3545`). So "Always encrypted" cannot override them.
   The value the resolver uses is copied when the DNS service starts
@@ -389,16 +451,29 @@ branch** of `doh-rollout.mode`:
 
 | Pref | Today | Proposed | Why |
 |---|---|---|---|
-| `network.trr.mode` | `defaultPref` 2 (`glyph.cfg:93`) | not set (Firefox's default 0, `StaticPrefList.yaml:16456-16459`) | Lets `doh-rollout.mode` decide (`TRRServiceBase.cpp:140-145`); a user value (from the screen or Settings) still wins (`:136-138`) |
+| `network.trr.mode` | `defaultPref` 2 (`glyph.cfg:125`) | not set (Firefox's default 0, `StaticPrefList.yaml:16456-16459`) | Lets `doh-rollout.mode` decide (`TRRServiceBase.cpp:140-145`); a user value (from the screen or Settings) still wins (`:136-138`) |
 | `doh-rollout.mode` | not set anywhere in Firefox (only `doh-rollout.clearModeOnShutdown`, `firefox.js:3124`) | `defaultPref` 2 in `glyph.cfg`; the module sets the default-branch value to 0 while a check says "disable" and back to 2 when one passes | Encrypted from the first launch, as decided. Name from `netwerk/dns/TRRServiceBase.h:25`; the resolver re-reads it on change (`TRRService.cpp:186-187`, `:373-377`) |
 | `doh-rollout.provider-steering.enabled` | not set | `defaultPref` false | Keeps `Heuristics.run()` from querying `doh.test` (section 3.3) |
 | `network.trr.uri`, `network.trr.custom_uri`, `network.trr.default_provider_uri` | `defaultPref` Quad9 | unchanged | The provider; wins in every mode (`TRRServiceBase.cpp:98-111`) |
 
 Why the default branch: `DoHController` only ever sets or clears **user**
-values of `doh-rollout.mode` (`DoHController.sys.mjs:473-505`), and in Glyph
-it reaches `setState` only through `policyDisabled` or `rollback`, which
-clear the user value (`:492-500`); a default-branch value survives both, is
-never written to disk, and never hides a user's own choice. The resolver reads
+values of `doh-rollout.mode` (`DoHController.sys.mjs:473-505`). In Glyph it
+reaches `setState` by four paths, none of which sets a value, because the
+heuristics never run (section 3.2):
+
+- `policyDisabled`, at init when the rollout is enabled for the region
+  (`:222-249`), clears the user value (`:492-500`);
+- `rollback`, at init when it is not and a previous init ran (`:162-163`,
+  `:557-559`), clears the user value (`:497-500`);
+- `manuallyDisabled`, whenever `network.trr.mode` or `network.trr.uri`
+  changes, which the screen and Settings do (`onPrefChanged`, `:665-671`),
+  clears the user value (`:492-500`);
+- `shutdown`, from the shutdown blocker (`:166-173`), clears the user value
+  only when `doh-rollout.clearModeOnShutdown` is true (`:501-505`), which it
+  is not (`firefox.js:3124`).
+
+A default-branch value survives all four, is never written to disk, and never
+hides a user's own choice. The resolver reads
 the effective value (user, else default) with `Preferences::GetUint`
 (`TRRServiceBase.cpp:130`, `:140`), which is how Glyph's `defaultPref` of
 `network.trr.mode` works today. That a default-branch change reaches the
@@ -418,17 +493,19 @@ The module:
   returns `disable_doh`, and ignores `steeredProvider`;
 - sets nothing else and records nothing.
 
-Settings then reads as follows. With the default (0) Settings shows "Default
-Protection" (`config/privacy.mjs:3484-3485`, `:3636-3638`), whose status line
-is "off" while the network's DNS is used (`:3548-3552`): it does not say why.
-A Glyph line there ("Your network filters DNS, so Glyph uses its DNS") is a
-later change, not in this plan.
+Settings then reads as follows. With the default (0) the radio shows
+"Default" (`config/privacy.mjs:3636-3638`), described by Firefox as "Use
+secure DNS in regions where it's available" (`preferences.ftl:2439-2441`).
+That description is wrong for Glyph, which uses secure DNS in every region
+except on networks that filter; PR 7 rewords it. The status line is "off"
+while the network's DNS is used (`config/privacy.mjs:3548-3552`), without a
+reason; a Glyph reason there is part of PR 7 too.
 
 **This also fixes a gap in today's build.** Today a Glyph user who picks
-"Default Protection" in Settings gets mode 0 with no rollout mode at all, which
+"Default" in Settings gets mode 0 with no rollout mode at all, which
 `ModeFromPrefs` turns into plain system DNS (`TRRServiceBase.cpp:140-145`;
 no default for `doh-rollout.mode` exists, see the table). With the proposal,
-"Default Protection" means what Firefox's wording says.
+"Default" means encrypted DNS except on networks that filter.
 
 ### 3.5 Before the first check
 
@@ -442,16 +519,33 @@ decision 7.
 
 ### 3.6 Connections found that this design does not add
 
-Reading this code turned up a Remote Settings use that Glyph already has and
-`docs/DECISIONS.md` (Keep) does not list. `DoHConfig.sys.mjs` starts as soon
-as it is imported (`:430`), which `DoHController` does at every launch. It
+Reading this code turned up Remote Settings uses that Glyph already has and
+`docs/DECISIONS.md` (Keep) does not list.
+
+**`doh-config` and `doh-providers`.** `DoHConfig.sys.mjs` starts as soon
+as it is imported (`:430`), which `DoHController` does at every launch, and
+which Glyph's own module would do too: `Heuristics.run()` calls
+`providerSteering()` once the other checks pass (`DoHHeuristics.sys.mjs:69-70`),
+and its first line reads `lazy.DoHConfigController`
+(`:430`), a lazy import of `DoHConfig.sys.mjs` (`:28-30`), even when steering
+is off. So the module does not add this fetch, but it would not avoid it
+either. It
 waits for the user's region (`loadRegion`, `:183-227`), then reads the Remote
 Settings collections `doh-providers` and `doh-config` (`:52-53`, `:320-322`).
 Neither has a dump in the 161 source (`services/settings/dumps/main/` holds
 no `doh-*.json` at the tag), and `get()` with an empty local database pulls
 from the server (`services/settings/RemoteSettingsClient.sys.mjs:476-500`).
-This was read in the code, not observed on the wire. It is outside this
-design: decision 8.
+This was read in the code, not observed on the wire.
+
+**`ms-action-allowlists`.** Opening about:welcome loads this collection
+through `AboutWelcomeParent`'s constructor (section 1.2), and ASRouter loads it
+at its own init. No dump, so the first `get()` pulls from the server
+(`RemoteSettingsClient.sys.mjs:476-500`). ASRouter's init loads it too
+(`ASRouter.sys.mjs:1276`); whether ASRouter starts in Glyph's build without
+the welcome page was not checked, so the screens may make this fetch happen
+where it did not before.
+
+Both are outside this design's choices: decision 8.
 
 ## 4. What a returning profile sees
 
@@ -462,7 +556,7 @@ design: decision 8.
 | Any later launch | No first-run screen. DNS is in Settings > Privacy & Security > DNS over HTTPS; suggestions in Settings > Search |
 | Profile made before this ships (Glyph 0.1), first launch after the update | Firefox treats it as an upgrade, not a new profile (`OVERRIDE_NEW_MSTONE`, `BrowserContentHandler.sys.mjs:176-198`, or `OVERRIDE_NEW_BUILD_ID`, `:200-207`), so the module opens about:welcome once, when `trailhead.firstrun.didSeeAboutWelcome` is unset (decided). With no user value for `network.trr.mode`, the profile picks up the new defaults: filtering detection is on from this launch, as for anyone who skips |
 | Older profile whose user changed DoH in Settings | Its user value of `network.trr.mode` wins (`TRRServiceBase.cpp:136-138`); screen 2 preselects what Settings shows (below) |
-| User opens about:welcome by hand | The same screens. Screen 1 has nothing preselected (the answer is not stored); screens 2 to 4 preselect from the current prefs, so pressing through changes nothing |
+| User opens about:welcome by hand | The same screens. Screen 1 has nothing preselected (the answer is not kept); screens 2 to 4 preselect from the current prefs, so pressing through changes nothing |
 
 Preselecting from the current prefs: the screens JSON comes from `glyph.cfg`
 as a default value. At startup the module parses it, sets `defaultValue` on
@@ -498,7 +592,7 @@ Screen 1 of 4
 
 Screen 2 of 4 (shown after "School or work")
 +--------------------------------------------------------------+
-|  Recommended for school or work                              |
+|  Recommended settings                                        |
 |  You can change this here or later in Settings.              |
 |                                                              |
 |  DNS (how Glyph looks up websites)                           |
@@ -554,8 +648,8 @@ against its own documentation in PR 1.
 ## 6. The use answer stays on the device
 
 The decision requires that the answer "is used only to suggest settings: it
-stays on the device and is never sent anywhere". The design makes that true
-by not keeping it, and PR 5 checks it.
+stays on the device and is never sent anywhere". The design keeps it only
+briefly, on this device, and sends it nowhere; PR 5 checks both.
 
 **Where it is stored, and for how long.** Only in the user value of
 `messaging-system-action.glyph.firstrun.use`, from the moment screen 1's
@@ -566,6 +660,21 @@ no preselection when reopened. As a backstop the module clears the pref at
 every startup, in case the tab was closed on screen 2. While it exists,
 Firefox may write it to the profile's `prefs.js` on disk; it is never read by
 anything but screen 2's targeting.
+
+**Session restore may keep the page's state longer.** Session restore saves
+closed tabs for "undo close tab": it skips only a single-entry `about:blank`,
+`about:home`, `about:newtab` or `about:privatebrowsing`
+(`browser/components/sessionstore/SessionStore.sys.mjs:7859-7874`), so a
+closed about:welcome tab is kept (`#onTabClose`, `:3135-3146`). Each radio's
+`id` and `value` are the item's id from the screen JSON
+(`aboutwelcome.bundle.js:6352-6357`). Whether session restore's form data
+includes about:welcome's checked radio was **not checked**; if it does, the
+answer could sit in the profile's session file, locally, until the closed tab
+ages out. Screen 1's item ids are neutral (`glyph-use-a`, `-b`, `-c`), which
+does not hide the answer from someone who reads the screen JSON but keeps it
+out of plain words in the session file. PR 5 checks the session file for the
+open tab and for the closed tab; if the state is there, the module removes
+about:welcome's closed-tab entry when the flow ends.
 
 **What about:welcome itself does with selections, and why none of it leaves
 the device in Glyph:**
@@ -578,16 +687,29 @@ the device in Glyph:**
 | Targeting | Errors and timeouts of targeting getters go to a Glean event, with the getter's name only (`Targeting.sys.mjs:90-97`, `:107-113`) | Glean records nothing (above); and Glyph's expressions read a pref, which has no getter timeout |
 | Nimbus | Enrollment and exposure for the `aboutwelcome` feature | Nimbus is off in Glyph (section 1.2, `ExperimentAPI.sys.mjs:503-505`), so there is no enrollment; neither about:welcome actor nor the page bundle records an exposure (no `exposure` in `AboutWelcomeParent.sys.mjs`, `AboutWelcomeChild.sys.mjs` or `aboutwelcome.bundle.js`) |
 | `SET_PREF` | Writes the pref (`SpecialMessageActions.sys.mjs:499-526`) | No telemetry in that path; the only Glean ping in `SpecialMessageActions.sys.mjs` is the onboarding opt-out ping of a different action (`submitOnboardingOptOutPing`, `:831-853`), which Glyph's screens do not use |
-| Session restore | Form state of open tabs is saved in the profile | **Not checked.** Whether Firefox saves the radio state of about:welcome while the tab is open is checked by PR 5; it would be local and gone once the tab closes |
+| Session restore | Open and closed tabs, possibly with form state, saved in the profile | Local only; see "Session restore may keep the page's state longer" above. **Not checked**; PR 5 checks it |
 
-**Network.** The screen loads only local files. about:welcome normally
+**Network.** The screens' own content is local files, but the page as
+Firefox ships it can reach the network three ways:
+
+- **Remote Settings `ms-action-allowlists`**, loaded when the page's parent
+  actor is created (section 1.2). Not turned off by this design: decision 8.
+- **addons.mozilla.org**, for language packs on a system whose language is
+  not English (section 1.2). PR 3 turns it off with
+  `intl.multilingual.aboutWelcome.languageMismatchEnabled` false.
+- **The Mozilla account metrics flow**, below, already off in Glyph.
+
+about:welcome normally
 fetches a Mozilla account metrics-flow URL when it mounts (`fetchFxAFlowUri`,
 `aboutwelcome.bundle.js:7428-7437`; the fetch at `:97-113`). It skips that
 when `skipFxA` is set, which `AboutWelcomeDefaults` does whenever
 `identity.fxaccounts.enabled` is false (`AboutWelcomeDefaults.sys.mjs:972-979`),
-and `glyph.cfg` locks that pref false (`settings/glyph.cfg:164`). PR 5
-checks that about:welcome makes no network request at all while all four
-screens are shown and used.
+and `glyph.cfg` locks that pref false (`settings/glyph.cfg:196`). PR 5
+watches the parent process's requests, not only the page's (the Remote
+Settings and AMO fetches come from the parent), while all four screens are
+shown and used, under an English and a non-English system locale, and fails
+on any request other than the `ms-action-allowlists` one, until decision 8
+settles that.
 
 ## 7. Localisation
 
@@ -614,10 +736,7 @@ glyph-firstrun-use-shared = Shared or family computer
 glyph-firstrun-skip = Skip
 glyph-firstrun-next = Next
 
-glyph-firstrun-presets-heading-personal = Recommended for a personal device
-glyph-firstrun-presets-heading-work = Recommended for school or work
-glyph-firstrun-presets-heading-shared = Recommended for a shared or family computer
-glyph-firstrun-presets-heading-default = { -brand-short-name }’s settings
+glyph-firstrun-presets-heading = Recommended settings
 glyph-firstrun-presets-subtitle = You can change this here or later in Settings.
 glyph-firstrun-dnsmode-label = DNS (how { -brand-short-name } looks up websites)
 glyph-firstrun-dnsmode-always = Always use encrypted DNS
@@ -642,8 +761,9 @@ glyph-firstrun-start = Start browsing
 ```
 
 The `auto` description is what the DNS decision means by "the welcome screen
-says so". The heading of screen 2 is chosen the same way as its items, by
-targeting, so it names the use without storing it.
+says so". Screen 2's heading is the same for every answer, because a heading
+cannot be targeted (section 1.2); the use shows only in the reason line of
+the preselected item.
 
 ## 8. Accessibility
 
@@ -739,14 +859,20 @@ detection for anyone who skips, and the privacy note (sections 2.2, 5 and 6).
    the first lookups on every other network unencrypted every launch. The
    bool says only "the last network filtered", never which one, and never
    leaves the device.
-8. **The Remote Settings use found in section 3.6** (`doh-config` and
-   `doh-providers`, fetched today, not added by this design). (a) Record it in
-   `docs/DECISIONS.md` (Keep): it feeds Settings' DoH provider list
-   (`config/privacy.mjs:3514-3520`); (b) stop it with a small patch, since
-   Glyph's rollout never runs and its provider list does not include Quad9;
-   (c) leave it and open an issue to measure it first. **Recommendation: (c),**
-   then (b) if the runtime check sees the request: a connection should be
-   confirmed on the wire before it is removed or allowed.
+8. **The Remote Settings uses found in section 3.6**, none on Keep in
+   `docs/DECISIONS.md`: `doh-config` and `doh-providers` (fetched today by
+   `DoHController`'s import of `DoHConfig.sys.mjs`, and also by Glyph's own
+   detection module through `Heuristics.run()`), and `ms-action-allowlists`
+   (fetched when about:welcome opens, and by ASRouter's init). (a) Record them
+   in `docs/DECISIONS.md` (Keep): `doh-providers` feeds Settings' DoH provider
+   list (`config/privacy.mjs:3514-3520`), `ms-action-allowlists` lets Mozilla
+   widen what messages may set; (b) stop them with small patches: Glyph's
+   rollout never runs, its provider list does not include Quad9, and Glyph's
+   screens do not need a wider allow list; (c) open an issue to measure them on
+   the wire first. **Recommendation: (c), then (b)** for each request the
+   runtime check sees: a connection should be confirmed on the wire before it
+   is removed or allowed. Until then PR 5 fails on any request except
+   `ms-action-allowlists`.
 9. **Should the use answer preset anything besides DNS?** (a) DNS only, as
    decided; (b) also suggestions off for "Shared or family computer"; (c) also
    Strict for "Personal device". **Recommendation: (a).** The DNS decision is
@@ -757,15 +883,14 @@ detection for anyone who skips, and the privacy note (sections 2.2, 5 and 6).
 
 Each pull request is small, passes `scripts/check.sh` and is reviewable on its
 own. Patches go in `patches/ui/` with the next free numbers (060 is taken by
-PR #65, so 070 onwards). PR #57 also edits `settings/glyph.cfg` and
-`branding/glyph/pref/firefox-branding.js`; whichever merges second merges
-`main` in.
+PR #65, so 070 onwards).
 
 | PR | What | Files |
 |---|---|---|
 | 1. `feat: first-run choices module` | `GlyphFirstRun.sys.mjs`: watches the four `messaging-system-action.glyph.firstrun.*` prefs, accepts only known values, writes the real prefs (section 2), clears its inputs, clears `…firstrun.use` at startup; the provider table (ids, names, URLs checked against each provider's documentation). No UI. Manual check from the Browser Console, as `tests/runtime/strict.md` does | New patch: new `browser/components/protections/GlyphFirstRun.sys.mjs` (or a new `browser/components/glyph/` folder, decided in review), `moz.build`, `browser/components/BrowserComponents.manifest`; `tests/runtime/firstrun.md` |
 | 2. `feat: encrypted DNS except on filtering networks` (decisions 4, 5, 7) | `glyph.cfg`: drop `defaultPref("network.trr.mode", 2)`, add `defaultPref("doh-rollout.mode", 2)` and `defaultPref("doh-rollout.provider-steering.enabled", false)`; the detection module (section 3.4), with the remembered result if decision 7 is (a); `docs/DEFAULTS.md` DNS rows. Runtime test: a local resolver that answers the canary with NXDOMAIN makes the effective mode 0 without a restart and back to 2 when it stops; a user value of `network.trr.mode` stops the checks; `doh-rollout.mode` never gets a user value; the list of names queried equals section 3.3's; stock Firefox 161.0.1 with Glyph's current `glyph.cfg` fails (mode stays 2) | New patch for the module (or PR 1's module), `settings/glyph.cfg`, `docs/DEFAULTS.md`, `tests/runtime/dns_filtering_check.py`, the CI workflows that run runtime checks |
-| 3. `feat: first-run screens in about:welcome` | `browser.aboutwelcome.screens` (four screens, sections 2.2 and 5, with item targeting on screen 2 and screen targeting on screen 3) and `defaultPref("browser.aboutwelcome.transitions", false)` in `glyph.cfg`; `startup.homepage_welcome_url` = `about:welcome`; the Fluent file and its link; preselection from current prefs (section 4) in the module; "Custom…" as decision 6 says | `settings/glyph.cfg`, `branding/glyph/pref/firefox-branding.js`, new patch: `browser/components/aboutwelcome/content/aboutwelcome.html` (one `<link>`), new `browser/locales/en-US/browser/glyph/firstrun.ftl` |
+| 3. `feat: first-run screens in about:welcome` | `browser.aboutwelcome.screens` (four screens, sections 2.2 and 5, with item targeting on screen 2 and screen targeting on screen 3) and `defaultPref("browser.aboutwelcome.transitions", false)` and `defaultPref("intl.multilingual.aboutWelcome.languageMismatchEnabled", false)` in `glyph.cfg`; `needsAwait: true` on screens 1 and 2's actions; neutral item ids on screen 1; `startup.homepage_welcome_url` = `about:welcome`; the Fluent file and its link; preselection from current prefs (section 4) in the module; "Custom…" as decision 6 says | `settings/glyph.cfg`, `branding/glyph/pref/firefox-branding.js`, new patch: `browser/components/aboutwelcome/content/aboutwelcome.html` (one `<link>`), new `browser/locales/en-US/browser/glyph/firstrun.ftl` |
 | 4. `feat: first-run screen for existing profiles` (decision 3 (b)) | The module opens about:welcome once, on a launch that is not a new profile and where `trailhead.firstrun.didSeeAboutWelcome` is unset | The PR 1 module, in its own patch |
-| 5. `test: first-run runtime check` | Marionette: a new profile opens about:welcome with Glyph's screens (not Firefox's defaults); each answer preselects the row in section 5 and writes the prefs in section 2.2; "School or work" skips screen 3; choosing the defaults leaves no user values; `…firstrun.use` is gone after screen 2 and after a restart; ASRouter's `screenImpressions` holds only Glyph's fixed screen ids; session restore holds no radio state for about:welcome after the tab closes; about:welcome makes no network request while all four screens are shown and used; the accessible tree has the radiogroups and the note; stock Firefox 161.0.1 with the unofficial branding fails (no welcome page) | `tests/runtime/firstrun_check.py`, the CI workflows that run runtime checks |
+| 5. `test: first-run runtime check` | Marionette: a new profile opens about:welcome with Glyph's screens (not Firefox's defaults); each answer preselects the row in section 5 and writes the prefs in section 2.2; "School or work" skips screen 3; choosing the defaults leaves no user values; `…firstrun.use` is gone after screen 2 and after a restart; ASRouter's `screenImpressions` holds only Glyph's fixed screen ids; the session file holds no radio state for about:welcome, with the tab open and after it is closed (section 6); the parent process and the page make no network request except `ms-action-allowlists` while all four screens are shown and used, under an English and a non-English system locale; the accessible tree has the radiogroups and the note; stock Firefox 161.0.1 with the unofficial branding fails (no welcome page) | `tests/runtime/firstrun_check.py`, the CI workflows that run runtime checks |
 | 6. `docs: first-run rows` | `docs/DEFAULTS.md`'s search and "Needs a patch" rows; the map's M3 status | `docs/DEFAULTS.md`, `docs/map.md` |
+| 7. `feat: Glyph's wording for Settings' DNS over HTTPS "Default"` (follow-up) | Firefox's description under Default, "Use secure DNS in regions where it's available" (`preferences.ftl:2439-2441`), does not describe Glyph; Glyph's says it uses secure DNS except on networks that filter, and the status line says why DoH is off when a filtering network is detected (section 3.4) | New patch: `browser/locales/en-US/browser/preferences/preferences.ftl` or a Glyph Fluent override, `config/privacy.mjs` for the status reason |
