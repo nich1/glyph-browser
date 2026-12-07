@@ -1,0 +1,207 @@
+# Benchmarks Glyph against official Firefox of the same version and Google
+# Chrome on a Windows runner: cold startup, memory and Speedometer 3.1
+# (scripts/bench/bench.py; method and caveats in docs/BENCHMARKS.md). Glyph
+# is the latest successful Windows build of main, as shipped. Firefox is
+# downloaded from archive.mozilla.org and checked against Mozilla's signed
+# SHA512SUMS; Chrome is the runner's own. Results go to the job summary and
+# the bench-results artifact. Informational: nothing gates on the numbers.
+name: Benchmark (Windows)
+
+on:
+  # Runs from the default branch's copy of this file, after each successful
+  # Windows build. Pull-request builds are filtered out below. Accepted like
+  # test-windows.yml: the job's `if:` takes only successful runs of main not
+  # triggered by a pull request, and the token can only read.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: ["Build (Windows x64)"]
+    types: [completed]
+    branches: [main]
+  # A pull request that changes the benchmark runs it, against main's latest
+  # Windows build (never a pull request's own build).
+  pull_request:
+    paths:
+      - .github/workflows/bench.yml
+      - scripts/bench/**
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: "Run id of a successful Build (Windows x64) run of a branch in this repository (a pull request's too, not a fork's). Empty: the latest successful run on main."
+        required: false
+        default: ""
+      rounds:
+        description: "Rounds; each browser runs every measurement once per round (startup three times). 1 to 9."
+        required: false
+        default: "3"
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  # Find the build run and download its artifact.
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bench:
+    # On workflow_run, only builds of main itself: never a pull request's
+    # artifact, which could come from a fork.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.event != 'pull_request')
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # As in test-windows.yml. A pull request's run takes main's latest
+      # push build, the same as a manual run without a run id.
+      - name: Pick the build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_RUN: ${{ github.event.workflow_run.id }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_RUN: ${{ inputs.run-id }}
+        run: |
+          set -euo pipefail
+          if [ -n "$EVENT_RUN" ]; then
+            run="$EVENT_RUN" sha="$EVENT_SHA"
+          else
+            if [ -n "$INPUT_RUN" ]; then
+              run="$INPUT_RUN"
+            else
+              run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
+                --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+              if [ -z "$run" ]; then
+                echo "No successful Build (Windows x64) run on main." >&2
+                exit 1
+              fi
+            fi
+            field() { gh run view "$run" --repo "$GITHUB_REPOSITORY" --json "$1" --jq ".$1"; }
+            name="$(field workflowName)"
+            conclusion="$(field conclusion)"
+            sha="$(field headSha)"
+            branch="$(field headBranch)"
+            event="$(field event)"
+            if [ "$name" != "Build (Windows x64)" ] || [ "$conclusion" != "success" ]; then
+              echo "The run given is \"$name\" with conclusion \"$conclusion\"; need a successful Build (Windows x64) run." >&2
+              exit 1
+            fi
+            if [ -n "$INPUT_RUN" ]; then
+              # Picked by hand (only someone with write access can start this
+              # workflow): a build of any branch of this repository. Never a
+              # fork's: its code and artifact are not this repository's.
+              repo="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.head_repository.full_name')"
+              if [ "$repo" != "$GITHUB_REPOSITORY" ]; then
+                echo "That run built code from another repository; need a build of a branch of $GITHUB_REPOSITORY." >&2
+                exit 1
+              fi
+            # Only main's own builds: a fork's pull request can also have a
+            # head branch called main, so the event must be a push.
+            elif [ "$branch" != "main" ] || [ "$event" != "push" ]; then
+              echo "Run $run is a $event build of $branch; need a push build of main." >&2
+              exit 1
+            fi
+            echo "Run $run built $sha on $branch."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Download the build
+        uses: actions/download-artifact@v7
+        with:
+          name: glyph-windows-x64
+          path: ${{ runner.temp }}/artifact
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Unpack
+        id: unpack
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          artifact="$(cygpath -u "$RUNNER_TEMP")/artifact"
+          pkgs=("$artifact"/*.win64.zip)
+          if [ "${#pkgs[@]}" -ne 1 ]; then
+            echo "Expected one *.win64.zip in the artifact, found ${#pkgs[@]}:" >&2
+            ls -la "$artifact" >&2
+            exit 1
+          fi
+          browser="$(cygpath -u "$RUNNER_TEMP")/browser"
+          python -I -m zipfile -e "$(cygpath -w "${pkgs[0]}")" "$(cygpath -w "$browser")"
+          if [ ! -f "$browser/glyph/glyph.exe" ]; then
+            echo "No glyph/glyph.exe in ${pkgs[0]}." >&2
+            exit 1
+          fi
+          {
+            echo "exe=$(cygpath -w "$browser/glyph/glyph.exe")"
+            echo "package=$(basename "${pkgs[0]}")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify Firefox
+        id: firefox
+        run: |
+          set -euo pipefail
+          exe="$(bash scripts/bench/fetch-firefox.sh "$(cygpath -u "$RUNNER_TEMP")/firefox" | tail -n 1)"
+          echo "exe=$(cygpath -w "$exe")" >> "$GITHUB_OUTPUT"
+
+      - name: Download Speedometer
+        id: speedometer
+        run: |
+          set -euo pipefail
+          dir="$(cygpath -u "$RUNNER_TEMP")/speedometer"
+          bash scripts/bench/fetch-speedometer.sh "$dir"
+          echo "dir=$(cygpath -w "$dir")" >> "$GITHUB_OUTPUT"
+
+      # The runner image's Chrome, wherever its installer put it.
+      - name: Find Chrome
+        id: chrome
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $found = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+                     "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ }
+          if (-not $found) { throw 'Chrome is not installed on this runner.' }
+          $exe = @($found)[0]
+          Write-Output "Chrome: $exe, $((Get-Item $exe).VersionInfo.ProductVersion)"
+          "exe=$exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Benchmark
+        env:
+          GLYPH: ${{ steps.unpack.outputs.exe }}
+          FIREFOX: ${{ steps.firefox.outputs.exe }}
+          CHROME: ${{ steps.chrome.outputs.exe }}
+          SPEEDOMETER: ${{ steps.speedometer.outputs.dir }}
+          ROUNDS: ${{ inputs.rounds || '3' }}
+          SOURCE: >-
+            ${{ steps.unpack.outputs.package }} from
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.build.outputs.run }}
+            (commit ${{ steps.build.outputs.sha }})
+        run: |
+          set -euo pipefail
+          if ! [[ "$ROUNDS" =~ ^[1-9]$ ]]; then
+            echo "The rounds input must be a whole number from 1 to 9." >&2
+            exit 1
+          fi
+          python -I scripts/bench/bench.py run \
+            --browser "Glyph=$GLYPH" --browser "Firefox=$FIREFOX" --browser "Chrome=$CHROME" \
+            --speedometer "$SPEEDOMETER" --rounds "$ROUNDS" \
+            --out bench-results/results.json --summary "$GITHUB_STEP_SUMMARY" --source "$SOURCE"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-results
+          path: bench-results/
+          retention-days: 90
+          if-no-files-found: warn
