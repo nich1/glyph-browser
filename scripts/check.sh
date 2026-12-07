@@ -420,6 +420,25 @@ check_winicon() {
   run_selftest scripts/winicon.py
 }
 
+# 15. No private key material: no PEM private key, PKCS#12 bundle, NSS
+#     database or oversized file in keys/ (docs/keys.md). The selftest first
+#     proves each rule still refuses what it should.
+check_private_keys() {
+  local name="no private key material (scripts/key-guard.py)"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  local out
+  if out="$("$python" -I scripts/key-guard.py selftest 2>&1 && "$python" -I scripts/key-guard.py check 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 # Runs SCRIPT's selftest, as checks 13 and 14 do.
 run_selftest() {
   local name="$1 selftest"
@@ -451,6 +470,7 @@ check_ledger
 check_try_checks
 check_winversion
 check_winicon
+check_private_keys
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"

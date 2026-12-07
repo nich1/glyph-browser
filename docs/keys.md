@@ -1,0 +1,111 @@
+# Update-signing keys
+
+Glyph's updater installs only updates signed with Glyph's key
+([DECISIONS.md](DECISIONS.md), Updates; the recipe is
+[spikes/updater.md](spikes/updater.md), sections 2 and 5). This page says
+where the keys live, how to make them, and what to do when one must change.
+
+## The keys
+
+| Key | Updater slot | Private key lives in | Public certificate |
+|---|---|---|---|
+| `glyph-mar-1`, the signing key | primary | GitHub Actions secrets, and the owner's Vaultwarden | `keys/update/release_primary.der`, `nightly_aurora_level3_primary.der`, `dep1.der` |
+| `glyph-mar-2`, the recovery key | secondary | the owner's Vaultwarden only; never near CI | `keys/update/release_secondary.der`, `nightly_aurora_level3_secondary.der`, `dep2.der` |
+
+Both are RSA-4096 with self-signed SHA-384 certificates. The six file names
+are the certificates Firefox 161.0.1 compiles into its updater
+(`toolkit/mozapps/update/updater/moz.build`, lines 110-131); every slot gets a
+Glyph key, so no channel can fall back to a Mozilla key.
+
+Offline copies exist **only in the owner's Vaultwarden**. No private key, PKCS#12
+bundle or NSS database is ever committed: `scripts/check.sh` (check 15,
+`scripts/key-guard.py`) fails if one is. No AI agent ever reads them:
+`.claude/settings.json` denies Claude Code reading or editing key files and
+running `bw get`, `bw list` or `gh secret`.
+
+Fingerprints (SHA-256 of each certificate): not yet made.
+
+## What CI gets
+
+Two repository secrets, both set by the key script through stdin:
+
+| Secret | Value |
+|---|---|
+| `GLYPH_MAR_SIGNING_P12` | base64 of `glyph-mar-1.p12`: the signing key and its certificate, nickname `glyph-mar-1`, encrypted with the passphrase below |
+| `GLYPH_MAR_SIGNING_P12_PASSWORD` | that passphrase |
+
+The signing job turns them into an NSS database for `signmar`
+([spikes/updater.md](spikes/updater.md), section 2.4), without putting the
+passphrase on a command line:
+
+```sh
+printf '%s' "$GLYPH_MAR_SIGNING_P12" | base64 -d > glyph-mar-1.p12
+printf '%s' "$GLYPH_MAR_SIGNING_P12_PASSWORD" > p12.pass
+mkdir nssdb && certutil -N -d nssdb --empty-password
+pk12util -i glyph-mar-1.p12 -d nssdb -w p12.pass
+rm -f glyph-mar-1.p12 p12.pass
+signmar -d nssdb -n glyph-mar-1 -s unsigned.mar signed.mar
+signmar -d nssdb -n glyph-mar-1 -v signed.mar
+```
+
+Only that job reads the secrets. The updater workflows may move them into a
+`release` environment that needs the owner's approval
+([spikes/updater.md](spikes/updater.md), section 5).
+
+## Making the keys
+
+The owner runs the script in their own terminal, never through an AI agent.
+On Windows, use Git Bash in the repository:
+
+```sh
+scripts/keys/new-update-keys.sh --dry-run   # rehearsal: throwaway keys, no upload
+scripts/keys/new-update-keys.sh             # the real thing
+```
+
+It needs `openssl` 3 and `base64` (both come with Git for Windows) and `gh`,
+signed in (`winget install --id GitHub.cli`, then `gh auth login`). It makes
+both keys in a new temporary folder only you can read, writes the six
+certificates to `keys/update/`, uploads the two secrets, then waits while you
+attach the private files to two Vaultwarden items, which it names. When you
+press Enter it overwrites and deletes the folder. It refuses to run without a
+terminal, and refuses if `keys/update/` already holds certificates. Then
+commit `keys/update/*.der` and add the two fingerprints it printed to this
+page, in one pull request.
+
+## Rotation
+
+An update carries one signature, and the *installed* updater checks it
+against the two certificates it was built with
+([spikes/updater.md](spikes/updater.md), sections 1.1 and 2.1). So a new key
+must be trusted by a release before anything is signed with it. To move from
+signing key A to a new key C, with recovery key B:
+
+1. Make C by hand the way the script does, and store it in Vaultwarden.
+   Release N carries A as primary and C as secondary, signed with A.
+2. Once most users run N or later, release M carries C as primary and B as
+   secondary, still signed with A.
+3. Replace the two secrets with C, and sign every release after M with C.
+
+A copy older than N when signing switches fails its update check and asks
+the user to download Glyph again. `scripts/keys/new-update-keys.sh --rotate`
+prints these steps and stops; it never makes a rotation key itself.
+
+## If a key leaks or is lost
+
+- **Signing key leaked** (a secret exposed, a log, a stolen Vaultwarden
+  export): an attacker still needs control of the update feed or of TLS to
+  it. Make a new signing key C at once. Ship one release, signed with A, that
+  carries C as primary and B as secondary, then replace the secrets with C.
+  Installed copies trust A until they take that release, so ship it fast and
+  say why in its notes.
+- **Recovery key leaked:** make a new recovery key D and ship a release
+  signed with A that carries A as primary and D as secondary.
+- **Signing key lost:** sign the next release with B, taken from Vaultwarden
+  by the owner on their own machine. That release carries a new signing key
+  as primary and B as secondary.
+- **Both lost:** installed copies can never update automatically again. Users
+  must reinstall from a download, and the README and release notes say so
+  ([spikes/updater.md](spikes/updater.md), section 5).
+
+After any of these, check `gh secret list` shows the secrets updated, and
+record what happened in the release notes.
