@@ -25,7 +25,17 @@ It needs only `curl` and `python3`. Run it locally with `scripts/upstream.sh`. F
 
 ## Trying the patches on the new release
 
-When the watcher opens an issue, the same run calls `.github/workflows/upstream-trial.yml`, which runs `scripts/try-version.sh <new version>` and posts its report as a comment on the issue. The run fails (red) if anything does not apply, so the issue and the run both say which patch needs work. Run the trial by hand from the Actions tab ("Upstream trial", input `version`, optional `issue`) for any release; without `issue` it comments on the open "Firefox <version> is out" issue if there is one, and always puts the report in the run summary.
+When the watcher opens an issue, the same run calls `.github/workflows/upstream-trial.yml`, which runs `scripts/try-version.sh <new version>`, opens an issue for each patch that does not apply (below), and posts the report as a comment on the release's issue, with links to those patch issues at the top. The run fails (red) if anything does not apply, so the issue and the run both say which patch needs work. Run the trial by hand from the Actions tab ("Upstream trial", input `version`, optional `issue`, optional `dry_run`) for any release; without `issue` it comments on the open "Firefox <version> is out" issue if there is one, and always puts the report in the run summary. With `dry_run` it opens no issue and posts no comment; the summary lists the patch issues it would open.
+
+### One issue per patch that does not apply
+
+For each patch the report's table marks as failing, alone or in order, `scripts/patch-issues.py open` opens an issue titled "Patch <path> does not apply to Firefox <version>", for an agent to fix. Its body has the patch path, the version, both statuses, the release's upstream issue, the run's URL, and that patch's section of the report (git apply's output, `patch --dry-run`'s, the failing hunks), cut to 40,000 characters at a line end. It gets the `upstream` label if the repository has one, as the watcher's issue does.
+
+It is idempotent: before opening one, it lists the repository's open issues and reuses an open issue with exactly that title, so a rerun opens no duplicate. A closed issue does not count: if a patch breaks again after its issue was closed, a new one opens. It reads the open issues with `gh issue list`, not GitHub search, whose index can lag behind an issue opened a minute earlier.
+
+The version, the paths and the output reach shell only through `env:`, and the script passes them to `gh` as arguments, never through a shell. It refuses a version that is not a release version, a path outside `patches/`, an upstream issue that is not a number, and a report it cannot read (no summary line, no `## Patches` table, a table row count that does not match the summary, a failing patch with no section) rather than opening nothing.
+
+`scripts/patch-issues.py selftest` (`scripts/check.sh` runs it) checks the title character for character, that a rerun against a fake GitHub opens nothing and reuses the issues, that a closed issue, a longer title or another version's title is not taken for a duplicate, the label, the dry run, the trimming, each refusal, and that `scripts/try-version.sh` still writes the report lines the parser reads. Removing any of its `raise` lines fails the selftest. Change the two scripts together.
 
 `scripts/try-version.sh <version>` does not build. In a scratch directory (`--work DIR`, default `$RUNNER_TEMP` or `$TMPDIR`/`glyph-try`; never `firefox-src/`) it:
 
@@ -41,4 +51,4 @@ It writes a Markdown report (`--report FILE`, default in the work directory) and
 
 ## Bumping is still manual
 
-To move to the new release, open a PR that bumps `version`, fixes the patches the trial report names, and re-runs the patch pipeline (fetch, apply the patches, build). Read the security advisories first: a security release takes the fast lane. Automating the bump is part of M5 in `docs/PLAN.md`.
+To move to the new release, open a PR that bumps `version`, fixes the patches the trial report and the patch issues name, and re-runs the patch pipeline (fetch, apply the patches, build). Read the security advisories first: a security release takes the fast lane. Automating the bump is part of M5 in `docs/PLAN.md`.

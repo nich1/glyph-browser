@@ -1,4 +1,5 @@
-# Try Glyph's patches against a Firefox release and post the report on the
+# Try Glyph's patches against a Firefox release, open one issue for each patch
+# that does not apply, and post the report, with links to those issues, on the
 # release's upstream issue. upstream-watch.yml calls it when it opens that
 # issue; run it by hand from the Actions tab for any release. See docs/upstream.md.
 name: Upstream trial
@@ -14,6 +15,11 @@ on:
         description: "Issue to comment on (default: the open 'Firefox <version> is out' issue, if any)"
         required: false
         type: string
+      dry_run:
+        description: "Open no issues and post no comment; the run summary says what would be opened"
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       version:
@@ -22,6 +28,10 @@ on:
       issue:
         required: false
         type: string
+      dry_run:
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: upstream-trial-${{ inputs.version }}
@@ -87,14 +97,13 @@ jobs:
           echo "report=$report" >> "$GITHUB_OUTPUT"
           cat "$report" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Post the report on the upstream issue
+      - name: Find the upstream issue
+        id: upstream
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
           ISSUE: ${{ inputs.issue }}
-          REPORT: ${{ steps.try.outputs.report }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           if [[ -z "$ISSUE" ]]; then
@@ -102,15 +111,66 @@ jobs:
             ISSUE="$(gh issue list --state open --search "\"Firefox ${VERSION} is out\" in:title" \
               --json number,title --jq "map(select(.title | startswith(\"${prefix}\"))) | .[0].number // empty")"
           fi
+          if [[ -n "$ISSUE" && ! "$ISSUE" =~ ^[0-9]+$ ]]; then
+            echo "::error::The upstream issue number is not a number."
+            exit 1
+          fi
+          echo "number=$ISSUE" >> "$GITHUB_OUTPUT"
+
+      # Exit 1 is the only status with a patch table to read; on 0 nothing
+      # fails, on 2 there is no report.
+      - name: Open an issue for each patch that does not apply
+        id: issues
+        if: steps.try.outputs.status == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          UPSTREAM: ${{ steps.upstream.outputs.number }}
+          REPORT: ${{ steps.try.outputs.report }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          links="$RUNNER_TEMP/patch-issues.md"
+          dry=()
+          if [[ "$DRY_RUN" == true ]]; then dry=(--dry-run); fi
+          python3 -I scripts/patch-issues.py open --report "$REPORT" --version "$VERSION" \
+            --run-url "$RUN_URL" --upstream-issue "$UPSTREAM" --links "$links" "${dry[@]}"
+          echo "links=$links" >> "$GITHUB_OUTPUT"
+          if [[ -s "$links" ]]; then
+            { echo ""; echo "## Issues for patches that do not apply"; echo ""; cat "$links"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Runs even if opening the issues failed, so the report is still posted.
+      - name: Post the report on the upstream issue
+        if: ${{ !cancelled() && inputs.dry_run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          ISSUE: ${{ steps.upstream.outputs.number }}
+          REPORT: ${{ steps.try.outputs.report }}
+          LINKS: ${{ steps.issues.outputs.links }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
           if [[ -z "$ISSUE" ]]; then
             echo "No open 'Firefox ${VERSION} is out' issue; the report is in this run's summary only."
             exit 0
           fi
           body="$RUNNER_TEMP/comment.md"
-          # GitHub caps a comment at 65536 characters.
+          # GitHub caps a comment at 65536 characters; the links come first,
+          # so cutting the report never drops them.
           {
-            head -c 60000 "$REPORT"
-            if (( $(wc -c < "$REPORT") > 60000 )); then
+            if [[ -n "$LINKS" && -s "$LINKS" ]]; then
+              echo "**Issues for patches that do not apply:**"
+              echo ""
+              head -c 4000 "$LINKS"
+              echo ""
+            fi
+            head -c 56000 "$REPORT"
+            if (( $(wc -c < "$REPORT") > 56000 )); then
               echo ""
               echo "(Report cut short; the full one is in the run summary.)"
             fi

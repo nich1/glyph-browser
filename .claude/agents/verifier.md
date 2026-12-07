@@ -64,7 +64,7 @@ or *observation* (harmless). Give the file and line, the situation, and what
 goes wrong. A finding is confirmed only if you reproduced it. If you found
 nothing, say what you tried, so the reader can judge how hard you looked.
 
-For each finding, suggest a ledger pattern: reuse one from the Entries
-table in `docs/ledger.md` if the mistake is the same kind, or propose a new
-kebab-case name. Say which stage could have caught it first (the ledger's
-"Earliest" column).
+For each finding, suggest a ledger pattern: reuse one already in the files
+of `docs/ledger/` (`scripts/ledger.py stats` lists them) if the mistake is
+the same kind, or propose a new kebab-case name. Say which stage could have
+caught it first (the ledger's "Earliest" column).

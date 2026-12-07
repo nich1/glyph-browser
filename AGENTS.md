@@ -93,7 +93,7 @@ change working.
 **Merging.** Never push to `main`, merge, force-push or enable auto-merge
 unless the owner says to. Your work ends at a pull request. A session the
 owner allows to merge follows the `merge` skill, which records the pull
-request's problems in `docs/ledger.md` first.
+request's problems in its own ledger file, `docs/ledger/<number>.md`, first.
 
 ## When something goes wrong
 
@@ -105,6 +105,8 @@ it fits. From strongest to weakest: a check in `scripts/check.sh` or CI, a
 script, a step in a skill, a line in an agent's role, a rule in this file.
 A rule here is the last resort.
 
-**The same kind of problem comes back:** `docs/ledger.md` records every
-problem found after a change was called done. A pattern seen twice gets a
-process fix on that ladder; `scripts/check.sh` enforces it.
+**The same kind of problem comes back:** the factory ledger records every
+problem found after a change was called done, one file per pull request in
+`docs/ledger/` (`docs/ledger.md` explains it; never add rows there). A
+pattern seen twice gets a process fix on that ladder; `scripts/check.sh`
+enforces it.
