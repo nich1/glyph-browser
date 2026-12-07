@@ -8,7 +8,8 @@
 #   scripts/ci/updater-proof.sh KEYS
 #
 # KEYS holds glyph-TEST-{primary,secondary,unrelated}.{key.pem,crt.pem,der},
-# primary and secondary being the two in keys/update/. Run from the
+# primary and secondary being the ones in keys/update/'s primary and
+# secondary slots. Run from the
 # repository root after `./mach build` and `./mach package`, with MOZCONFIG
 # set. Linux only. Needs certutil and pk12util (libnss3-tools) and xvfb-run.
 #

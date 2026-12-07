@@ -6,20 +6,23 @@
 #   scripts/updater.sh state        prints what apply would decide, changes nothing
 #   scripts/updater.sh selftest     proves the gate on small throwaway trees
 #
-# The updater is on only when keys/update/ holds both of Glyph's public
-# certificates, primary.der and secondary.der (keys/update/README.md).
-# Neither file: off, as Glyph always built. Anything in between, or a file
-# that is not a 4096-bit RSA certificate, stops the build: a build must never
-# quietly trust the wrong key or quietly lose its updater.
+# The updater is on only when keys/update/ holds Glyph's public certificates
+# under the names of Firefox's six non-test updater certificates
+# (keys/update/README.md; scripts/keys/new-update-keys.sh writes them):
+#   primary slots    release_primary.der nightly_aurora_level3_primary.der dep1.der
+#   secondary slots  release_secondary.der nightly_aurora_level3_secondary.der dep2.der
+# None of them: off, as Glyph always built. Anything in between, a file that
+# is not a 4096-bit RSA certificate, primary slots that differ from each other
+# (or secondary slots), or the same key in both, stops the build: a build must
+# never quietly trust the wrong key or quietly lose its updater.
 #
 # When on, apply:
-#   - copies primary.der over release_primary.der,
-#     nightly_aurora_level3_primary.der and dep1.der, and secondary.der over
-#     the three secondary slots, in toolkit/mozapps/update/updater/. Which pair
-#     the updater compiles in depends on the update channel
-#     (toolkit/mozapps/update/updater/moz.build:110-128); replacing all six
-#     means no channel falls back to a Mozilla key. xpcshellCertificate.der
-#     feeds only the test updater, which --disable-tests doesn't build.
+#   - copies each of the six over its namesake in
+#     toolkit/mozapps/update/updater/. Which pair the updater compiles in
+#     depends on the update channel (toolkit/mozapps/update/updater/moz.build:
+#     110-128); replacing all six means no channel falls back to a Mozilla
+#     key. xpcshellCertificate.der feeds only the test updater, which
+#     --disable-tests doesn't build.
 #   - for the nightly channel, sets the default of app.update.channel in
 #     browser/app/profile/channel-prefs.js to "nightly". The build itself stays
 #     on Firefox's release channel (build/mozconfig), so a nightly has the
@@ -88,25 +91,44 @@ fingerprint() {
 # decide KEYDIR: sets gate (on|off) and why. Validates only what needs no
 # Firefox source.
 decide() {
-  local keys="$1"
-  local p="$keys/primary.der" s="$keys/secondary.der"
-  if [[ ! -e "$p" && ! -e "$s" ]]; then
+  local keys="$1" f present="" missing=""
+  for f in $primary_slots $secondary_slots; do
+    if [[ -e "$keys/$f" ]]; then present="$present $f"; else missing="$missing $f"; fi
+  done
+  if [[ -z "$present" ]]; then
     gate=off
-    why="keys/update/ has no Glyph certificates (primary.der, secondary.der)"
+    why="keys/update/ has no Glyph certificates (the six updater .der files)"
     return
   fi
-  [[ -f "$p" ]] || die "keys/update/ has secondary.der but no primary.der. Add both certificates, or neither."
-  [[ -f "$s" ]] || die "keys/update/ has primary.der but no secondary.der. Add both certificates, or neither."
+  [[ -z "$missing" ]] || die "keys/update/ has${present} but not${missing}. Add all six certificates, or none."
   have_openssl || die "keys/update/ has certificates, and checking them needs openssl, which is not installed."
-  local pm sm
-  pm="$(check_cert "$p" "keys/update/primary.der")"
-  sm="$(check_cert "$s" "keys/update/secondary.der")"
-  [[ "$pm" != "$sm" ]] \
-    || die "keys/update/primary.der and secondary.der are for the same key. The secondary slot holds a separate recovery key."
+  local first_p="" first_s="" m
+  for f in $primary_slots; do
+    [[ -f "$keys/$f" ]] || die "keys/update/$f is not a file."
+    m="$(check_cert "$keys/$f" "keys/update/$f")"
+    if [[ -z "$first_p" ]]; then
+      first_p="$f"
+      primary_modulus="$m"
+    else
+      cmp -s "$keys/$first_p" "$keys/$f" \
+        || die "keys/update/$f differs from $first_p. The three primary slots hold the same certificate."
+    fi
+  done
+  for f in $secondary_slots; do
+    [[ -f "$keys/$f" ]] || die "keys/update/$f is not a file."
+    m="$(check_cert "$keys/$f" "keys/update/$f")"
+    if [[ -z "$first_s" ]]; then
+      first_s="$f"
+      secondary_modulus="$m"
+    else
+      cmp -s "$keys/$first_s" "$keys/$f" \
+        || die "keys/update/$f differs from $first_s. The three secondary slots hold the same certificate."
+    fi
+  done
+  [[ "$primary_modulus" != "$secondary_modulus" ]] \
+    || die "keys/update/$first_p and $first_s are for the same key. The secondary slots hold a separate recovery key."
   gate=on
-  why="keys/update/ has both Glyph certificates"
-  primary_modulus="$pm"
-  secondary_modulus="$sm"
+  why="keys/update/ has all six Glyph certificates"
 }
 
 decide_channel() {
@@ -167,21 +189,17 @@ Firefox's channel-prefs.js changed: update scripts/updater.sh."
     grep -qxF 'pref("app.update.channel", "nightly");' "$prefs" || die "could not set the nightly channel in $channel_prefs."
   fi
 
-  for f in $primary_slots; do
-    cp "$root/keys/update/primary.der" "$src/$updater_dir/$f"
-    cmp -s "$root/keys/update/primary.der" "$src/$updater_dir/$f" || die "copying primary.der to $f failed."
-  done
-  for f in $secondary_slots; do
-    cp "$root/keys/update/secondary.der" "$src/$updater_dir/$f"
-    cmp -s "$root/keys/update/secondary.der" "$src/$updater_dir/$f" || die "copying secondary.der to $f failed."
+  for f in $primary_slots $secondary_slots; do
+    cp "$root/keys/update/$f" "$src/$updater_dir/$f"
+    cmp -s "$root/keys/update/$f" "$src/$updater_dir/$f" || die "copying $f failed."
   done
 
   printf 'updater=on\nchannel=%s\n' "$channel" > "$marker"
   echo "Updater: ON, because $why. Channel $channel (MAR channel ID glyph-$channel)."
-  echo "  primary   SHA-256 $(fingerprint "$root/keys/update/primary.der")"
-  echo "            over $primary_slots"
-  echo "  secondary SHA-256 $(fingerprint "$root/keys/update/secondary.der")"
-  echo "            over $secondary_slots"
+  echo "  primary   SHA-256 $(fingerprint "$root/keys/update/release_primary.der")"
+  echo "            $primary_slots"
+  echo "  secondary SHA-256 $(fingerprint "$root/keys/update/release_secondary.der")"
+  echo "            $secondary_slots"
 }
 
 # --- selftest -----------------------------------------------------------------
@@ -206,15 +224,15 @@ cmd_selftest() {
   openssl x509 -inform DER -in a.der -out a.pem
 
   # A fake Glyph checkout (just this script) and a fake Firefox tree.
-  fresh() { # keys...: names of files to put in keys/update/ as primary, secondary
+  fresh() { # [primary-file secondary-file]: put in keys/update/ under the six slot names
     rm -rf repo src
     mkdir -p repo/scripts repo/keys/update "src/$updater_dir" src/browser/app/profile
     cp "$root/scripts/updater.sh" repo/scripts/
     local n=1 f
     for f in $primary_slots $secondary_slots $test_slot; do cp "moz$n.der" "src/$updater_dir/$f"; n=$((n + 1)); done
     printf '%s\n%s\n' '// channel prefs' "$channel_line" > "src/$channel_prefs"
-    [[ -z "${1:-}" ]] || cp "$1" repo/keys/update/primary.der
-    [[ -z "${2:-}" ]] || cp "$2" repo/keys/update/secondary.der
+    if [[ -n "${1:-}" ]]; then for f in $primary_slots; do cp "$1" "repo/keys/update/$f"; done; fi
+    if [[ -n "${2:-}" ]]; then for f in $secondary_slots; do cp "$2" "repo/keys/update/$f"; done; fi
   }
   run() { # expect(pass|fail) name message-substring [env...]
     local expect="$1" name="$2" want="$3" out rc=0
@@ -266,22 +284,32 @@ cmd_selftest() {
   fresh a.der b.der
   run fail "unknown channel" "must be release or nightly" GLYPH_UPDATE_CHANNEL=beta
   fresh a.der
-  run fail "primary only" "no secondary.der" GLYPH_UPDATE_CHANNEL=
+  run fail "primary slots only" "but not release_secondary.der" GLYPH_UPDATE_CHANNEL=
   fresh "" b.der
-  run fail "secondary only" "no primary.der" GLYPH_UPDATE_CHANNEL=
-  expect_true "secondary only: Firefox's slots untouched" untouched
+  run fail "secondary slots only" "but not release_primary.der" GLYPH_UPDATE_CHANNEL=
+  expect_true "secondary slots only: Firefox's slots untouched" untouched
+  fresh a.der b.der
+  rm repo/keys/update/dep2.der
+  run fail "one slot missing" "but not dep2.der" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  cp b.der repo/keys/update/dep1.der
+  run fail "primary slots differ" "dep1.der differs from release_primary.der" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  cp a.der repo/keys/update/nightly_aurora_level3_secondary.der
+  run fail "secondary slots differ" "nightly_aurora_level3_secondary.der differs" GLYPH_UPDATE_CHANNEL=
   fresh a.pem b.der
   run fail "PEM instead of DER" "not an X.509 certificate in DER form" GLYPH_UPDATE_CHANNEL=
   printf 'not a certificate' > junk.der
   fresh a.der junk.der
-  run fail "not a certificate" "secondary.der is not an X.509" GLYPH_UPDATE_CHANNEL=
+  run fail "not a certificate" "release_secondary.der is not an X.509" GLYPH_UPDATE_CHANNEL=
   : > empty.der
   fresh empty.der b.der
-  run fail "empty file" "primary.der is not an X.509" GLYPH_UPDATE_CHANNEL=
+  run fail "empty file" "release_primary.der is not an X.509" GLYPH_UPDATE_CHANNEL=
   fresh short.der b.der
   run fail "2048-bit key" "not for a 4096-bit key" GLYPH_UPDATE_CHANNEL=
   fresh a.der a.der
-  run fail "same key twice" "same key" GLYPH_UPDATE_CHANNEL=
+  run fail "same key in both" "same key" GLYPH_UPDATE_CHANNEL=
+  expect_true "same key in both: Firefox's slots untouched" untouched
   fresh a.der b.der
   cp a.der "src/$updater_dir/release_primary.der"
   run fail "a key Firefox ships" "same key as Firefox's own release_primary.der" GLYPH_UPDATE_CHANNEL=

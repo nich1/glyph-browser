@@ -29,17 +29,20 @@ certificates to `keys/update/`: see "The updater gate" below.
 ## The updater gate
 
 Firefox's updater is built only when `keys/update/` holds Glyph's two public
-certificates, `primary.der` and `secondary.der` (`keys/update/README.md`).
+certificates, under the names of Firefox's six updater certificates
+(`release_primary.der`, `release_secondary.der` and so on;
+`keys/update/README.md`).
 `scripts/apply.sh` runs `scripts/updater.sh`, which logs the decision
 (`Updater: OFF, because keys/update/ has no Glyph certificates` or
 `Updater: ON` with both certificates' SHA-256 fingerprints), copies the
-certificates over Firefox's six non-test ones, and writes it to
+six over Firefox's, and writes it to
 `firefox-src/.glyph-updater`, which `build/mozconfig` reads. With the gate
 open the build has `--enable-updater`, Firefox's release update channel and
 the MAR channel ID `glyph-release` (or `glyph-nightly` with
 `GLYPH_UPDATE_CHANNEL=nightly`); Windows also has
 `--disable-maintenance-service` and `--disable-update-agent`
-(`build/mozconfig.win64`). One certificate without the other, or a
+(`build/mozconfig.win64`). Some of the six without the others, slots that
+disagree, or a
 certificate that is not RSA-4096 in DER form, stops `apply.sh` before it
 touches the tree. `bash scripts/updater.sh state` prints which way the gate
 stands; `scripts/check.sh` runs its selftest. docs/DEFAULTS.md, "Security:

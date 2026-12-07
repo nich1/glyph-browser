@@ -1,7 +1,12 @@
-# Only public certificates (*.der) and the README belong here. Private keys,
-# key stores and NSS databases never do, whatever their name.
+# Only Glyph's public certificates, under the names of Firefox's six
+# updater certificates, and the README belong here. Private keys, key stores
+# and NSS databases never do, whatever their name.
 *
 !.gitignore
 !README.md
-!primary.der
-!secondary.der
+!release_primary.der
+!nightly_aurora_level3_primary.der
+!dep1.der
+!release_secondary.der
+!nightly_aurora_level3_secondary.der
+!dep2.der

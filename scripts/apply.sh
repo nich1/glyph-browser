@@ -131,8 +131,8 @@ sha256() {
 }
 # The updater's certificates, if any (scripts/updater.sh).
 update_certs=()
-for f in keys/update/primary.der keys/update/secondary.der; do
-  if [[ -f "$f" ]]; then update_certs+=("$f"); fi
+for f in release_primary.der nightly_aurora_level3_primary.der dep1.der release_secondary.der nightly_aurora_level3_secondary.der dep2.der; do
+  if [[ -f "keys/update/$f" ]]; then update_certs+=("keys/update/$f"); fi
 done
 fingerprint="$(
   {

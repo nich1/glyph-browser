@@ -81,8 +81,12 @@ jobs:
               -keyout "$keys/glyph-TEST-$n.key.pem" -out "$keys/glyph-TEST-$n.crt.pem" 2> /dev/null
             openssl x509 -in "$keys/glyph-TEST-$n.crt.pem" -outform DER -out "$keys/glyph-TEST-$n.der"
           done
-          cp "$keys/glyph-TEST-primary.der" keys/update/primary.der
-          cp "$keys/glyph-TEST-secondary.der" keys/update/secondary.der
+          for f in release_primary.der nightly_aurora_level3_primary.der dep1.der; do
+            cp "$keys/glyph-TEST-primary.der" "keys/update/$f"
+          done
+          for f in release_secondary.der nightly_aurora_level3_secondary.der dep2.der; do
+            cp "$keys/glyph-TEST-secondary.der" "keys/update/$f"
+          done
           bash scripts/updater.sh state
           echo "KEYS=$keys" >> "$GITHUB_ENV"
 
@@ -174,8 +178,14 @@ jobs:
           for n in primary secondary; do
             openssl req -x509 -newkey rsa:4096 -nodes -days 2 \
               -subj "/CN=Glyph TEST update key $n, not for release" \
-              -keyout "$keys/glyph-TEST-$n.key.pem" -outform DER -out "keys/update/$n.der" 2> /dev/null
+              -keyout "$keys/glyph-TEST-$n.key.pem" -outform DER -out "$keys/glyph-TEST-$n.der" 2> /dev/null
             rm "$keys/glyph-TEST-$n.key.pem"
+          done
+          for f in release_primary.der nightly_aurora_level3_primary.der dep1.der; do
+            cp "$keys/glyph-TEST-primary.der" "keys/update/$f"
+          done
+          for f in release_secondary.der nightly_aurora_level3_secondary.der dep2.der; do
+            cp "$keys/glyph-TEST-secondary.der" "keys/update/$f"
           done
           bash scripts/updater.sh state
 
