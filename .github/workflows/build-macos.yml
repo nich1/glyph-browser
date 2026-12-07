@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
 
 # As in build-linux.yml: a newer push to a pull request replaces its running
-# build, but builds on main always finish (a macOS build takes over two hours,
+# build, but builds on main always finish (a macOS job takes about two hours,
 # so cancelling would leave main without one after a few merges).
 concurrency:
   group: build-macos-${{ github.ref }}
@@ -111,7 +111,7 @@ jobs:
           df -h "$HOME"
 
       - name: Build
-        # A cold build takes 2 to 2.5 hours. Stop well before the job's limit so
+        # The build step took 94 to 105 minutes (run 47731317597: 104.6). Stop well before the job's limit so
         # the diagnostics step below still runs if it hangs.
         timeout-minutes: 240
         working-directory: firefox-src
