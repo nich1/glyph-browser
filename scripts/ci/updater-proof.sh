@@ -280,6 +280,8 @@ check "tests/runtime/update_check.py exits 0" test "$client_rc" = 0
 {
   echo "## Updater proof (TEST keys)"
   echo ""
+  echo "Update version of this build: \`$uv\` (\`update_version=\` in firefox-src/.glyph-updater)."
+  echo ""
   echo "| Check | Result |"
   echo "|---|---|"
   printf '%s\n' "${results[@]}"

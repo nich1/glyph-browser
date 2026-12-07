@@ -148,9 +148,16 @@ MAR: `<objdir>/dist/host/bin/mar -H glyph-<channel> -V <update_version> -i <name
 `update_version` from `firefox-src/.glyph-updater`. It is Firefox's version and
 the build number, the commit count (`161.0.1.812`, `scripts/updater.sh`), and
 the updater refuses a MAR that is not newer than its own
-(`patches/updater/030-update-version.patch`). The job uploads it with
-`application.ini` for the feed. The build checks out the full history
-(`fetch-depth: 0`), or `apply.sh` stops.
+(`patches/updater/030-update-version.patch`). The same string is
+compiled into the build as `GLYPH_UPDATE_VERSION`, which the browser compares
+offered updates with, so the MAR's version, the build's and the feed's
+`appVersion` are one value. The job writes it, alone on one line, to
+`update-version.txt` and uploads it beside `application.ini`; the feed job
+passes it to `scripts/release/feed.py` as `appVersion` (`--app-version`, which
+must be `<[Gecko] MaxVersion>.<n>`). `scripts/apply.sh` also logs it
+(`update version 161.0.1.812`), and `bash scripts/updater.sh state` prints it
+(`update_version=`). The build checks out the full history (`fetch-depth: 0`),
+or `apply.sh` stops.
 
 **The `sign` job** is the only job with the signing secret. It:
 
