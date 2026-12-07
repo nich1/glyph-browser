@@ -4,7 +4,9 @@
 # checks where a first start makes its profile (%APPDATA%\Glyph\Glyph), then
 # starts the browser headless and reads Glyph's settings, policies,
 # extensions and telemetry state back over Marionette. It then runs the
-# installer silently and checks the installed copy the same way. The
+# installer silently and checks the installed copy the same way, then
+# installs again into Program Files with the README's all-users command and
+# checks that copy too. The
 # compatibility smoke test runs against the zip's build for information only:
 # it never fails the job.
 name: Windows runtime test
@@ -280,6 +282,41 @@ jobs:
       - name: Check the installed build at runtime
         env:
           INSTALL: ${{ steps.install.outputs.install }}
+        run: python scripts/check-package.py "$INSTALL" --run
+
+      # The README's "Installing for all users": the same installer with
+      # /InstallDirectoryPath= into Program Files, as the README writes it, so
+      # the documented command can't drift. The runner's account is an
+      # administrator without a UAC prompt, so the installer's elevation
+      # (toolkit/mozapps/installer/windows/nsis/common.nsh, InstallOnInitCommon)
+      # goes through unattended; the README's prompt is not tested here.
+      - name: Install for all users into Program Files
+        id: allusers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $readme = Get-Content -Raw README.md
+          # The README's line: Start-Process .\glyph-setup.exe -ArgumentList '<argument>'
+          $m = [regex]::Match($readme, '(?m)^Start-Process \.\\glyph-setup\.exe -ArgumentList ''(/InstallDirectoryPath="([^"]+)")''\s*$')
+          if (-not $m.Success) { throw "README.md has no Start-Process .\glyph-setup.exe -ArgumentList '/InstallDirectoryPath=...' line." }
+          $arg = $m.Groups[1].Value
+          $dir = $m.Groups[2].Value
+          if ($dir -ne (Join-Path $env:ProgramFiles 'Glyph')) { throw "The README installs into $dir, not $env:ProgramFiles\Glyph." }
+          if (Test-Path $dir) { throw "$dir exists before the install." }
+          $installer = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'installer') -Filter '*.win64.installer.exe')[0].FullName
+          Write-Output "Running: $installer $arg"
+          $p = Start-Process -FilePath $installer -ArgumentList $arg -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer exited with $($p.ExitCode)." }
+          $exe = Join-Path $dir 'glyph.exe'
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $exe); $i++) { Start-Sleep -Seconds 5 }
+          if (-not (Test-Path $exe)) { throw "No $exe after the installer finished." }
+          Get-ChildItem $dir | Format-Table Name, Length -AutoSize | Out-String | Write-Output
+          "install=$dir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Starts the Program Files copy and reads its settings back.
+      - name: Check the all-users install at runtime
+        env:
+          INSTALL: ${{ steps.allusers.outputs.install }}
         run: python scripts/check-package.py "$INSTALL" --run
 
       # Websites keep a dark colour scheme under resistFingerprinting

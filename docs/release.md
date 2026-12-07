@@ -218,7 +218,11 @@ The `publish` job:
    what changed since the previous `v*` tag (first lines of the commits),
    install notes per platform (SmartScreen on Windows, the macOS approval
    above, "extract and run `glyph`" on Linux), and how to check
-   `SHA256SUMS` on each platform;
+   `SHA256SUMS` on each platform. The Windows notes carry this line, pointing
+   at the README section that `test-windows.yml` keeps honest: "Glyph
+   installs for your account only. To install it for all users, in Program
+   Files, see [Installing for all users](https://github.com/nich1/glyph-browser#installing-for-all-users);
+   every update will then ask for administrator permission.";
 3. creates the release as a **draft** with every asset, then publishes it,
    so the release page never shows half the files. It is marked pre-release
    while Glyph is in beta, as `v0.1.0-beta.1` is.
