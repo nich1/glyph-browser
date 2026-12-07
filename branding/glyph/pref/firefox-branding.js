@@ -14,5 +14,6 @@ pref("startup.homepage_welcome_url.additional", "");
 // 0 keeps Firefox's self-XSS protection, as Firefox's release branding does.
 pref("devtools.selfxss.count", 0);
 
-// No app.update.* prefs yet: Glyph builds without the updater
-// (build/mozconfig, --disable-updater). Spike S3 sets them.
+// No app.update.* prefs here: settings/glyph.cfg sets the ones Firefox keeps
+// in branding (interval, wait times, manual and details URLs), next to the
+// other update settings.

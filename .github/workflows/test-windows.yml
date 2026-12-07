@@ -231,10 +231,13 @@ jobs:
           EXE: ${{ steps.unpack.outputs.exe }}
         run: python tests/runtime/strict_check.py --browser "$EXE"
 
-      # The full installer, silent (/S), as an administrator (the runner's
-      # account), so for all users into %ProgramFiles%\Glyph: InstallDir is
-      # $PROGRAMFILES64\${BrandFullName} (browser/installer/windows/nsis/installer.nsi)
-      # and BrandFullName is Glyph (branding/glyph/branding.nsi).
+      # The full installer, silent (/S). It installs for the current user, into
+      # %LOCALAPPDATA%\Programs\Glyph, even for an administrator (the runner's
+      # account): InstallDir is $LOCALAPPDATA\Programs\${BrandFullName}
+      # (patches/updater/020-windows-per-user-install.patch) and BrandFullName
+      # is Glyph (branding/glyph/branding.nsi). The uninstall entry is under
+      # HKLM when the installer can write there, as it can on the runner, and
+      # under HKCU otherwise (installer.nsi, $RegHive), so both are searched.
       - name: Install with the installer
         id: install
         shell: pwsh
@@ -246,16 +249,18 @@ jobs:
           Write-Output "Installer: $($found[0].Name), $([math]::Round($found[0].Length / 1MB, 1)) MB"
           $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "The installer exited with $($p.ExitCode)." }
-          $dir = Join-Path $env:ProgramFiles 'Glyph'
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Glyph'
+          $programFiles = Join-Path $env:ProgramFiles 'Glyph'
           $exe = Join-Path $dir 'glyph.exe'
           # The self-extractor waits for setup.exe; allow a little longer anyway.
           for ($i = 0; $i -lt 60 -and -not (Test-Path $exe); $i++) { Start-Sleep -Seconds 5 }
           if (-not (Test-Path $exe)) { throw "No $exe after the installer finished." }
           Get-ChildItem $dir | Format-Table Name, Length -AutoSize | Out-String | Write-Output
           if (Test-Path (Join-Path $dir 'firefox.exe')) { throw "firefox.exe is installed next to glyph.exe." }
+          if (Test-Path $programFiles) { throw "The installer also wrote $programFiles; it should install only for the user." }
 
           # The uninstall entry (Settings > Apps) names Glyph and this folder.
-          $entries = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' |
+          $entries = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
             Get-ItemProperty | Where-Object { $_.InstallLocation -and ($_.InstallLocation.TrimEnd('\') -eq $dir) })
           if ($entries.Count -ne 1) { throw "Expected one uninstall entry for $dir, found $($entries.Count)." }
           $entry = $entries[0]

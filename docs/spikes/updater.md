@@ -2,7 +2,9 @@
 
 **Question:** can Firefox's built-in updater install updates signed with Glyph's key from a static feed, with no Mozilla update servers?
 
-**Status:** written recipe. Nothing here is built yet. The hands-on part (update 0.0.1 to 0.0.2 on Linux, then Windows) waits for S1 and follows the test plan in section 6.
+**Status:** the build side is in place behind a gate: `scripts/updater.sh` turns the updater on only when `keys/update/` holds Glyph's certificates, under the names of Firefox's six updater certificates (`release_primary.der` and so on) (`keys/update/README.md`, `docs/BUILDING.md`, "The updater gate"). `.github/workflows/updater-proof.yml` runs section 6's signature, channel and downgrade tests on Linux with throwaway TEST keys, by applying MARs with the built updater directly. The in-browser flow (feed check, download, staging, restart; steps 8 to 11 and 14 to 17) and the Windows steps are still to do.
+
+**Open gap: replay of older Glyph MARs.** Every Glyph build on Firefox 161.0.1 has the version 161.0.1. The updater refuses only a MAR whose version is lower than its own (`toolkit/mozapps/update/updater/updater.cpp:3428`, `VerifyProductInformation` with `MOZ_APP_VERSION`), and the browser skips an offered update only when its version is lower, or equal with the same build ID (`toolkit/mozapps/update/UpdateService.sys.mjs:1955-1964`, `updateIsAtLeastAsOldAs`). So an older Glyph MAR, properly signed, for the same Firefox version passes both checks if a feed offers it: a compromised feed could roll a user back to an older Glyph build on the same Firefox base. The fix, a per-build MAR version, is a later pull request, pending the owner's decision.
 
 **Short answer:** yes. The client does the version filtering itself, so a static `update.xml` per platform works. The signing key is a pair of DER files compiled into the updater, so swapping in Glyph's key means replacing those files before the build. Three things need care: the Windows maintenance service can't be used, the update URL is a build-time patch rather than a pref, and the updater accepts exactly one signature per MAR, which shapes key rotation.
 

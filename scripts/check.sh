@@ -503,6 +503,30 @@ run_selftest() {
   fi
 }
 
+# The updater gate (scripts/updater.sh) still keeps the updater off
+#     without Glyph's certificates, puts both into all six slots with them,
+#     and refuses each kind of bad certificate or half-done setup. Also says
+#     which way the gate stands for this checkout.
+check_updater_gate() {
+  local name="scripts/updater.sh selftest"
+  if ! command -v openssl > /dev/null 2>&1; then
+    skip "$name: no openssl"
+    return
+  fi
+  local out state
+  if ! out="$(bash scripts/updater.sh selftest 2>&1)"; then
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+    return
+  fi
+  if ! state="$(bash scripts/updater.sh state 2>&1)"; then
+    fail "$name" "keys/update/ is not usable: $state"
+    return
+  fi
+  pass "$name; this checkout: $state"
+}
+
 check_workflows
 check_scripts
 check_version
@@ -522,6 +546,7 @@ check_patch_issues
 check_feed
 check_unnumbered
 check_private_keys
+check_updater_gate
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"
