@@ -451,7 +451,7 @@ run_selftest() {
   fi
 }
 
-# 17. The updater gate (scripts/updater.sh) still keeps the updater off
+# The updater gate (scripts/updater.sh) still keeps the updater off
 #     without Glyph's certificates, puts both into all six slots with them,
 #     and refuses each kind of bad certificate or half-done setup. Also says
 #     which way the gate stands for this checkout.

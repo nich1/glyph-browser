@@ -41,8 +41,11 @@ ac_add_options --disable-crashreporter
 #   A nightly differs only in app.update.channel, its feed (scripts/updater.sh).
 # - The MAR channel ID: the updater applies only MARs stamped glyph-<channel>
 #   (build/moz.configure/update-programs.configure:146-160,
-#   toolkit/mozapps/update/updater/archivereader.cpp:119-149), so a genuine
-#   Mozilla MAR fails even before its signature is checked against Glyph's key.
+#   toolkit/mozapps/update/updater/archivereader.cpp:119-149). It is a second
+#   barrier after the signature: the updater checks the signature first and the
+#   channel ID only then (toolkit/mozapps/update/updater/updater.cpp:3420-3429),
+#   so a genuine Mozilla MAR fails on its signature (error 19), and a MAR signed
+#   with Glyph's key for the other channel fails on the channel ID (error 22).
 # The Windows-only options are in build/mozconfig.win64.
 glyph_updater=off
 glyph_channel=

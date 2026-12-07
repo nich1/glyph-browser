@@ -14,11 +14,13 @@ on:
     paths:
       - ".github/workflows/updater-proof.yml"
       - "build/mozconfig"
+      - "build/mozconfig.win64"
       - "keys/update/**"
       - "patches/updater/**"
       - "scripts/apply.sh"
       - "scripts/updater.sh"
       - "scripts/ci/updater-proof.sh"
+      - "scripts/ci/check-updater-config.py"
       - "version"
   workflow_dispatch:
 
@@ -34,6 +36,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
+      # The only job allowed to build with TEST certificates (scripts/updater.sh).
+      GLYPH_ALLOW_TEST_KEYS: "1"
       SCCACHE_CACHE_SIZE: 3G
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
@@ -163,6 +167,9 @@ jobs:
   configure-windows:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      # The only job allowed to build with TEST certificates (scripts/updater.sh).
+      GLYPH_ALLOW_TEST_KEYS: "1"
     steps:
       - uses: actions/checkout@v7
         with:

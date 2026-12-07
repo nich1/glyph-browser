@@ -78,6 +78,13 @@ check_cert() {
     || die "$label is not for an RSA key. The updater verifies RSA signatures only."
   grep -q 'Public-Key: (4096 bit)' <<<"$text" \
     || die "$label is not for a 4096-bit key. Only a 4096-bit key gives the SHA-384 signatures the updater accepts."
+  # Test certificates name themselves TEST in the subject (updater-proof.yml);
+  # only a job that sets GLYPH_ALLOW_TEST_KEYS=1 may build with one.
+  local subject
+  subject="$(cd "$dir" && openssl x509 -inform DER -in "$base" -noout -subject)"
+  if grep -q 'TEST' <<<"$subject" && [[ "${GLYPH_ALLOW_TEST_KEYS:-}" != 1 ]]; then
+    die "$label is a TEST certificate ($subject). Only the updater proof (GLYPH_ALLOW_TEST_KEYS=1) builds with test keys."
+  fi
   (cd "$dir" && openssl x509 -inform DER -in "$base" -noout -modulus)
 }
 
@@ -219,6 +226,14 @@ cmd_selftest() {
     rm -f "$1.key"
   }
   mk a 4096; mk b 4096; mk short 2048
+  # 4096 bits but not rsaEncryption: an RSA-PSS key.
+  openssl req -x509 -newkey rsa-pss -pkeyopt rsa_keygen_bits:4096 -nodes -keyout pss.key \
+    -subj "/CN=Glyph updater selftest pss" -days 1 -outform DER -out pss.der > /dev/null 2>&1 \
+    || die "selftest: openssl could not make an RSA-PSS certificate."
+  rm -f pss.key
+  openssl req -x509 -newkey rsa:4096 -nodes -keyout t.key -subj "/CN=Glyph TEST update key, not for release" \
+    -days 1 -outform DER -out testkey.der > /dev/null 2>&1 || die "selftest: openssl could not make a certificate."
+  rm -f t.key
   local i
   for i in 1 2 3 4 5 6 7; do mk "moz$i" 2048; done
   openssl x509 -inform DER -in a.der -out a.pem
@@ -313,6 +328,17 @@ cmd_selftest() {
   fresh a.der b.der
   cp a.der "src/$updater_dir/release_primary.der"
   run fail "a key Firefox ships" "same key as Firefox's own release_primary.der" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  cp b.der "src/$updater_dir/dep2.der"
+  run fail "a recovery key Firefox ships" "same key as Firefox's own dep2.der" GLYPH_UPDATE_CHANNEL=
+  fresh pss.der b.der
+  run fail "4096-bit key, not RSA" "not for an RSA key" GLYPH_UPDATE_CHANNEL=
+  fresh testkey.der b.der
+  run fail "TEST certificate, not allowed" "is a TEST certificate" GLYPH_UPDATE_CHANNEL= GLYPH_ALLOW_TEST_KEYS=
+  fresh a.der testkey.der
+  run fail "TEST recovery certificate, not allowed" "release_secondary.der is a TEST certificate" GLYPH_UPDATE_CHANNEL= GLYPH_ALLOW_TEST_KEYS=
+  fresh testkey.der b.der
+  run pass "TEST certificate, GLYPH_ALLOW_TEST_KEYS=1" "Updater: ON" GLYPH_UPDATE_CHANNEL= GLYPH_ALLOW_TEST_KEYS=1
   fresh a.der b.der
   cp moz1.der "src/$updater_dir/release_tertiary.der"
   run fail "Firefox added a certificate" "Firefox changed its updater certificates" GLYPH_UPDATE_CHANNEL=

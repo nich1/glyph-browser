@@ -31,6 +31,7 @@ don't matter, only its key. The owner makes them with
 | None of the six | No updater. Nothing trusts a key that does not exist yet. |
 | All six, each a valid 4096-bit RSA certificate, the primary files identical, the secondary files identical, two different keys, neither one of Mozilla's | The updater, trusting only these two keys |
 | Anything else (some files missing, slots that differ, a PEM file, a short key, the same key in both) | `apply.sh` stops with the reason |
+| A certificate whose subject contains `TEST` | `apply.sh` stops, unless `GLYPH_ALLOW_TEST_KEYS=1`, which only `.github/workflows/updater-proof.yml` sets |
 
 With all six, `scripts/updater.sh` copies each over its namesake in
 `toolkit/mozapps/update/updater/`, so no Glyph build trusts a Mozilla key
