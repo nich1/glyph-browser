@@ -374,10 +374,15 @@ which follows changes live).
 
 **Two catches.**
 
-1. **An excepted site gets no fingerprinting protection at all**, not
-   Standard's. The exemption makes `ShouldResistFingerprinting` false, and the
+1. **An excepted site loses its fingerprinting protection**, not just
+   Strict's. The exemption makes `ShouldResistFingerprinting` false, and the
    same check gates FPP, so the site also loses the canvas noise and the
-   other FPP protections it would have in Standard. Decision 3.
+   other FPP protections it would have in Standard. Two things stay: window
+   rounding, which uses the global check (`AppWindow.cpp:2389`), and
+   letterboxing. The site also gets its dark colour scheme back, since the
+   light override sits behind the same check (`Document.cpp:22016`).
+   Firefox has a second, canvas-only per-site exception, the canvas
+   permission (`CanvasUtils.cpp:262-265`). Decision 3.
 2. **Frames need their own entry.** A third-party frame is exempt only if
    both its own site and the top-level site are listed
    (`PartionKeyIsAlsoExempted`, `nsContentUtils.cpp:2862-2898`, applied at
@@ -393,6 +398,13 @@ module copies the list into Firefox's pref only while Strict is on (section
 2.2). Firefox's default entry `*.example.invalid` is kept in the copied value.
 
 ## 5. Decisions for the owner
+
+**Decided by the owner on 2026-12-06** (recorded in `docs/DECISIONS.md`):
+1 (c), letterboxing off with an opt-in checkbox; 2 (b), a patch that keeps
+`prefers-color-scheme` under Strict, accepting that dark-mode users stand
+out; 3 (a), Firefox's `exemptedDomains` for now, with (b) as a later issue;
+4 (a), Settings, with the shield showing state and the per-site exception.
+The options as they were put:
 
 1. **Letterboxing under Strict.** (a) Off, as LibreWolf; (b) on, as Tor
    Browser; (c) off, with a "Letterbox pages" checkbox under the Strict

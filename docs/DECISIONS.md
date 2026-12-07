@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, and the updater's feed, install location, channels and key backup chosen, on 2026-12-06. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -36,6 +36,11 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Telemetry:** none. No telemetry, studies or crash upload. Crash reports stay local, with a button to copy one for a GitHub issue.
 - **Ad and tracker blocking:** uBlock Origin, bundled.
 - **Fingerprinting:** randomize per site (Firefox's Fingerprinting Protection) in all windows. resistFingerprinting only through the Strict switch.
+- **Strict switch** (chosen 2026-12-06; design in `docs/strict-switch.md`): Firefox's Strict tracking protection plus resistFingerprinting.
+  - It lives in Settings; the shield shows whether it is on and offers the per-site exception.
+  - Letterboxing is off under Strict, with a "Letterbox pages" checkbox to opt in.
+  - Websites keep the dark theme under Strict, accepting that dark-mode users stand out a little.
+  - A per-site exception removes that site's fingerprinting protection, and the shield says so. A fallback to Standard's protection is a later improvement.
 - **Cookies:** partitioned per site (Total Cookie Protection). Clearing on exit is off by default.
 - **DNS:** DNS over HTTPS to a provider chosen at first run (Quad9 preselected), falling back to system DNS.
 - **Default search:** DuckDuckGo.
