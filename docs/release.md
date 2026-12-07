@@ -16,7 +16,7 @@ that build it are listed at the end. Part of M4 (release pipeline) and M5
 - [spikes/updater.md](spikes/updater.md): how the updater, MARs, signing and
   the static feed work. Its section 4.3 is the outline this page fills in.
 - Open pull requests this design depends on: #57 (the updater build, gated on
-  `keys/update/primary.der` and `secondary.der`; `GLYPH_UPDATE_CHANNEL`), #55
+  the certificates in `keys/update/`; `GLYPH_UPDATE_CHANNEL`, default `release`), #55
   (the key script, the two signing secrets, `docs/keys.md`), #49 (the
   nightly), #4 (the macOS build).
 - The first release, `v0.1.0-beta.1`: made by hand from main's build run
@@ -89,9 +89,11 @@ meta ──► build-linux ───► compat (information) ─┐
 | `publish` | ubuntu | `contents: write` | none | `SHA256SUMS`, notes, the GitHub release (section 1.6) |
 | `feed` | ubuntu | `contents: read` | `GLYPH_FEED_DEPLOY_KEY` | Environment `feed`. Writes the `release` channel's `update.xml` files (section 1.7) |
 
-The three builds run in parallel. Wall time is about the slowest build
-(Windows and macOS each take about two hours today) plus the Windows test and
-the approval, so about three hours of machine time from tag to feed.
+The three builds run in parallel, so the run takes about as long as the
+slowest build, plus the Windows test and the wait for approval. Measured wall
+times of today's build jobs: Windows 2h02m (run 47702040964), 1h14m
+(47732122947) and 3h02m (47687268054); macOS 1h58m (47731317597). The
+release builds have not run yet, so their time is not measured.
 
 ### 1.3 Rebuild at tag time, or reuse main's tested build?
 
@@ -99,9 +101,11 @@ the approval, so about three hours of machine time from tag to feed.
 
 The deciding fact is that **the update channel is fixed when Glyph is
 built**. #57 sets `MAR_CHANNEL_ID` and `ACCEPTED_MAR_CHANNEL_IDS` in the
-mozconfig (configure options, `build/moz.configure/update-programs.configure:146-160`)
-and writes the channel into `channel-prefs.js` before the build, and the
-update URL's `%CHANNEL%` is that pref. A release build and a nightly build of
+mozconfig (configure options, `build/moz.configure/update-programs.configure:146-160`).
+The update URL's `%CHANNEL%` is the `app.update.channel` pref: a release
+build gets it from `--enable-update-channel=release`, and for a nightly #57's
+`scripts/updater.sh` rewrites `channel-prefs.js` to `nightly` before the
+build (only for the nightly channel). A release build and a nightly build of
 the same commit are therefore different builds. Main's builds can be one
 channel or the other, not both.
 
@@ -112,7 +116,7 @@ channel or the other, not both.
 | Artifacts | Fresh | Main's artifacts are kept 7 days (`retention-days: 7` in the build workflows), so a release must come from a build less than a week old, or retention must grow and eat storage |
 | Commit and provenance | The tag's commit is the build's commit, by construction | The workflow must find the build run of exactly that commit; the nightly's fix in #49 (matching the test run by name) shows this is easy to get wrong |
 | macOS | Built for the release | Main has no macOS build until #4 merges, and then only if it runs on every push |
-| Time to release | About 3 hours more | Minutes |
+| Time to release | One more build, whose wall time was 1h14m to 3h02m in the Windows runs above | Minutes |
 | Cost | Three builds per release | Nothing per release, but see Channel |
 
 The rebuild is not bit-for-bit what the nightly testers ran: the channel
@@ -125,7 +129,7 @@ in #57 does).
 ### 1.4 MARs and signing
 
 **Making the MAR** happens in each build job, which has the `mar` host tool
-in its objdir: `./mach repackage mar --input <package> --mar <objdir>/dist/host/bin/mar --arch <arch> --mar-channel-id glyph-release`
+in its objdir: `./mach repackage mar --input <package> --mar <objdir>/dist/host/bin/mar --arch <arch> --mar-channel-id glyph-release --output <name>.complete.mar`
 (spikes/updater.md, section 1.4). `repackage mar` takes only a `.zip` or a
 `.tar` holding a single top-level folder
 (`python/mozbuild/mozbuild/repackaging/mar.py:29-58`), so:
@@ -146,9 +150,13 @@ DECISIONS.md (Versions) requires.
    (section 4); the run summary already shows the notes and every artifact's
    SHA-256 when the approval is asked for;
 2. downloads the three unsigned MARs and `mar-tools`: `signmar` and the
-   shared libraries beside it in the Linux build's `dist/bin`
-   (spikes/updater.md, section 2.4; #57's `scripts/ci/updater-proof.sh`
-   runs it the same way, with `LD_LIBRARY_PATH` set to that folder);
+   shared libraries beside it in the Linux build's `dist/bin`, and the host
+   `mar` tool (`dist/host/bin/mar`), which the signature-count, channel and
+   version check uses (spikes/updater.md, sections 2.4 and 2.5; #57's
+   `scripts/ci/updater-proof.sh` runs `signmar` the same way, with
+   `LD_LIBRARY_PATH` set to that folder);
+   it installs `certutil` and `pk12util` from Ubuntu's `libnss3-tools`
+   (`apt-get`);
 3. imports the PKCS#12 into a fresh NSS database in `$RUNNER_TEMP` exactly
    as `docs/keys.md` (#55) shows, never putting the passphrase on a command
    line, and deletes the `.p12` at once;
@@ -159,8 +167,9 @@ DECISIONS.md (Versions) requires.
 6. uploads the signed MARs and deletes the NSS database.
 
 It checks out the tag (for `scripts/release/sign-mars.sh`) with
-`persist-credentials: false`, restores no cache, and runs nothing downloaded
-except `signmar` from this same run's Linux build.
+`persist-credentials: false` and restores no cache. The programs it runs
+are `signmar` and `mar` from this same run's Linux build, `certutil` and
+`pk12util` from Ubuntu's package archive, and the runner's own tools.
 
 ### 1.5 macOS: the `.dmg`, unsigned
 
@@ -239,11 +248,14 @@ Runs in environment `feed`, after `publish`. It:
 (`toolkit/modules/UpdateUtils.sys.mjs:87-88`). On Windows the ABI ends in the
 **machine's** CPU, from `GetNativeSystemInfo` (`UpdateUtils.sys.mjs:1006-1062`,
 `:1073-1092`), so the x64 build running on an Arm Windows PC asks for its own
-target. Each file is published under every target the build can ask for:
+target. On Windows a suffix is always appended (`UpdateUtils.sys.mjs:1083`),
+so a bare `WINNT_x86_64-msvc` never occurs; when the CPU type is not one of
+the four known values it is `unknown` (`:1008`). Each file is published under
+every target the build can ask for:
 
 | Build | Targets (each confirmed from the updater proof's log before the first release) |
 |---|---|
-| Windows x64 | `WINNT_x86_64-msvc-x64`, and `WINNT_x86_64-msvc-aarch64` for Arm PCs running it under emulation |
+| Windows x64 | `WINNT_x86_64-msvc-x64`; `WINNT_x86_64-msvc-aarch64` for Arm PCs running it under emulation; `WINNT_x86_64-msvc-unknown` |
 | Linux x86_64 | `Linux_x86_64-gcc3` |
 | macOS arm64 | `Darwin_aarch64-gcc3` (empty until decision 3 says otherwise) |
 
@@ -274,7 +286,8 @@ what stand in the way.
 workflow also feeds the `nightly` update channel:
 
 1. **Main's push builds are nightly-channel builds**: the build workflows set
-   `GLYPH_UPDATE_CHANNEL=nightly` (#57) unless called with `channel: release`.
+   `GLYPH_UPDATE_CHANNEL=nightly` unless called with `channel: release`
+   (plan step 3; #57's `scripts/updater.sh` defaults to `release`).
    Pull-request builds use the nightly channel too; nothing publishes them.
    Each build job also makes its unsigned MAR with `--mar-channel-id glyph-nightly`.
 2. `nightly.yml` picks the Windows build run as today, and the Linux and
@@ -337,15 +350,16 @@ feed:
 | Source and signature on archive.mozilla.org (product-details can lead it briefly, [upstream.md](upstream.md)) | Mozilla | Varies |
 | The watcher notices | `upstream-watch.yml`, every 6 hours | 0 to 6 h |
 | Trial | `upstream-trial.yml` | About 30 min |
-| Bump pull request and its builds | `upstream-bump.yml` | About 2 to 3 h |
+| Bump pull request and its builds | `upstream-bump.yml` | The slowest build: 1h14m to 3h02m measured (section 1.2) |
 | Patch fixes, if any | An agent | Hours; this is where the margin goes |
 | Merge | The owner, or an allowed session | Owner's time |
-| Release builds and tests | `release.yml` | About 3 h |
+| Release builds and tests | `release.yml` | The slowest build plus the Windows test; not measured yet |
 | Approval | The owner | Owner's time |
 | Feed live | `feed` job and Pages | Minutes |
 | Clients update | Each install checks every 6 hours and installs on restart | 0 to 6 h, plus a restart |
 
-Machine time is about 10 hours when every patch applies. Of the rest, two
+Without patch fixes, the automated steps take a few build lengths (an
+estimate from the build times above; the flow has not run). Of the rest, two
 steps need the owner (merge and approval); decision 2 is about whether the
 approval stays.
 
@@ -387,9 +401,11 @@ deleted. The key script changes to upload with `gh secret set --env`.
   its own; the nightly picks `push` builds of main, as #49 does.
 - Caches: tag and main runs cannot restore a pull request's caches (section
   1.3); release builds save none.
-- Every event value reaches scripts through `env:`, actions are pinned to a
-  commit SHA in these workflows, and `scripts/check.sh`'s workflow checks
-  (zizmor) cover them.
+- Every event value reaches scripts through `env:`, and `checks.yml`'s
+  zizmor run covers these workflows like the others. Today
+  `.github/zizmor.yml` lets `actions/*` stay on version tags; whether the
+  release workflows pin actions to a commit SHA is a question for the owner,
+  not current policy.
 - A repository ruleset on tags `v*` blocks deleting or moving a release tag
   once made.
 
@@ -406,10 +422,11 @@ glyph-updates/
     release/
       WINNT_x86_64-msvc-x64/update.xml
       WINNT_x86_64-msvc-aarch64/update.xml
+      WINNT_x86_64-msvc-unknown/update.xml
       Linux_x86_64-gcc3/update.xml
       Darwin_aarch64-gcc3/update.xml
     nightly/
-      (the same four)
+      (the same five)
 ```
 
 Only `update.xml` files and the two above. MARs stay release assets in
@@ -419,7 +436,7 @@ history is the record of what the feed offered and when.
 
 **What creates it:** a one-time seed: the owner creates the empty repository
 (or approves an agent doing it), then a seed pull request adds `.nojekyll`,
-the README and an empty `<updates></updates>` at all eight paths, using the
+the README and an empty `<updates></updates>` at all ten paths, using the
 same `scripts/release/feed.py --empty`.
 
 **What the owner does once:**
@@ -504,7 +521,7 @@ touch builds prove themselves on a CI run.
 
 | # | Pull request | Files | Needs |
 |---|---|---|---|
-| 0 | Settle the certificate file names: #55 writes six slot-named `.der` files to `keys/update/`, #57 reads `primary.der` and `secondary.der`. Make #55's script write the two names #57 reads, and upload its secrets with `--env release` and `--env nightly` | `scripts/keys/new-update-keys.sh`, `docs/keys.md` | #55, #57 |
+| 0 | Certificate names: #57 is being changed to consume #55's six slot-named `.der` files in `keys/update/`; check that they agree once both merge, and correct `docs/spikes/updater.md:364`, which still says `keys/mar/`. Make #55's script upload its secrets with `--env release` and `--env nightly` | `scripts/keys/new-update-keys.sh`, `docs/keys.md`, `docs/spikes/updater.md` | #55, #57 |
 | 1 | `scripts/release/feed.py`: writes `update.xml` per channel and target, or `--empty`; selftest of the XML and target list, run by `scripts/check.sh` | `scripts/release/feed.py`, `scripts/check.sh` | none |
 | 2 | Seed `nich1/glyph-updates` (in that repository) | `.nojekyll`, `README.md`, `update/**/update.xml` | owner steps 1 to 3 |
 | 3 | Build workflows become callable (`workflow_call` with `channel`), default to the nightly channel, make the unsigned MAR, and upload `application.ini` and (Linux) `mar-tools` | `.github/workflows/build-linux.yml`, `build-windows.yml`, `build-macos.yml`, `scripts/ci/make-mar.sh`, `build/mozconfig.macos` | #4, #57 |
