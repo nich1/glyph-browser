@@ -8,6 +8,11 @@
 # Exits 0 when nothing failed, 1 otherwise. Runs on Linux and in Git Bash.
 # A check whose tool is missing prints SKIP; set GLYPH_CHECK_STRICT=1 to make
 # that a failure instead.
+#
+# Checks have names, not numbers: documents cite a check by the name it
+# prints. A new check is a new function and one call at the end, so pull
+# requests that each add one do not renumber each other's. The check "checks
+# are cited by name, not number" keeps it so.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,7 +38,7 @@ for candidate in python3 python; do
   fi
 done
 
-# 1. Workflows parse as YAML.
+# Workflows parse as YAML.
 check_workflows() {
   local name="workflows parse as YAML"
   if [[ -z "$python" ]]; then
@@ -73,7 +78,7 @@ PY
   fi
 }
 
-# 2. Shell scripts have valid syntax.
+# Shell scripts have valid syntax.
 check_scripts() {
   local name="bash -n on scripts/*.sh and scripts/*/*.sh" bad=() f err
   shopt -s nullglob
@@ -87,7 +92,7 @@ check_scripts() {
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
-# 3. version holds one Firefox release version.
+# version holds one Firefox release version.
 check_version() {
   local name="version is a single Firefox release version"
   if [[ ! -f version ]]; then
@@ -105,7 +110,7 @@ check_version() {
   fi
 }
 
-# 4. The committed key has the fingerprint scripts/fetch.sh expects.
+# The committed key has the fingerprint scripts/fetch.sh expects.
 check_key() {
   local name="keys/ key matches the fingerprint in scripts/fetch.sh"
   local expected actual home
@@ -130,7 +135,7 @@ check_key() {
   fi
 }
 
-# 5. settings/*.json parse as JSON.
+# settings/*.json parse as JSON.
 check_json() {
   local name="settings/*.json and extensions/*.json parse as JSON"
   shopt -s nullglob
@@ -166,9 +171,9 @@ PY
   fi
 }
 
-# 6. Text files use LF line endings. tr counts carriage returns itself:
-#    Git Bash drops a literal $'\r' from the script, and its grep hides them.
-#    grep -I treats binary files as not matching, so they are skipped.
+# Text files use LF line endings. tr counts carriage returns itself:
+# Git Bash drops a literal $'\r' from the script, and its grep hides them.
+# grep -I treats binary files as not matching, so they are skipped.
 check_lf() {
   local name="text files use LF line endings" bad=() f
   while IFS= read -r -d '' f; do
@@ -181,7 +186,7 @@ check_lf() {
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
-# 7. No file credits an AI tool. This script is excluded: it holds the patterns.
+# No file credits an AI tool. This script is excluded: it holds the patterns.
 check_attribution() {
   local name="no AI attribution lines" bad
   # Trailer and footer forms only, so ordinary mentions (claude.ai in a list
@@ -197,8 +202,8 @@ check_attribution() {
   fi
 }
 
-# 8. The feature map has a row for every top-level folder, and every path it
-#    names exists unless its row says planned.
+# The feature map has a row for every top-level folder, and every path it
+# names exists unless its row says planned.
 check_map() {
   local name="docs/map.md matches the repository"
   if [[ ! -f docs/map.md ]]; then
@@ -249,13 +254,13 @@ check_map() {
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
-# 9. The build workflows (and preflight.yml, if present) agree on what every
-#    one of them must get right: they went out of step once, and main's builds
-#    were cancelled on two platforms after Linux had been fixed.
-#    - pull_request and push (whichever the file has) ignore the same paths,
-#      the list in build-linux.yml (or the first file, without it);
-#    - concurrency cancels only pull-request runs, so builds on main finish;
-#    - every actions/checkout sets persist-credentials: false.
+# The build workflows (and preflight.yml, if present) agree on what every
+# one of them must get right: they went out of step once, and main's builds
+# were cancelled on two platforms after Linux had been fixed.
+# - pull_request and push (whichever the file has) ignore the same paths,
+#   the list in build-linux.yml (or the first file, without it);
+# - concurrency cancels only pull-request runs, so builds on main finish;
+# - every actions/checkout sets persist-credentials: false.
 check_build_workflows() {
   local name="build workflows agree on paths-ignore, cancel-in-progress, persist-credentials"
   shopt -s nullglob
@@ -348,10 +353,10 @@ PY
   fi
 }
 
-# 10. Scripts are executable in the git index, so they run on a fresh checkout
-#     on Linux and macOS: every scripts/**/*.sh and every tracked file that
-#     starts with #!. Git on Windows does not track the bit from the disk; set
-#     it with: git update-index --chmod=+x <file>
+# Scripts are executable in the git index, so they run on a fresh checkout
+# on Linux and macOS: every scripts/**/*.sh and every tracked file that
+# starts with #!. Git on Windows does not track the bit from the disk; set
+# it with: git update-index --chmod=+x <file>
 check_exec_bits() {
   local name="scripts and #! files are mode 100755 in git" bad=() mode path first entry
   while IFS= read -r -d '' entry; do
@@ -368,11 +373,14 @@ check_exec_bits() {
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
-# 11. The factory ledger is well formed, and every pattern that came back twice
-#     names a process fix (docs/ledger.md, "The rule"). The selftest first
-#     proves the check still rejects each kind of bad ledger it once missed.
+# The factory ledger, one file per pull request in docs/ledger/, is well
+# formed, and every pattern that came back twice names a process fix in its
+# newest row (docs/ledger.md, "The rule"). The selftest first proves the
+# check still rejects each kind of bad ledger it once missed. On GitHub
+# Actions a file still named after its branch fails (docs/ledger.md, "Where
+# rows go").
 check_ledger() {
-  local name="docs/ledger.md is well formed and repeats have a process fix"
+  local name="the factory ledger (docs/ledger/) is well formed and repeats have a process fix"
   if [[ -z "$python" ]]; then
     skip "$name"
     return
@@ -387,9 +395,9 @@ check_ledger() {
   fi
 }
 
-# 12. The upstream trial's checks (scripts/try-checks.py) still reject every
-#     kind of bad input they should, on small trees they build themselves, and
-#     settings/glyph.cfg is in the one form they can read.
+# The upstream trial's checks (scripts/try-checks.py) still reject every
+# kind of bad input they should, on small trees they build themselves, and
+# settings/glyph.cfg is in the one form they can read.
 check_try_checks() {
   local name="scripts/try-checks.py selftest"
   if [[ -z "$python" ]]; then
@@ -406,35 +414,52 @@ check_try_checks() {
   fi
 }
 
-# 13. scripts/winversion.py, which renames the installer self-extractor's
-#     version strings, still reads both length units Windows resource
-#     compilers write and refuses each kind of unexpected file.
+# scripts/winversion.py, which renames the installer self-extractor's
+# version strings, still reads both length units Windows resource
+# compilers write and refuses each kind of unexpected file.
 check_winversion() {
   run_selftest scripts/winversion.py
 }
 
-# 14. scripts/winicon.py, which writes Glyph's icon over the installer
-#     self-extractor's, still round-trips a small executable and refuses each
-#     kind of unexpected file or icon.
+# scripts/winicon.py, which writes Glyph's icon over the installer
+# self-extractor's, still round-trips a small executable and refuses each
+# kind of unexpected file or icon.
 check_winicon() {
   run_selftest scripts/winicon.py
 }
 
-# 15. scripts/bench/bench.py, the Windows benchmark, still computes its
-#     statistics and summary table, serves only files inside Speedometer's
-#     folder, injects its result hook, and finds a browser's process tree.
+# scripts/bench/bench.py, the Windows benchmark, still computes its
+# statistics and summary table, serves only files inside Speedometer's
+# folder, injects its result hook, and finds a browser's process tree.
 check_bench() {
   run_selftest scripts/bench/bench.py
 }
 
-# 16. scripts/patch-issues.py, which opens an issue for each patch the upstream
-#     trial says does not apply, still writes the agreed title, reuses an open
-#     issue instead of opening a duplicate, and rejects each kind of bad input.
+# scripts/patch-issues.py, which opens an issue for each patch the upstream
+# trial says does not apply, still writes the agreed title, reuses an open
+# issue instead of opening a duplicate, and rejects each kind of bad input.
 check_patch_issues() {
   run_selftest scripts/patch-issues.py
 }
 
-# Runs SCRIPT's selftest, as checks 13 to 16 do.
+# Checks are not numbered (see the top of this file): pull requests that each
+# added "check 16" conflicted with one another. A comment that opens with a
+# number, or a document under docs/, .claude/ or AGENTS.md that cites
+# "check <n>" of this script, brings the numbers back.
+check_unnumbered() {
+  local name="checks are cited by name, not number" bad
+  bad="$( { grep -n -E '^# [0-9]+\. ' scripts/check.sh | sed 's|^|scripts/check.sh:|'
+           git grep -n -I -i -E --untracked '\bchecks? [0-9]+\b' -- docs .claude AGENTS.md || true; } )"
+  if [[ -z "$bad" ]]; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$bad"
+    fail "$name" "${lines[@]}" "name the check by the line it prints instead"
+  fi
+}
+
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench and check_patch_issues do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -491,6 +516,7 @@ check_winversion
 check_winicon
 check_bench
 check_patch_issues
+check_unnumbered
 check_updater_gate
 
 if ((failures)); then
