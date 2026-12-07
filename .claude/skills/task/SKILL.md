@@ -61,7 +61,10 @@ one holds.
 8. **Open the pull request.** Use the `open-pr` skill. If step 6 opened a
    draft, do not open another: push the new commits with
    `git push origin HEAD`, then replace the description with
-   `gh pr edit --body-file <path>`.
+   `gh pr edit --body-file <path>`. If the branch wrote ledger rows before
+   the pull request existed (`docs/ledger/<branch with / as ->.md`), rename
+   that file to `docs/ledger/<n>.md` and write `#<n>` for `new` in its PR
+   column (`docs/ledger.md`, "Where rows go"); the checks fail until you do.
    *Check:* the pull request exists, its head is the branch's last commit,
    and its checks are running.
 
