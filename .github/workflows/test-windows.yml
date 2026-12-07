@@ -8,6 +8,10 @@
 # compatibility smoke test runs against the zip's build for information only:
 # it never fails the job.
 name: Windows runtime test
+# Names the build run this run tested. A workflow_run run's head commit is
+# main's head when it started, not the commit that was built, so nightly.yml
+# matches this title to know which build passed.
+run-name: Windows runtime test of build ${{ github.event.workflow_run.id || inputs.run-id || 'latest on main' }}
 
 on:
   # Runs from the default branch's copy of this file, after each successful
