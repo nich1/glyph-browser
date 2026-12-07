@@ -18,7 +18,7 @@ are the certificates Firefox 161.0.1 compiles into its updater
 Glyph key, so no channel can fall back to a Mozilla key.
 
 Offline copies exist **only in the owner's Vaultwarden**. No private key, PKCS#12
-bundle or NSS database is ever committed: `scripts/check.sh` (check 15,
+bundle or NSS database is ever committed: `scripts/check.sh` (check 16,
 `scripts/key-guard.py`) fails if one is. AI agents must never read them, and
 three things stand in the way. The real guard is that private keys only ever
 exist in the owner's terminal session and in Vaultwarden: the script refuses

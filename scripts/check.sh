@@ -420,7 +420,14 @@ check_winicon() {
   run_selftest scripts/winicon.py
 }
 
-# 15. No private key material: no PEM private key, PKCS#12 bundle, NSS
+# 15. scripts/bench/bench.py, the Windows benchmark, still computes its
+#     statistics and summary table, serves only files inside Speedometer's
+#     folder, injects its result hook, and finds a browser's process tree.
+check_bench() {
+  run_selftest scripts/bench/bench.py
+}
+
+# 16. No private key material: no PEM private key, PKCS#12 bundle, NSS
 #     database or oversized file in keys/ (docs/keys.md). The selftest first
 #     proves each rule still refuses what it should.
 check_private_keys() {
@@ -439,7 +446,7 @@ check_private_keys() {
   fi
 }
 
-# Runs SCRIPT's selftest, as checks 13 and 14 do.
+# Runs SCRIPT's selftest, as checks 13 to 15 do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -470,6 +477,7 @@ check_ledger
 check_try_checks
 check_winversion
 check_winicon
+check_bench
 check_private_keys
 
 if ((failures)); then

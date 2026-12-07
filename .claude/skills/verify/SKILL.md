@@ -21,6 +21,13 @@ description: Prove a change works and collect the evidence a pull request needs.
    parse passes everything it cannot read. Where the check is a script, add
    those inputs as a selftest, as `scripts/ledger.py selftest` does.
    *Check:* each malformed input fails with the message for its own rule.
+   **If the change adds a selftest or unit test**, delete each line it is
+   meant to guard, one at a time, in a scratch copy, and run it again: every
+   deletion must fail it. A case that only waits for a timeout also asserts
+   how long it took, or deleting the early exit still passes. Wiring between
+   parts (a hook, a callback name, a stored field) counts as a guarded line.
+   *Check:* the description lists each deletion and the failure it caused,
+   or names what no test covers (#33, #45).
 
 2. **Show it passes with the change.**
    *Check:* the same command, now passing.
@@ -115,6 +122,12 @@ zizmor) catch some of these; the rest only you can check.
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.
+- **A reason is a claim too.** A sentence that says why Firefox does or
+  skips something ("Glyph shows neither: X is locked off") cites the line
+  where that condition decides it, in the function that decides, not the
+  setting's name. Read that function to its first `if`. For each "because",
+  "so" or explaining colon in your diff, name the line; a reason you cannot
+  point to is removed (#24, #33, #38, #45).
 - **A test fails on stock Firefox.** A check that cannot fail proves nothing:
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test
