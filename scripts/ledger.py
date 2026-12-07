@@ -15,6 +15,7 @@ import datetime
 import json
 import os
 import re
+import tempfile
 import subprocess
 import sys
 from collections import Counter, defaultdict
@@ -172,13 +173,18 @@ def check(files, doc_text, on_ci):
     return hits, problems
 
 
-def read_ledger():
+def read_dir(ledger_dir):
     files, problems = {}, []
-    for path in sorted(LEDGER_DIR.iterdir()) if LEDGER_DIR.is_dir() else []:
+    for path in sorted(ledger_dir.iterdir()) if ledger_dir.is_dir() else []:
         if path.is_file() and path.suffix == ".md":
             files[path.name] = path.read_text(encoding="utf-8")
         else:
             problems.append(f"docs/ledger/{path.name}: only <PR number>.md files belong in docs/ledger/")
+    return files, problems
+
+
+def read_ledger():
+    files, problems = read_dir(LEDGER_DIR)
     return files, LEDGER_DOC.read_text(encoding="utf-8"), problems
 
 
@@ -282,6 +288,15 @@ def selftest():
     for name, (files, doc, expected) in whole.items():
         if not any(expected in g for g in check(files, doc, False)[1]):
             problems.append(f"selftest: {name}: not rejected with '{expected}'")
+    # A file that is not .md would have its rows ignored; reading the folder
+    # must reject it rather than skip it.
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "1.md").write_text(header + ROW1, encoding="utf-8")
+        (folder / "57.txt").write_text(header + ROW1, encoding="utf-8")
+        files, got = read_dir(folder)
+        if "57.txt" in files or not any("only <PR number>.md files" in g for g in got):
+            problems.append("selftest: a .txt file in docs/ledger/ was not rejected")
     return problems
 
 
