@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, on 2026-12-06. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, and the updater's feed, install location, channels and key backup chosen, on 2026-12-06. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -18,7 +18,13 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 
 ## Security
 
-- **Updates:** built-in auto-updater, with our own signing key and feed.
+- **Updates:** built-in auto-updater, with our own signing key and feed (chosen 2026-12-06):
+  - Feed: a separate `glyph-updates` repository on GitHub Pages (`nich1.github.io/glyph-updates`). Moving it later takes a release that points to the new address.
+  - Channels: release and nightly, each with its own update channel, so nightly installs update daily and beta installs get releases only.
+  - Windows installs per user (in the user's own folder, as Chrome does), so updates install without an administrator prompt.
+  - Complete updates only, no partial ones. Checked every 6 hours, downloaded in the background, installed on the next restart.
+  - Linux updates itself only in the plain tarball; other Linux formats, if any, update through their own channel.
+  - Keys: a signing key held as a GitHub secret, and an offline recovery key. Offline copies of both are kept in the owner's Vaultwarden only. If both keys are ever lost, users reinstall by hand.
 - **Safe Browsing:** off. The README says so plainly. uBlock Origin's malware and phishing lists are on by default instead. Revisit if users ask for it.
 - **Certificate revocation:** CRLite.
 - **JIT:** on everywhere for v1. A hardened mode that turns it off for unfamiliar sites is a candidate for v2.
