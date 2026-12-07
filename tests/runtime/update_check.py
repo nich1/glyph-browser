@@ -84,11 +84,28 @@ class Feed:
             def log_message(self, *args):
                 pass
 
+            def do_HEAD(self):
+                # BITS asks for the size first; the browser's downloader doesn't.
+                self._log("HEAD")
+                if self.path.split("?", 1)[0] == "/update.mar":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(len(feed.mar)))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.end_headers()
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def _log(self, method):
+                feed.requests.append(
+                    {"method": method, "path": self.path.split("?", 1)[0],
+                     "range": self.headers.get("Range"),
+                     "user_agent": self.headers.get("User-Agent")})
+
             def do_GET(self):
                 path = self.path.split("?", 1)[0]
-                feed.requests.append(
-                    {"path": path, "range": self.headers.get("Range"),
-                     "user_agent": self.headers.get("User-Agent")})
+                self._log("GET")
                 if path == "/update.xml":
                     self._send(200, feed.xml, "text/xml")
                 elif path == "/update.mar":
