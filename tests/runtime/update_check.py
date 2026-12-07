@@ -191,7 +191,11 @@ return (async () => {
   const ready = await UM.getReadyUpdate();
   out.ready = ready ? ready.appVersion : null;
   out.readyState = ready ? ready.state : null;
-  const patch = ready ? ready.selectedPatch : null;
+  // UpdatePatch is also a property bag, read as Firefox does at
+  // UpdateService.sys.mjs:1609-1611;
+  // its getProperty gives null for a name it does not hold.
+  const patch = ready && ready.selectedPatch
+    ? ready.selectedPatch.QueryInterface(Ci.nsIWritablePropertyBag) : null;
   out.bitsId = patch ? patch.getProperty("bitsId") : null;
   out.bitsResult = patch ? patch.getProperty("bitsResult") : null;
   const mar = Services.dirsvc.get("UpdRootD", Ci.nsIFile);
@@ -318,6 +322,8 @@ def main(argv=None):
     except run.BrowserDied as e:
         fail(f"the browser died: {e}")
         print(browser.log_tail())
+    except RuntimeError as e:
+        fail(f"a script in the browser failed: {e}")
     finally:
         browser.stop()
         feed.close()
