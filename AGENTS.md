@@ -78,7 +78,8 @@ checked against every entry in it, not a filtered view.
 ask.
 
 **Licence.** MPL 2.0, like Firefox. New files carry no other licence. Do not
-add the Firefox name or logo.
+add the Firefox name or logo, except to say which Firefox version a release
+is based on (`docs/DECISIONS.md`, Name and licence).
 
 **Text.** LF line endings (`.gitattributes` enforces it). Names:
 branches `type/short-description`, commits and pull request titles
