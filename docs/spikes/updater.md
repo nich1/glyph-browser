@@ -363,7 +363,7 @@ The MAR is too large for a Pages repository, which has a 100 MB per-file limit, 
   - `glyph-mar-1` is the signing key, in the primary slot. CI uses it.
   - `glyph-mar-2` is the recovery key, in the secondary slot. It never goes near CI.
 
-  Both public certificates and their SHA-256 fingerprints go in `keys/mar/`, with the fingerprints in this document. Private keys never go in the repository; add `*.pem`, `*.p12` and `nssdb/` to `keys/.gitignore`.
+  Both public certificates go in `keys/update/` (the six updater `.der` files), with their SHA-256 fingerprints in `docs/keys.md`. Private keys never go in the repository: the root `.gitignore` and `scripts/key-guard.py` (the "no private key material" check in `scripts/check.sh`) keep them out. `docs/keys.md` and `scripts/keys/new-update-keys.sh` are the current procedure.
 - **Where the signing key lives.**
   - A GitHub Actions secret holds the passphrase-encrypted PEM, base64-encoded. A second secret holds the passphrase.
   - Both are scoped to a `release` environment, which can require the owner's approval and allow only tags on `main`. Workflows triggered from forks get no secrets.

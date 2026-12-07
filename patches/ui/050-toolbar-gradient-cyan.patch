@@ -1,0 +1,56 @@
+Make the right end of the toolbar gradient cyan instead of orange-red.
+
+With browser.nova.enabled (default true, browser/app/profile/firefox.js:2290)
+the toolbox (tab strip, navigation bar, bookmarks toolbar) is painted with
+--toolbox-background-gradient (browser/themes/shared/browser-shared.css:132-133):
+a 96deg linear gradient from --toolbox-background-gradient-leading at 50%
+alpha to --toolbox-background-gradient-trailing at 50% alpha, over
+--toolbox-background-color (toolkit/themes/shared/design-system/dist/
+tokens-shared.css:1069-1078). Its trailing stop is light-dark(orange-10,
+orange-70), #ffdbc5 and #701c07 in the Nova palette (:933, :939), which
+reads as a dark maroon at the right of the Dark theme.
+
+This uses the palette's cyan at the same steps, cyan-10 #c3eef8 and
+cyan-70 #034554 (:894, :900). In OKLCH, cyan-70 is 36.1% lightness and
+0.064 chroma, next to the leading stop violet-desaturated-70 (35.0%, 0.079)
+and orange-70 (36.4%, 0.121), so the dark gradient keeps its darkness and
+is no more saturated than the violet end; cyan-10 (92.2%, 0.046) matches
+violet-10 (91.8%, 0.048) the same way for the light scheme.
+
+The same stops are changed in the design-system source the dist file is
+generated from (src/tokens/components/toolbox.tokens.json), so a rebuild of
+the tokens keeps the change. Like the stop it replaces, it shows only with
+Firefox's own themes: an add-on theme sets [lwtheme] and its own images
+(browser-shared.css:136-141). Forced colors replace the gradient
+(tokens-shared.css:1195-1197); so do the GTK native theme on Linux
+(tokens-platform.css:155) and, for the System theme only, Windows Mica or
+the accent colour in the tab strip (browser/themes/windows/browser.css:29-35).
+---
+diff --git a/toolkit/themes/shared/design-system/dist/tokens-shared.css b/toolkit/themes/shared/design-system/dist/tokens-shared.css
+index c36244d..11d0081 100644
+--- a/toolkit/themes/shared/design-system/dist/tokens-shared.css
++++ b/toolkit/themes/shared/design-system/dist/tokens-shared.css
+@@ -1075,7 +1075,7 @@
+         color-mix(var(--toolbox-background-gradient-trailing) 50%, transparent) 101.72%
+       );
+       --toolbox-background-gradient-leading: light-dark(var(--color-violet-10), var(--color-violet-desaturated-70));
+-      --toolbox-background-gradient-trailing: light-dark(var(--color-orange-10), var(--color-orange-70));
++      --toolbox-background-gradient-trailing: light-dark(var(--color-cyan-10), var(--color-cyan-70));
+       --toolbox-text-color: var(--text-color);
+       /* Figma aliases this to toolbox/text/color so designers see a real color, but CSS must use currentColor: the tab inherits --lwt-text-color under an lwtheme and --toolbox-text-color-inactive in a background window, neither of which --toolbox-text-color tracks. Listed in figma-import.mjs's FIGMA_IGNORES so the alias doesn't overwrite this. */
+       --toolbox-text-color-current: var(--toolbox-text-color);
+diff --git a/toolkit/themes/shared/design-system/src/tokens/components/toolbox.tokens.json b/toolkit/themes/shared/design-system/src/tokens/components/toolbox.tokens.json
+index 978ac48..1564dc5 100644
+--- a/toolkit/themes/shared/design-system/src/tokens/components/toolbox.tokens.json
++++ b/toolkit/themes/shared/design-system/src/tokens/components/toolbox.tokens.json
+@@ -57,8 +57,8 @@
+           "default": "unset",
+           "nova": {
+             "value": {
+-              "light": "{color.orange.10}",
+-              "dark": "{color.orange.70}",
++              "light": "{color.cyan.10}",
++              "dark": "{color.cyan.70}",
+               "forcedColors": "Canvas"
+             }
+           }

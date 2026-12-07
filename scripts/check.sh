@@ -435,6 +435,25 @@ check_bench() {
   run_selftest scripts/bench/bench.py
 }
 
+# No private key material: no PEM private key, PKCS#12 bundle, NSS
+# database or oversized file in keys/ (docs/keys.md). The selftest first
+# proves each rule still refuses what it should.
+check_private_keys() {
+  local name="no private key material (scripts/key-guard.py)"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  local out
+  if out="$("$python" -I scripts/key-guard.py selftest 2>&1 && "$python" -I scripts/key-guard.py check 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 # scripts/patch-issues.py, which opens an issue for each patch the upstream
 # trial says does not apply, still writes the agreed title, reuses an open
 # issue instead of opening a duplicate, and rejects each kind of bad input.
@@ -517,6 +536,7 @@ check_winicon
 check_bench
 check_patch_issues
 check_unnumbered
+check_private_keys
 check_updater_gate
 
 if ((failures)); then
