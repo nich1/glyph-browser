@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour, the cyan accents, the Windows install location and the version format chosen on 2026-12-07. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour, the cyan accents, the Windows install location, the version format, the shield and the first-run screen chosen on 2026-12-07. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -16,6 +16,11 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 ## Philosophy
 
 - **Works by default, stricter on demand.** Mainstream sites (Claude, Spotify, Netflix) must work on first launch. A per-site shield lowers or raises protection, and a Strict switch adds resistFingerprinting.
+- **Shield** (chosen 2026-12-07; design in `docs/shield.md`): the per-site panel by the address bar.
+  - Raising protection on a site: a "Stricter fingerprinting protection" switch, and a row that opens uBlock Origin's own popup for its per-site switches. The row shows no uBlock Origin state of its own.
+  - Lowering protection under Strict: two switches, Firefox's tracker switch and "Resist fingerprinting on this site", each with a line saying what it does.
+  - "Report broken site" is hidden, because it reports to Mozilla. Sending reports to Glyph's GitHub issues instead is a later change.
+  - The per-site fingerprinting switches are hidden in private windows, with a note, because their lists are saved to disk and apply to every window.
 
 ## Security
 
@@ -48,7 +53,8 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
   - Websites keep the dark theme under Strict, accepting that dark-mode users stand out a little.
   - A per-site exception removes that site's fingerprinting protection, and the shield says so. A fallback to Standard's protection is a later improvement.
 - **Cookies:** partitioned per site (Total Cookie Protection). Clearing on exit is off by default.
-- **DNS:** DNS over HTTPS to a provider chosen at first run (Quad9 preselected), falling back to system DNS.
+- **DNS:** DNS over HTTPS to a provider chosen at first run (Quad9 preselected), falling back to system DNS. The first-run screen offers Quad9, Mullvad, Cloudflare and a custom provider (chosen 2026-12-07).
+- **First-run screen** (chosen 2026-12-07; design in `docs/first-run.md`): Glyph's pages inside Firefox's own welcome screen. Profiles made before the screen existed see it once, on the first launch after the update.
 - **Default search:** DuckDuckGo.
 
 ## Background connections
