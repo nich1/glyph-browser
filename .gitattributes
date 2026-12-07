@@ -7,3 +7,5 @@
 *.jpg binary
 # Patches are applied byte for byte; never convert their line endings.
 *.patch -text
+# Update-signing certificates (keys/update/) are binary DER.
+*.der binary

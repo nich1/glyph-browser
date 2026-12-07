@@ -115,6 +115,10 @@ zizmor) catch some of these; the rest only you can check.
   could make it false (a second check, a platform-specific path, a separate
   permission) and name what you searched. Otherwise write what you checked,
   not an absolute (#51, #54).
+- **Grep the docs for what you changed.** When a change settles a path, file
+  name, exit code or procedure that a document already describes (a spike, a
+  README, a design), `git grep` `docs/` and the READMEs for the old wording
+  and update every hit in the same pull request (#33, #50, #55).
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.

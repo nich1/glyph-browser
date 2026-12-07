@@ -1,3 +1,13 @@
 /downloads/
 /firefox-src/
 __pycache__/
+# Private key material never belongs in the repository (docs/keys.md).
+*.pem
+*.key
+*.p12
+*.pfx
+*.p12.b64
+*.pass.txt
+nssdb/
+key[34].db
+cert[89].db
