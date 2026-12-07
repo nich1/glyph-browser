@@ -13,7 +13,8 @@ updater the way build/mozconfig asks once scripts/updater.sh opened the gate:
   - MAR signatures verified (MOZ_VERIFY_MAR_SIGNATURE), so not
     --enable-unverified-updates (update-programs.configure:46-74);
   - with --windows: no maintenance service and no update agent
-    (build/mozconfig.win64; update-programs.configure:189-253).
+    (build/mozconfig.win64; update-programs.configure:189-253), and no BITS
+    downloads (toolkit/moz.configure:2181-2196).
 
 Exits 1 on any failure.
 """
@@ -48,6 +49,7 @@ def main(argv):
         expect += [
             ("MOZ_MAINTENANCE_SERVICE", lambda v: v in ("", "0"), "off"),
             ("MOZ_UPDATE_AGENT", lambda v: v in ("", "0"), "off"),
+            ("MOZ_BITS_DOWNLOAD", lambda v: v in ("", "0"), "off"),
         ]
     failures = 0
     for name, good, want in expect:
