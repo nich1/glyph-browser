@@ -1,11 +1,18 @@
-Install Glyph for the current user by default, in %LOCALAPPDATA%\Glyph, so
+Install Glyph for the current user by default, in
+%LOCALAPPDATA%\Programs\Glyph, so
 updates install without an administrator prompt (docs/DECISIONS.md,
 Security > Updates). Glyph builds without the maintenance service, so an
 install in Program Files would ask for elevation at every update.
 
-- installer.nsi: the default folder is $LOCALAPPDATA\${BrandFullName}, the
-  folder Firefox already uses when the user can't write to Program Files
-  (LeaveOptionsCommon, toolkit/mozapps/installer/windows/nsis/common.nsh).
+- installer.nsi: the default folder is $LOCALAPPDATA\Programs\${BrandFullName},
+  Windows' folder for per-user programs. Not $LOCALAPPDATA\${BrandFullName},
+  the folder Firefox falls back to when the user can't write to Program
+  Files (LeaveOptionsCommon, toolkit/mozapps/installer/windows/nsis/common.nsh):
+  for Glyph that is %LOCALAPPDATA%\Glyph, also the vendor folder that holds
+  each profile's local data (%LOCALAPPDATA%\Glyph\Glyph\Profiles, the cache)
+  and postSigningData (patches/branding/060-registry-keys-glyph.patch). An
+  install there gets a Glyph\ subfolder next to glyph.exe and mixes program
+  files with user data.
 - common.nsh, InstallOnInitCommon: with no install folder on the command line,
   Firefox always calls ElevateUAC, which shows a UAC prompt to an
   administrator. It now elevates only when $INSTDIR is not writable: an
@@ -29,12 +36,12 @@ diff --git a/browser/installer/windows/nsis/installer.nsi b/browser/installer/wi
 -!else
 -  InstallDir "$PROGRAMFILES32\${BrandFullName}\"
 -!endif
-+; Glyph: install for the current user by default, in %LOCALAPPDATA%\Glyph,
-+; the folder Firefox itself falls back to when it cannot write to Program
-+; Files (LeaveOptionsCommon in common.nsh). Updates then install without an
++; Glyph: install for the current user by default, in Windows' per-user
++; programs folder, %LOCALAPPDATA%\Programs\Glyph; %LOCALAPPDATA%\Glyph is
++; the vendor folder for profile data. Updates then install without an
 +; administrator prompt. InstallOnInitCommon elevates only for a folder the
 +; user cannot write to.
-+InstallDir "$LOCALAPPDATA\${BrandFullName}\"
++InstallDir "$LOCALAPPDATA\Programs\${BrandFullName}\"
  ShowInstDetails nevershow
  
  ################################################################################

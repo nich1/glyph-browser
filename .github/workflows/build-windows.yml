@@ -199,7 +199,7 @@ jobs:
           # (patches/updater/020-windows-per-user-install.patch), read back from
           # the NSIS sources makensis compiled. The $ is NSIS's, not the shell's.
           # shellcheck disable=SC2016
-          grep -qxF 'InstallDir "$LOCALAPPDATA\${BrandFullName}\"' <<<"$(tr -d '\r' < "$OBJDIR/browser/installer/windows/instgen/installer.nsi")"
+          grep -qxF 'InstallDir "$LOCALAPPDATA\Programs\${BrandFullName}\"' <<<"$(tr -d '\r' < "$OBJDIR/browser/installer/windows/instgen/installer.nsi")"
           # The NSIS sources makensis compiled setup.exe from
           # (browser/installer/windows/Makefile.in, CONFIG_DIR = instgen).
           # setup.exe holds the compiled script, which a text search cannot

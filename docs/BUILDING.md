@@ -107,7 +107,7 @@ own artifact:
 | Artifact | File | What it is |
 |---|---|---|
 | `glyph-windows-x64` | `glyph-<version>.en-US.win64.zip` | The browser in a `glyph/` folder; run `glyph\glyph.exe` from anywhere |
-| `glyph-windows-x64-installer` | `glyph-<version>.en-US.win64.installer.exe` | The full installer: installs for the current user into `%LOCALAPPDATA%\Glyph`, with no administrator prompt (`patches/updater/020-windows-per-user-install.patch`), with a Start menu entry and an uninstaller (Settings > Apps). An earlier install in Program Files is updated in place, after a prompt. `/S` installs silently. Unsigned: code signing is not set up yet |
+| `glyph-windows-x64-installer` | `glyph-<version>.en-US.win64.installer.exe` | The full installer: installs for the current user into `%LOCALAPPDATA%\Programs\Glyph`, with no administrator prompt (`patches/updater/020-windows-per-user-install.patch`), with a Start menu entry and an uninstaller (Settings > Apps). An earlier install in Program Files is updated in place, after a prompt. `/S` installs silently. Unsigned: code signing is not set up yet |
 | `glyph-windows-x64-settings` | `settings/`, `extensions/extensions.json` | The settings the build was made from, which `test-windows.yml` compares the package with |
 
 The installer comes from the same `./mach package`: on a Windows target it
@@ -209,7 +209,7 @@ checks that the profile is made in `%APPDATA%\Glyph\Glyph` and nothing in
 `%APPDATA%\Mozilla\Firefox`. It then runs the installer from
 `glyph-windows-x64-installer` silently (`/S`), checks the install folder,
 uninstall entry (under HKLM or HKCU) and Start menu shortcut, that it
-installed into `%LOCALAPPDATA%\Glyph` and not Program Files, and runs the same
+installed into `%LOCALAPPDATA%\Programs\Glyph` and not Program Files, and runs the same
 check on the installed copy. Last, the compatibility smoke test, for information only.
 
 **Artifact:** `glyph-linux-x64`, the `glyph-*.tar.*` from `obj-glyph/dist/`,
