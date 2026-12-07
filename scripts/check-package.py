@@ -512,7 +512,7 @@ def run_check(pkg_path, binary):
                     t.extractall(work / "pkg")
             (install,) = [p for p in (work / "pkg").iterdir() if p.is_dir()]
         exe = install / binary
-        if not exe.exists() and (install / (binary + ".exe")).exists():
+        if not exe.is_file() and (install / (binary + ".exe")).is_file():
             exe = install / (binary + ".exe")
         profile = work / "profile"
         profile.mkdir()
