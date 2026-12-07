@@ -103,6 +103,11 @@ zizmor) catch some of these; the rest only you can check.
   against the build: `settings/`, `patches/`, `build/mozconfig`, and the
   rows of `docs/DEFAULTS.md` that are not done yet. Anything not built yet is
   written as planned (#46, #51).
+- **An absolute needs a search for exceptions.** Before writing "nothing",
+  "never", "no ... at all" or "every", search for the other code paths that
+  could make it false (a second check, a platform-specific path, a separate
+  permission) and name what you searched. Otherwise write what you checked,
+  not an absolute (#51, #54).
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.
