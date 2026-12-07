@@ -10,6 +10,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Build:** GitHub Actions.
 - **Name and licence:** Glyph, under MPL 2.0. No Firefox name or logo, except to say which Firefox version a release is based on.
 - **Versions:** Glyph has its own version, starting at 0.1.0 Beta, and every release names its Firefox base ("Glyph 0.1.0 Beta, based on Firefox 161.0.1"). Release tags are `v<version>-beta.<n>` while in beta. Inside the browser the version stays Firefox's (`version`), because extensions and the updater compare it.
+- **Channels:** beta releases, and a nightly: the newest build of main that passed the Windows runtime test, published daily as the `nightly` pre-release for testers (started 2026-12-07).
 
 ## Philosophy
 
