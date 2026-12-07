@@ -143,6 +143,16 @@ zizmor) catch some of these; the rest only you can check.
   (`Firefox`, `Mozilla\Firefox`). List each hit in the description as removed,
   allowed by `docs/DECISIONS.md`, or left with an issue. The installer was
   shipped with an install ping and a key under Firefox's name (#34).
+- **Every fetch a Firefox component can make is listed.** A design or change
+  that runs a Firefox component (a page such as about:welcome, a module such
+  as the DoH heuristics, a service) follows its code path, constructors and
+  imports included, and lists every Remote Settings collection
+  (`RemoteSettings("…")`, `.get()` with no local dump pulls from the server),
+  addons.mozilla.org request and other network fetch it can reach, with the
+  pref that gates each. Check each one against `docs/DECISIONS.md`
+  "Background connections": allowed, turned off by the change, or raised with
+  the owner. A constructor that warms a cache and a lazy import that starts a
+  module both count (#38, #67).
 - **Generated files are read back from the build.** A file the change writes
   for the build to pick up (a manifest, a pref file, a resource) is checked
   in the built package or binary by a CI step, not only in `firefox-src/`:
