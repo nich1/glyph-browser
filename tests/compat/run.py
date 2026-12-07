@@ -75,7 +75,9 @@ EXTRA_PREFS = [
 # Mozilla's site fixes (docs/site-interventions.md). The add-on's id is in
 # browser/extensions/webcompat/manifest.json:8; its interventions switch is
 # extensions.webcompat.enable_interventions (modules/libpref/init/all.js:4220,
-# read at lib/interventions.js:9); granularOverrides (all.js:800) is where
+# read at browser/extensions/webcompat/lib/interventions.js:444-447, where a
+# missing pref counts as on; this run is stricter and counts it as off);
+# granularOverrides (all.js:800) is where
 # Glyph's own per-site fixes go; remoteOverrides.enabled
 # (StaticPrefList.yaml:18684) lets Mozilla's remote overrides apply.
 WEBCOMPAT_ID = "webcompat@mozilla.org"
@@ -397,6 +399,7 @@ def judge_webcompat(addon, prefs):
         "active": bool(addon.get("active")),
         "version": addon.get("version"),
         "switch_on": switch_on,
+        "error": addon.get("error"),
         "ok": bool(addon.get("active")) and switch_on,
     }
 
@@ -505,6 +508,8 @@ def render_report(results):
     if wc is not None:
         lines += ["", "### Mozilla's site fixes", ""]
         state = "active" if wc["active"] else ("installed but not active" if wc["installed"] else "not installed")
+        if wc.get("error"):
+            state = f"unreadable ({cell(wc['error'])})"
         switch = "on" if wc["switch_on"] else "off"
         verdict = "live" if wc["ok"] else "**NOT live**"
         lines.append(
@@ -596,7 +601,10 @@ def run(args):
         try:
             browser.start()
             results["browser"], start_prefs = read_settings(browser, wanted)
-            addon = browser.script("chrome", READ_WEBCOMPAT, [WEBCOMPAT_ID])
+            try:
+                addon = browser.script("chrome", READ_WEBCOMPAT, [WEBCOMPAT_ID])
+            except RuntimeError as e:  # a failed read is a finding, not a failed start
+                addon = {"error": str(e)}
             results["webcompat"] = judge_webcompat(addon, start_prefs)
         except (BrowserDied, RuntimeError) as e:
             results["harness_error"] = f"the browser did not start: {e}"

@@ -178,6 +178,21 @@ class SiteList(unittest.TestCase):
             self.assertTrue(s["url"].startswith("https://"), s)
 
 
+class ReadmeMatchesExitCodes(unittest.TestCase):
+    def test_every_exit_code_is_documented(self):
+        # tests/compat/README.md fell behind run.py twice (#33, #50).
+        import re
+        here = Path(__file__).resolve().parent
+        src = (here / "run.py").read_text(encoding="utf-8")
+        codes = set(re.findall(r"\b(?:return|code =) ([1-9])\b", src))
+        self.assertTrue(codes)
+        readme = (here / "README.md").read_text(encoding="utf-8")
+        para = re.search(r"The run exits (.*?)\n\n", readme, re.S)
+        self.assertIsNotNone(para, "README has no 'The run exits' paragraph")
+        for c in sorted(codes):
+            self.assertRegex(para.group(1), rf"\b{c} if\b", f"exit code {c} is not in README.md")
+
+
 class JudgeWebcompat(unittest.TestCase):
     def pref(self, value, exists=True):
         return [{"name": run.WEBCOMPAT_SWITCH, "value": value, "locked": False, "exists": exists}]
@@ -217,6 +232,7 @@ class FakeBrowser:
     start_fails_after = None  # fail the Nth start (1-based)
     webcompat_active = True  # the site-fix add-on's isActive
     webcompat_switch = True  # extensions.webcompat.enable_interventions
+    webcompat_read_fails = False
 
     def __init__(self, exe, work):
         self.starts = 0
@@ -246,6 +262,8 @@ class FakeBrowser:
                            "locked": True, "exists": True} for n in args[0]],
             }
         if script is run.READ_WEBCOMPAT:
+            if self.webcompat_read_fails:
+                raise RuntimeError("AddonManager not ready")
             return {"installed": True, "active": self.webcompat_active, "version": "161.1.0"}
         if script is run.PAGE_STATE:
             return {"readyState": "complete", "url": self.url, "title": "t", "status": 200}
@@ -259,13 +277,14 @@ class FakeBrowser:
 
 
 class RunWithFakeBrowser(unittest.TestCase):
-    def go(self, sites, fails_after=None, webcompat_active=True, webcompat_switch=True):
+    def go(self, sites, fails_after=None, webcompat_active=True, webcompat_switch=True, webcompat_read_fails=False):
         self.tmp = tempfile.TemporaryDirectory()
         d = Path(self.tmp.name)
         (d / "sites.json").write_text(json.dumps({"sites": sites}))
         FakeBrowser.start_fails_after = fails_after
         FakeBrowser.webcompat_active = webcompat_active
         FakeBrowser.webcompat_switch = webcompat_switch
+        FakeBrowser.webcompat_read_fails = webcompat_read_fails
         real, run.Browser = run.Browser, FakeBrowser
         try:
             args = run.argparse.Namespace(
@@ -316,6 +335,13 @@ class RunWithFakeBrowser(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertFalse(results["webcompat"]["switch_on"])
         self.assertIn("is off", report)
+
+    def test_site_fixes_unreadable_exits_3_not_2(self):
+        code, results, report = self.go([{"name": "A", "url": "https://a.example/"}], webcompat_read_fails=True)
+        self.assertEqual(code, 3)
+        self.assertIsNone(results["harness_error"])
+        self.assertEqual([s["name"] for s in results["sites"]], ["A"])
+        self.assertIn("unreadable (AddonManager not ready)", report)
 
     def test_restart_fails(self):
         code, results, report = self.go(

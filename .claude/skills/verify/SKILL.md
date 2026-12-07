@@ -101,6 +101,9 @@ zizmor) catch some of these; the rest only you can check.
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.
+- **A line citation points at the line that does it.** Open each `file:line`
+  you cite and check it is the line doing what your sentence says: the read,
+  not the constant's definition; the call, not the import (#20, #50).
 - **A test fails on stock Firefox.** A check that cannot fail proves nothing:
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test
