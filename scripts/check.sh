@@ -435,6 +435,13 @@ check_bench() {
   run_selftest scripts/bench/bench.py
 }
 
+# scripts/patch-issues.py, which opens an issue for each patch the upstream
+# trial says does not apply, still writes the agreed title, reuses an open
+# issue instead of opening a duplicate, and rejects each kind of bad input.
+check_patch_issues() {
+  run_selftest scripts/patch-issues.py
+}
+
 # Checks are not numbered (see the top of this file): pull requests that each
 # added "check 16" conflicted with one another. A comment that opens with a
 # number, or a document under docs/, .claude/ or AGENTS.md that cites
@@ -452,7 +459,7 @@ check_unnumbered() {
   fi
 }
 
-# Runs SCRIPT's selftest, as check_winversion, check_winicon and check_bench do.
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench and check_patch_issues do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -484,6 +491,7 @@ check_try_checks
 check_winversion
 check_winicon
 check_bench
+check_patch_issues
 check_unnumbered
 
 if ((failures)); then
