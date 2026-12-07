@@ -115,6 +115,10 @@ zizmor) catch some of these; the rest only you can check.
   could make it false (a second check, a platform-specific path, a separate
   permission) and name what you searched. Otherwise write what you checked,
   not an absolute (#51, #54).
+- **Grep the docs for what you changed.** When a change settles a path, file
+  name, exit code or procedure that a document already describes (a spike, a
+  README, a design), `git grep` `docs/` and the READMEs for the old wording
+  and update every hit in the same pull request (#33, #50, #55).
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.
@@ -126,6 +130,9 @@ zizmor) catch some of these; the rest only you can check.
   point to is removed (#24, #33, #38, #45).
   This covers comments in workflows and scripts too, and a number carried
   over from an older file: re-measure it or cite where it came from (#4, #51).
+- **A line citation points at the line that does it.** Open each `file:line`
+  you cite and check it is the line doing what your sentence says: the read,
+  not the constant's definition; the call, not the import (#20, #50).
 - **A test fails on stock Firefox.** A check that cannot fail proves nothing:
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test

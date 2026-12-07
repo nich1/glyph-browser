@@ -1,0 +1,140 @@
+# Publishes the newest tested build of main as the "nightly" pre-release:
+# https://github.com/<repo>/releases/tag/nightly
+#
+# Once a day it takes the latest successful Build (Windows x64) run of main,
+# and only if the Windows runtime test (test-windows.yml) passed for that same
+# build. It then replaces the nightly release with that build's installer
+# and a SHA256SUMS file. When main has not changed since the last nightly, it
+# does nothing. The nightly tag moves with each release; versioned releases
+# (v0.1.0-beta.1 and later) are never touched.
+name: Nightly
+
+on:
+  schedule:
+    # 09:00 UTC, 3 AM in Texas: after the day's merges have built and tested.
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Publish even if main has not changed since the last nightly."
+        type: boolean
+        default: false
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions:
+  # Create and delete the nightly release and its tag.
+  contents: write
+  # Find the build and test runs and download the build's artifact.
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Pick the newest tested build of main
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          read -r run sha < <(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
+            --branch main --event push --status success --limit 1 \
+            --json databaseId,headSha --jq '.[0] // empty | "\(.databaseId) \(.headSha)"') || true
+          if ! [[ "${run:-}" =~ ^[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "No successful Build (Windows x64) run on main." >&2
+            exit 1
+          fi
+          # test-windows.yml names each run after the build run it tested (its
+          # run-name). Its head commit is main's head when it started, which is
+          # not always the commit that was built.
+          tested="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test-windows.yml \
+            --status success --limit 100 --json displayTitle \
+            --jq "[.[] | select(.displayTitle == \"Windows runtime test of build $run\")] | length")"
+          if [ "$tested" = "0" ]; then
+            echo "::notice::Build run $run ($sha) has no passing Windows runtime test yet; no nightly today."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          prev="$(gh release view nightly --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)"
+          if [ "$prev" = "$sha" ] && [ "$FORCE" != "true" ]; then
+            echo "::notice::The nightly is already $sha; nothing new on main."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "publish=true"
+            echo "run=$run"
+            echo "sha=$sha"
+            echo "prev=$prev"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download the installer
+        if: steps.pick.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ steps.pick.outputs.run }}
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir dl out
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n glyph-windows-x64-installer -D dl
+          shopt -s nullglob
+          found=(dl/glyph-*.win64.installer.exe)
+          if [ "${#found[@]}" -ne 1 ]; then
+            echo "Expected one installer in the artifact, found ${#found[@]}: ${found[*]:-none}" >&2
+            exit 1
+          fi
+          name="glyph-nightly-$(date -u +%Y%m%d)-${SHA:0:7}-win64-setup.exe"
+          mv "${found[0]}" "out/$name"
+          (cd out && sha256sum "$name" > SHA256SUMS && cat SHA256SUMS)
+          echo "NAME=$name" >> "$GITHUB_ENV"
+
+      - name: Write the release notes
+        if: steps.pick.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ steps.pick.outputs.run }}
+          SHA: ${{ steps.pick.outputs.sha }}
+          PREV: ${{ steps.pick.outputs.prev }}
+        run: |
+          set -euo pipefail
+          base="$(gh api "repos/$GITHUB_REPOSITORY/contents/version?ref=$SHA" --jq .content | base64 -d | tr -d '[:space:]')"
+          {
+            echo "Nightly build of Glyph from \`main\` at $SHA, based on Firefox $base. Windows 10 and 11, 64-bit."
+            echo
+            echo "**For testing, not everyday use.** It installs over a beta or an earlier nightly and keeps your profile. Builds aren't code-signed: if SmartScreen warns, choose More info, then Run anyway. Report what breaks in Issues, with the file name below."
+            echo
+            echo "**Verify the download** (PowerShell): \`Get-FileHash .\\$NAME\` should match \`SHA256SUMS\`."
+            echo
+            if [ -n "$PREV" ] && [ "$PREV" != "$SHA" ]; then
+              echo "**Changes since the previous nightly**"
+              gh api "repos/$GITHUB_REPOSITORY/compare/$PREV...$SHA" \
+                --jq '.commits[] | "- " + (.commit.message | split("\n")[0])'
+              echo
+            fi
+            echo "Built by run $RUN; the Windows runtime test passed for this build."
+          } > notes.md
+          cat notes.md
+
+      - name: Replace the nightly release
+        if: steps.pick.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh release delete nightly --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          gh release create nightly --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --prerelease --latest=false \
+            --title "Glyph Nightly $(date -u +%Y-%m-%d) (${SHA:0:7})" \
+            --notes-file notes.md "out/$NAME" out/SHA256SUMS
+          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/nightly" >> "$GITHUB_STEP_SUMMARY"

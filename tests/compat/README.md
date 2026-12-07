@@ -29,7 +29,9 @@ build.
 
 A site that fails is reported, not fatal. The run exits 1 if the harness
 breaks or the browser dies and cannot be restarted, 2 if the browser does
-not start. A browser that crashes on one site is restarted for the rest.
+not start, and 3 if Mozilla's site fixes are not live (the `webcompat@mozilla.org`
+add-on is not active, or `extensions.webcompat.enable_interventions` is not
+`true`); with 3, every site is still visited first. A browser that crashes on one site is restarted for the rest.
 
 ## On CI
 
