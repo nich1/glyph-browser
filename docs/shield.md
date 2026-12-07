@@ -9,7 +9,7 @@ per-site exception"; "A per-site exception removes that site's
 fingerprinting protection, and the shield says so"). It covers what Firefox's
 panel already does per site, how uBlock Origin fits in, what lowering and
 raising mean, how they meet Strict mode, a mockup, strings and accessibility,
-four questions for the owner and a plan of small pull requests. Design only:
+five questions for the owner and a plan of small pull requests. Design only:
 nothing here changes a decision, a setting or a patch.
 
 All paths are in the Firefox 161.0.1 release source (`version`;
@@ -50,9 +50,9 @@ merged, so this design depends on it as proposed.
   resistFingerprinting, so both are needed. Decision 3.
 - **"Report broken site" in the panel goes to webcompat.com** in a Glyph
   build, not to Glyph. Decision 4.
-- **Private windows** get Firefox's switch only (session-scoped there); Glyph's
-  per-site lists are prefs written to disk and are not offered in private
-  windows.
+- **Private windows:** Firefox's switch is session-scoped there, but Glyph's
+  per-site lists are prefs written to disk. Whether to offer them in private
+  windows is decision 5.
 
 ## 1. What Firefox 161's panel does per site
 
@@ -150,8 +150,10 @@ uBlock Origin's toolbar popup is `popup-fenix.html` (the manifest's
 - the large power switch, which marks the site (or, with Ctrl, the page)
   "trusted", so uBlock Origin stops filtering it: the popup sends
   `toggleTrustedStatus` (`src/js/popup-fenix.js:871-882`), handled at
-  `src/js/messaging.js:612-619`, which calls `µb.toggleTrustedStatus` and saves
-  the trusted-site list (`src/js/ublock.js:55-61`);
+  `src/js/messaging.js:612-619`, which calls the page store's
+  `toggleTrustedStatus` (`js/pagestore.js:578-582`); that calls
+  `µb.toggleTrustedStatus`, which saves the trusted-site list
+  (`src/js/ublock.js:55-61`);
 - five per-site switches: no pop-ups, no large media, no cosmetic filtering,
   no remote fonts, no JavaScript (`popup-fenix.html:47-51`; switch names in
   `js/hnswitches.js:36-42`), sent as `toggleHostnameSwitch`
@@ -174,7 +176,7 @@ it commands, privileged or not.
 | **Open uBlock Origin's own popup** from the shield | The browser action's `triggerAction(window)` (`browser/components/extensions/parent/ext-browserAction.js:551-567`), reached from browser chrome as Firefox's own extensions panel does: `gUnifiedExtensions.browserActionFor(WebExtensionPolicy.getByID(id))` (`browser/base/content/browser-addons.js:2937-2943`). It opens the popup on uBlock Origin's toolbar button, or in the extensions panel if the button was moved there (`ext-browserAction.js:518-523`) | **Safe.** It is the same action as clicking uBlock Origin's button; uBlock Origin's own UI and checks do the rest. Works with any uBlock Origin version |
 | Read its state for display (blocked count, on/off) | Its toolbar title is "uBlock Origin ({badge})" or "uBlock Origin (off)" per tab (`vapi-background.js:748`, `:878-883`), readable from chrome through the action's `getProperty(tab, "title")` (`toolkit/components/extensions/ExtensionActions.sys.mjs:130-132`) | Works, but parses another product's display text. A change in uBlock Origin's wording, or a user hiding the badge, would make the shield show nothing or the wrong state. uBlock Origin updates from addons.mozilla.org between Glyph releases (`settings/glyph.cfg`, `extensions.update.enabled`), so Glyph cannot pin the format |
 | Send `toggleTrustedStatus` from a Glyph UI | A privileged port, which only uBlock Origin's own pages can open. Getting one means running code inside uBlock Origin's extension context from browser chrome | **Not safe.** It bypasses uBlock Origin's privilege model and depends on its internals, which can change in any update |
-| Ship a policy with trusted sites | The `3rdparty` policy's `toAdd.trustedSiteDirectives` / `toOverwrite.trustedSiteDirectives` (`managed_storage.json:37-41`, `:65`; applied at launch, `src/js/storage.js:1456-1467`) | A static list in `settings/policies.json`; useful for shipped site fixes, not for a per-site button |
+| Ship a policy with trusted sites | The `3rdparty` policy's `toAdd.trustedSiteDirectives` / `toOverwrite.trustedSiteDirectives` (`managed_storage.json:37-41`, `:65`; applied at launch: `toOverwrite` in `src/js/storage.js:1456-1467`, `toAdd` in `src/js/start.js:162-163`) | A static list in `settings/policies.json`; useful for shipped site fixes, not for a per-site button |
 | Modify uBlock Origin | — | Ruled out: `docs/PLAN.md` (Risks) ships it unmodified |
 
 **Design:** a "uBlock Origin" row in the shield that opens uBlock Origin's
@@ -203,13 +205,21 @@ different per-site mechanism:
 is re-read when it changes (`:161-210`, `:268-290`) and is applied after
 Mozilla's remote overrides (`:255-266`). Each entry's `overrides` text is
 applied to the default FPP target set (`nsRFPService.cpp:2761-2766`);
-`+AllTargets` adds every target (`toolkit/components/resistfingerprinting/RFPTargets.inc:126-139`).
+`+AllTargets` adds every target (`toolkit/components/resistfingerprinting/RFPTargets.inc:129-139`).
 Under FPP, a site with an override uses that set instead of the default
 (`nsRFPService::IsRFPEnabledFor`, `nsRFPService.cpp:335-358`).
 
-So a per-site "Stricter" switch can write
-`{"firstPartyDomain": "<base domain>", "overrides": "+AllTargets"}`. Effects
-and limits:
+So a per-site "Stricter" switch can write two entries for the site's base
+domain:
+
+- `{"firstPartyDomain": "<base domain>", "overrides": "+AllTargets"}`, which
+  covers only first-party contexts of that domain, and
+- `{"firstPartyDomain": "<base domain>", "thirdPartyDomain": "*", "overrides": "+AllTargets"}`,
+  which covers every context under it, third-party frames included.
+
+Firefox looks up these scopes separately, and a more specific scope takes
+over from a more general one (`GetOverriddenFingerprintingSettingsForURI`,
+`nsRFPService.cpp:2975-3080`). Effects and limits:
 
 - The site gets every fingerprinting protection target, the set
   resistFingerprinting uses (UTC time zone, coarse timers, canvas prompts and
@@ -217,11 +227,21 @@ and limits:
   the next page load.
 - It is **not** full resistFingerprinting: window rounding and letterboxing
   are window-wide, not per document (`docs/strict-switch.md`, section 4).
-- Overrides are keyed by domain and the later entry wins
+- Overrides are keyed by their scope and the later entry wins
   (`mFingerprintingOverrides.InsertOrUpdate`, `nsRFPService.cpp:2769`), so a
-  Glyph entry for a site replaces a Mozilla site fix for the same site. That
-  is the intent ("stricter"), and the shield's description says that the site
+  Glyph entry replaces only a Mozilla site fix with the same key (same
+  first-party and third-party domain); Mozilla fixes for other scopes, such
+  as one third-party domain under the site, still apply. Replacing a fix is
+  the intent ("stricter"), and the shield's description says that the site
   may break.
+- **Not every site can have an entry.** The schema accepts only domains whose
+  top-level part is 2 to 6 letters
+  (`FingerprintingWebCompatService.sys.mjs:37`), and an entry that fails it
+  is skipped with only a debug log (`:199-203`). Sites under longer or
+  non-Latin top-level domains (for example `.museum`, `.xn--…`) would get no
+  protection while the switch shows on. The module checks each domain
+  against the same pattern before writing, and the shield hides the switch
+  for sites that fail it.
 - It has no effect while the site is on Firefox's allow list (FPP is lifted,
   section 1.2), nor under Strict mode (resistFingerprinting already covers
   every target, `nsRFPService.cpp:351-353`). The shield hides it in both
@@ -267,9 +287,10 @@ Firefox's switch writes a session-only permission in private windows
 (section 1.2). Glyph's two lists are prefs, saved in `prefs.js`, and apply to
 every window (`exemptedDomains` is read without regard to private browsing,
 `nsRFPService.cpp:3181-3207`). Writing them from a private window would leave
-a record of a privately visited site on disk. So in private windows the
-shield shows Firefox's switch, shows Strict's state and the uBlock Origin row,
-and hides the Stricter and RFP switches with a line: "Per-site fingerprinting
+a record of a privately visited site on disk. Decision 5 asks what the
+shield does there. The recommended answer: in private windows the shield
+shows Firefox's switch, Strict's state and the uBlock Origin row, and hides
+the Stricter and RFP switches with a line: "Per-site fingerprinting
 settings are not saved from private windows."
 
 ## 4. Report broken site
@@ -414,8 +435,9 @@ glyph-shield-icon-stricter = Stricter fingerprinting protection is on for this s
    points to uBlock Origin's per-site switches (no JavaScript, no remote
    fonts and so on) as the way to raise protection; (c) both.
    **Recommendation: (c).** (a) is the only fingerprinting raise Firefox
-   supports per site, and is a pref, not a patch to Firefox code; (b) costs
-   nothing because the uBlock Origin row is there anyway.
+   supports per site. It writes a Firefox pref, but still needs a patch: the
+   new `GlyphShield.sys.mjs` module and the panel edits (PRs 2 and 3); (b)
+   costs nothing because the uBlock Origin row is there anyway.
 2. **How the shield shows uBlock Origin.** (a) A row that opens uBlock
    Origin's own popup, with no state shown; (b) the same row plus its
    blocked count and on/off state, read from its toolbar title; (c) a Glyph
@@ -438,6 +460,20 @@ glyph-shield-icon-stricter = Stricter fingerprinting protection is on for this s
    (c) leave it. **Recommendation: (a) for v0.2, (b) as a later issue** once
    M2's site-fix process can take reports. Before (a) lands, PR 1 lists every
    other control the policy hides.
+5. **Per-site fingerprinting switches in private windows** (the Stricter
+   switch and Strict's "Resist fingerprinting on this site"). (a) Hide them
+   in private windows, with a one-line note; (b) offer them, and accept that
+   the site's domain is saved in `prefs.js`; (c) offer them with a
+   session-only list that the module clears when the last private window
+   closes. **Recommendation: (a).** Both lists are global prefs that apply to
+   every window (section 3.3), so (b) leaves a lasting record of a privately
+   visited site on disk, which is what private windows exist to avoid. (c)
+   avoids the record but not the reach: while the session lasts, the
+   exception also applies to that site in normal windows, because Firefox's
+   prefs have no private-only form, and the module has to keep the
+   session list and the saved list apart in both prefs. Firefox's own switch
+   still works in private windows, and Strict breakage there can be handled by
+   that switch or by a normal window.
 
 ## 9. Implementation plan
 
@@ -448,8 +484,8 @@ taken by PRs #56 and #59). PRs 3 and 4 need PR #56 merged first.
 | PR | What | Files |
 |---|---|---|
 | 1. `feat: hide Report broken site` (decision 4 (a)) | `"DisableFeedbackCommands": true`; the description lists each Firefox reader of `feedbackCommands` found at the pinned version and what it hides; a `docs/DEFAULTS.md` row | `settings/policies.json`, `docs/DEFAULTS.md` |
-| 2. `feat: shield section and uBlock Origin row` | The `#glyph-shield-section` box after the switch section; the uBlock Origin row calling `triggerAction` through `gUnifiedExtensions.browserActionFor`; hidden when uBlock Origin is disabled or missing; the new FTL file; the private-window rule | New patch: `browser/components/controlcenter/content/protectionsPanel.inc.xhtml`, `browser/base/content/browser-siteProtections.js`, `browser/base/content/browser.xhtml` (FTL link), new `browser/locales/en-US/browser/glyph/shield.ftl` |
-| 3. `feat: per-site stricter fingerprinting protection` (decision 1) | `GlyphShield.sys.mjs`: keeps `glyph.shield.stricterSites`, merges it into `privacy.fingerprintingProtection.granularOverrides` without touching the user's own entries; the Stricter switch, shown in Standard and normal windows only; icon state | New patch: new `browser/components/protections/GlyphShield.sys.mjs`, `browser/components/protections/moz.build`, `browser/components/BrowserComponents.manifest`, plus the PR 2 files, `browser/themes/shared/identity-block/identity-block.css` |
+| 2. `feat: shield section and uBlock Origin row` | The `#glyph-shield-section` box after the switch section; the uBlock Origin row calling `triggerAction` through `gUnifiedExtensions.browserActionFor`; hidden when uBlock Origin is disabled or missing; the new FTL file; the private-window rule (decision 5) | New patch: `browser/components/controlcenter/content/protectionsPanel.inc.xhtml`, `browser/base/content/browser-siteProtections.js`, `browser/base/content/browser.xhtml` (FTL link), new `browser/locales/en-US/browser/glyph/shield.ftl` |
+| 3. `feat: per-site stricter fingerprinting protection` (decision 1) | `GlyphShield.sys.mjs`: keeps `glyph.shield.stricterSites`, merges it into `privacy.fingerprintingProtection.granularOverrides` as two entries per site (first party, and `thirdPartyDomain` `*`) without touching the user's own entries; checks each domain against the schema's pattern and hides the switch for sites that fail it; the Stricter switch, shown in Standard and normal windows only; icon state | New patch: new `browser/components/protections/GlyphShield.sys.mjs`, `browser/components/protections/moz.build`, `browser/components/BrowserComponents.manifest`, plus the PR 2 files, `browser/themes/shared/identity-block/identity-block.css` |
 | 4. `feat: Strict mode in the shield` | The Strict line with its Settings link, the "Resist fingerprinting on this site" switch writing `glyph.strict.exemptedDomains`, the icon attribute. This is PR 5 of `docs/strict-switch.md`, built on this layout | Same files as PR 2, in their own patch |
 | 5. `test: shield runtime checks` | A Marionette check like `tests/runtime/strict_check.py`: each switch writes the expected permission or pref and clears it again; nothing is written from a private window; accessible names include the host; stock Firefox 161.0.1 fails it (no Glyph section) | `tests/runtime/shield.md`, `tests/runtime/shield_check.py`, the two CI workflows that run runtime checks |
 

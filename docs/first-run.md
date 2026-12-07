@@ -94,9 +94,11 @@ gate returns "skipped" without waiting (`shouldGateNimbusForAboutWelcome`,
 `SET_PREF` allow list, which Mozilla can extend from the Remote Settings
 collection `ms-action-allowlists`
 (`toolkit/components/messaging-system/lib/MessagingSystemAllowlists.sys.mjs:40`;
-merged at `SpecialMessageActions.sys.mjs:486-492`). Glyph keeps Remote
-Settings sync (`docs/DECISIONS.md`, Keep), and the design does not depend on
-that collection.
+merged at `SpecialMessageActions.sys.mjs:486-492`). `docs/DECISIONS.md`
+(Keep) keeps specific Remote Settings uses (CRLite, blocklists and the two
+site-fix lists), not Remote Settings in general; `ms-action-allowlists` is
+fetched from the same host as those. The design does not depend on that
+collection.
 
 **Actions.** Buttons run "special message actions" in the parent
 (`AWPage:SPECIAL_ACTION`, `AboutWelcomeParent.sys.mjs:262-263`, into
@@ -148,6 +150,12 @@ Why these prefs:
   `dohCustomProvider` is `network.trr.custom_uri`, `:3739-3757`). A
   non-empty `network.trr.uri` wins over the rollout and default provider
   (`docs/DEFAULTS.md`, DNS). Writing both keeps Settings showing the choice.
+  Settings' provider menu lists only the providers in Firefox's own DoH
+  configuration, and its `get` returns "Custom" whenever `network.trr.uri`
+  equals `network.trr.custom_uri` or is not in that list (`dohProviderSelect`,
+  `config/privacy.mjs:3804-3815`). The module writes both prefs, so after
+  picking Cloudflare, for example, Settings shows "Custom" with
+  Cloudflare's URL in the field, as it already does for Quad9.
 - **Suggestions.** `browser.search.suggest.enabled` is the switch that stops
   the remote request: the suggestion controller fetches from the engine only
   while it is true (`toolkit/components/search/SearchSuggestionController.sys.mjs:23`,
@@ -171,7 +179,14 @@ Glyph's own providers. Locking the remote message providers, as
 it is outside this design.
 
 **Network.** The screen loads only local files (Glyph's screens use bundled
-images or none) and adds no connection. Picking a provider changes which DoH
+images or none). about:welcome normally fetches a Mozilla account
+metrics-flow URL when it mounts (`fetchFxAFlowUri`,
+`aboutwelcome.bundle.js:7428-7437`; the fetch at `:97-113`). It skips that
+when `skipFxA` is set, which `AboutWelcomeDefaults` does whenever
+`identity.fxaccounts.enabled` is false (`AboutWelcomeDefaults.sys.mjs:972-979`),
+and `glyph.cfg` locks that pref false (Mozilla account). So the screen adds
+no connection that was read in this code; PR 4 checks that about:welcome
+makes no network requests at all. Picking a provider changes which DoH
 server Glyph uses, as the DNS decision allows. Before the user picks, Glyph
 already resolves through Quad9, because the defaults apply from the first
 launch (decision 4).
@@ -183,7 +198,7 @@ launch (decision 4).
 | New profile, first launch | about:welcome opens (section 1.1); the screen preselects Quad9 and suggestions on |
 | New profile, user closes the tab without choosing | Nothing is written; Glyph's defaults (Quad9, suggestions on) stay. The page was shown, so `trailhead.firstrun.didSeeAboutWelcome` is set and the screen does not come back (Firefox opens the welcome URL only for a new profile, and decision 3 (b) checks that pref) |
 | Any later launch | No first-run screen. DNS is in Settings > Privacy & Security > DNS over HTTPS; suggestions in Settings > Search |
-| Profile made before this ships (Glyph 0.1), first launch after the update | Firefox treats it as an upgrade (`OVERRIDE_NEW_MSTONE` or none, `BrowserContentHandler.sys.mjs:176-198`), not a new profile, so about:welcome does not open. Decision 3 |
+| Profile made before this ships (Glyph 0.1), first launch after the update | Firefox treats it as an upgrade: `OVERRIDE_NEW_MSTONE` after a new Firefox version (`BrowserContentHandler.sys.mjs:176-198`), `OVERRIDE_NEW_BUILD_ID` after a new build of the same version (`:200-207`), or none, not a new profile, so about:welcome does not open. Decision 3 |
 | User opens about:welcome by hand | The same screens. Each choice is preselected from the current prefs, not from the defaults, so opening it changes nothing unless the user changes something |
 
 Preselecting from the current prefs: the screens JSON comes from
@@ -282,8 +297,12 @@ glyph-firstrun-start = Start browsing
 - **Plain language.** Each choice says what it sends and to whom, in one
   sentence, so the choice is informed without a "learn more" link.
 - **Contrast and motion.** Glyph's screen uses about:welcome's own styles and
-  no transitions (`transitions` off in the screen JSON;
-  `FeatureManifest.yaml`, `aboutwelcome` variables).
+  no transitions between screens. `transitions` cannot be set in the screen
+  JSON: it is a feature variable with no fallback pref
+  (`FeatureManifest.yaml:1028-1030`). Firefox's default content reads it from
+  `browser.aboutwelcome.transitions` (`AboutWelcomeDefaults.sys.mjs:45-48`),
+  so PR 2 adds `defaultPref("browser.aboutwelcome.transitions", false)` to
+  `glyph.cfg`.
 - **Test.** PR 4 checks the accessible tree (radiogroup, names, checked
   states) and runs the screen by keyboard alone.
 
@@ -327,7 +346,7 @@ taken by PRs #56 and #59). PR #57 also edits
 | PR | What | Files |
 |---|---|---|
 | 1. `feat: first-run choices module` | `GlyphFirstRun.sys.mjs`: watches the two `messaging-system-action.glyph.firstrun.*` prefs, accepts only known values, writes the real prefs (section 2), clears its inputs; the provider table (ids, names, URLs checked against each provider's documentation). No UI. Manual check from the Browser Console, as `tests/runtime/strict.md` does | New patch: new `browser/components/protections/GlyphFirstRun.sys.mjs` (or a new `browser/components/glyph/` folder, decided in review), `moz.build`, `browser/components/BrowserComponents.manifest`; `tests/runtime/firstrun.md` |
-| 2. `feat: first-run screen in about:welcome` | `browser.aboutwelcome.screens` in `glyph.cfg` (two screens, section 4); `startup.homepage_welcome_url` = `about:welcome`; the Fluent file and its link; preselection from current prefs (section 3) in the module | `settings/glyph.cfg`, `branding/glyph/pref/firefox-branding.js`, new patch: `browser/components/aboutwelcome/content/aboutwelcome.html` (one `<link>`), new `browser/locales/en-US/browser/glyph/firstrun.ftl` |
+| 2. `feat: first-run screen in about:welcome` | `browser.aboutwelcome.screens` and `defaultPref("browser.aboutwelcome.transitions", false)` in `glyph.cfg` (two screens, section 4); `startup.homepage_welcome_url` = `about:welcome`; the Fluent file and its link; preselection from current prefs (section 3) in the module | `settings/glyph.cfg`, `branding/glyph/pref/firefox-branding.js`, new patch: `browser/components/aboutwelcome/content/aboutwelcome.html` (one `<link>`), new `browser/locales/en-US/browser/glyph/firstrun.ftl` |
 | 3. `feat: first-run screen for existing profiles` (decision 3 (b)) | The module opens about:welcome once, on a launch that is not a new profile and where `trailhead.firstrun.didSeeAboutWelcome` is unset | The PR 1 module, in its own patch |
-| 4. `test: first-run runtime check` | Marionette: a new profile opens about:welcome with Glyph's screen (not Firefox's defaults); choosing Mullvad and suggestions off writes the four prefs; choosing the defaults leaves no user values; the accessible tree has the radiogroup; stock Firefox 161.0.1 with the unofficial branding fails (no welcome page) | `tests/runtime/firstrun_check.py`, the CI workflows that run runtime checks |
+| 4. `test: first-run runtime check` | Marionette: a new profile opens about:welcome with Glyph's screen (not Firefox's defaults); choosing Mullvad and suggestions off writes the four prefs; choosing the defaults leaves no user values; the accessible tree has the radiogroup; about:welcome makes no network requests while both screens are shown and used; stock Firefox 161.0.1 with the unofficial branding fails (no welcome page) | `tests/runtime/firstrun_check.py`, the CI workflows that run runtime checks |
 | 5. `docs: first-run rows` | `docs/DEFAULTS.md`'s DNS, search and "Needs a patch" rows; the map's M3 status | `docs/DEFAULTS.md`, `docs/map.md` |
