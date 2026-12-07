@@ -54,6 +54,18 @@ Services.io.getProtocolHandler("resource")
   .setSubstitution("glyph-strict-test", Services.io.newURI(dirUri));
 """
 
+# Whether the built-in module started by itself at browser-first-window-ready
+# (its BrowserComponents.manifest line). Only asked of the built-in module: a
+# copy given with --module is started by STRICT_CHECKS.
+STARTED = """
+const [url] = arguments;
+try {
+  return ChromeUtils.importESModule(url).GlyphStrict._initialized === true;
+} catch (e) {
+  return false;
+}
+"""
+
 # The checks. Every pref name is Firefox 161.0.1's, cited in
 # patches/ui/040-strict-mode-module.patch, except glyph.strict.*, Glyph's own.
 STRICT_CHECKS = """
@@ -167,9 +179,18 @@ def main(argv=None):
                     print("FAIL: Firefox's ContentBlockingPrefs did not start within 60 seconds.")
                     return 1
                 time.sleep(0.5)
+            started = None
             if args.module:
                 browser.script("chrome", MAP_MODULE_DIR, [module.parent.as_uri() + "/"])
+            else:
+                deadline = time.time() + 30
+                started = browser.script("chrome", STARTED, [url])
+                while not started and time.time() < deadline:
+                    time.sleep(0.5)
+                    started = browser.script("chrome", STARTED, [url])
             results = browser.script("chrome", STRICT_CHECKS, [url])
+            if started is not None:
+                results.insert(0, ["the built-in module started at browser startup", bool(started), ""])
         finally:
             browser.stop()
 
