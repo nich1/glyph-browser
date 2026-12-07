@@ -514,6 +514,33 @@ run_selftest() {
 #     without Glyph's certificates, puts both into all six slots with them,
 #     and refuses each kind of bad certificate or half-done setup. Also says
 #     which way the gate stands for this checkout.
+# README.md's "Installing for all users" command, exactly as
+# test-windows.yml extracts and runs it on main. That test never runs on a
+# pull request and a README-only change starts no build, so this check is
+# what stops a pull request from changing the line's shape (#70). The
+# selftest first proves the matcher refuses a changed line.
+ALLUSERS_LINE='Start-Process .\glyph-setup.exe -ArgumentList '"'"'/InstallDirectoryPath="C:\Program Files\Glyph"'"'"
+# Counts lines equal to ALLUSERS_LINE, ignoring trailing blanks. ENVIRON, not
+# awk -v, so awk does not read the backslashes as escapes.
+allusers_line() {
+  ALLUSERS_LINE="$ALLUSERS_LINE" awk '{ sub(/[ \t\r]+$/, "") } $0 == ENVIRON["ALLUSERS_LINE"] { n++ } END { print n + 0 }'
+}
+check_allusers_readme() {
+  local name="README's all-users install command matches what test-windows.yml runs"
+  local good="$ALLUSERS_LINE"
+  local bad1='Start-Process .\glyph-setup.exe -ArgumentList /InstallDirectoryPath="C:\Program Files\Glyph"'
+  local bad2='Start-Process .\glyph-setup.exe -ArgumentList '"'"'/InstallDirectoryPath="C:\Program Files\Glyph2"'"'"
+  if [[ "$(printf '%s\n' "$good" | allusers_line)" != 1 || "$(printf '%s\n' "$bad1" | allusers_line)" != 0 || "$(printf '%s\n' "$bad2" | allusers_line)" != 0 ]]; then
+    fail "$name" "selftest: the matcher no longer tells the documented line from a changed one"
+    return
+  fi
+  local n
+  n="$(allusers_line < README.md)"
+  if [[ "$n" == 1 ]]; then pass "$name"; else
+    fail "$name" "README.md has $n copies of the line; test-windows.yml needs exactly one:" "$good"
+  fi
+}
+
 check_updater_gate() {
   local name="scripts/updater.sh selftest"
   if ! command -v openssl > /dev/null 2>&1; then
@@ -553,6 +580,7 @@ check_patch_issues
 check_unnumbered
 check_private_keys
 check_updater_gate
+check_allusers_readme
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"

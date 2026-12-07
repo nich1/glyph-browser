@@ -25,6 +25,41 @@ beta: expect rough edges.
 - **Updates:** Glyph does not update itself yet. Install each new release
   over the old one; a built-in updater is planned.
 
+## Installing for all users
+
+The installer installs Glyph for your Windows account only, in
+`%LOCALAPPDATA%\Programs\Glyph`, so it needs no administrator permission. It
+offers no Program Files choice. (This is the installer of the nightlies built
+from 7 December 2026 on and of the next beta; the 0.1.0 Beta 1 installer
+still installs in Program Files.)
+
+To install for every account on the PC instead, open PowerShell in the folder
+with the installer and run it with the install folder on its command line:
+
+```powershell
+Start-Process .\glyph-setup.exe -ArgumentList '/InstallDirectoryPath="C:\Program Files\Glyph"'
+```
+
+where `glyph-setup.exe` is the installer you downloaded (for example
+`glyph-nightly-20261208-1a2b3c4-win64-setup.exe`). With this option the installer
+runs without its window, and Windows asks once for administrator permission,
+because your account cannot write to Program Files
+(`toolkit/mozapps/installer/windows/nsis/common.nsh:5439-5443` and
+`:5473-5510` in Firefox 161.0.1: a folder on the command line means a silent
+install, which asks to run as administrator when it cannot write there).
+Installers you run later find this copy and install over it, asking for
+permission each time (`patches/updater/020-windows-per-user-install.patch`).
+
+**Every update will then ask for administrator permission too,** once Glyph
+updates itself (planned). Glyph's updater must write to the folder Glyph is
+installed in, and when it cannot, it asks Windows to run it as administrator
+(`toolkit/mozapps/update/updater/updater.cpp:4336-4339` and `:4602`). Firefox
+avoids that prompt with the Mozilla Maintenance Service, which it uses only for
+installs in Program Files (`updater.cpp:4341-4347`), but that service runs only
+an updater signed by Mozilla (`docs/spikes/updater.md`, section 1.8), so Glyph
+builds without it (`build/mozconfig.win64`) until its own builds are
+code-signed (`docs/DECISIONS.md`, Security > Updates).
+
 ## Glyph does not use Google Safe Browsing
 
 Most browsers check the sites you visit and the files you download against
