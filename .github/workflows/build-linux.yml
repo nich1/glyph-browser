@@ -283,3 +283,8 @@ jobs:
           path: firefox-src/obj-glyph/dist/glyph-*.tar.*
           retention-days: 7
           if-no-files-found: error
+
+      # Websites keep a dark colour scheme under resistFingerprinting
+      # (patches/fingerprinting/rfp-keep-color-scheme.patch), read in a page.
+      - name: Colour scheme under resistFingerprinting
+        run: python3 tests/runtime/colour_scheme_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
