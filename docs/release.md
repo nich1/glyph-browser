@@ -1,0 +1,520 @@
+# Release workflow: design
+
+**Status:** design only, 2026-12-06. No workflow exists yet; the pull requests
+that build it are listed at the end. Part of M4 (release pipeline) and M5
+(upstream factory) in [PLAN.md](PLAN.md).
+
+**What it builds on:**
+
+- [DECISIONS.md](DECISIONS.md): Versions (tags `v<version>-beta.<n>`, the
+  in-browser version stays Firefox's), Channels (beta releases and a nightly),
+  Updates (feed at `nich1.github.io/glyph-updates`, release and nightly update
+  channels, per-user Windows install, complete MARs only, only the Linux
+  tarball updates itself, signing key in a GitHub secret), Code signing
+  (later; unsigned Mac builds need a one-time approval, explained in the
+  release notes).
+- [spikes/updater.md](spikes/updater.md): how the updater, MARs, signing and
+  the static feed work. Its section 4.3 is the outline this page fills in.
+- Open pull requests this design depends on: #57 (the updater build, gated on
+  `keys/update/primary.der` and `secondary.der`; `GLYPH_UPDATE_CHANNEL`), #55
+  (the key script, the two signing secrets, `docs/keys.md`), #49 (the
+  nightly), #4 (the macOS build).
+- The first release, `v0.1.0-beta.1`: made by hand from main's build run
+  47702040964 (Windows installer and `SHA256SUMS` only, no updater).
+
+Firefox source citations are paths in the Firefox 161.0.1 source, read at
+`FIREFOX_161_0_1_RELEASE` on hg.mozilla.org, or the section of
+`spikes/updater.md` that cites them.
+
+## In one paragraph
+
+A tag `v<version>-beta.<n>` starts `.github/workflows/release.yml`. It
+rebuilds the tagged commit for Windows, macOS and Linux with the **release**
+update channel, runs the same tests main's builds get, and makes one unsigned
+complete MAR per platform inside each build job. After the owner approves the
+`release` environment, a small signing job, the only job that sees the
+signing secret, signs the MARs and verifies them. A publish job writes
+`SHA256SUMS` and the notes, and publishes the GitHub release. A feed job,
+the only job holding the feed repository's deploy key, writes `update.xml` for
+each target of the `release` channel to `nich1/glyph-updates`, last, once every
+MAR URL resolves. The nightly does the same daily with the **nightly** channel
+from main's tested builds, without the approval.
+
+## 1. The release workflow
+
+### 1.1 Trigger and inputs
+
+- **Push of a tag** matching `v*-beta.*`, by the owner:
+  `git tag v0.1.0-beta.2 <commit> && git push origin v0.1.0-beta.2`.
+- **`workflow_dispatch`** with inputs `tag` and `commit` (default: main's
+  head), for the M5 automation (section 3). Events made with the workflow's
+  own token don't start new runs, except `workflow_dispatch` and
+  `repository_dispatch`
+  ([GitHub docs](https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication#using-the-github_token-in-a-workflow)),
+  so automation can dispatch this workflow but could not start it by pushing
+  a tag. In this mode the first job creates the tag through the API.
+
+The first job, `meta`, refuses anything else: the tag must match
+`^v([0-9]+\.[0-9]+\.[0-9]+)-beta\.([1-9][0-9]*)$`, its commit must be on main
+(`git merge-base --is-ancestor`), and the tag must not have a release yet. It
+reads `version` at that commit (the Firefox base) and outputs:
+
+| Output | Example |
+|---|---|
+| `tag` | `v0.1.0-beta.2` |
+| `glyph_version` | `0.1.0-beta.2` (file names) |
+| `display` | `0.1.0 Beta 2` (title, `displayVersion`) |
+| `firefox` | `161.0.1` |
+| `sha` | the tagged commit |
+
+### 1.2 Jobs
+
+```
+meta ──► build-linux ───► compat (information) ─┐
+     ├─► build-windows ─► test-windows ─────────┤
+     └─► build-macos (smoke test in the job) ───┴─► sign ──► publish ──► feed
+                                                   [release env,      [feed env,
+                                                    owner approves]    deploy key]
+```
+
+| Job | Runs on | Permissions | Secrets | What it does |
+|---|---|---|---|---|
+| `meta` | ubuntu | `contents: read` (`write` only in dispatch mode, to create the tag) | none | Section 1.1 |
+| `build-linux` | ubuntu | `contents: read` | none | `build-linux.yml` called with `channel: release`. Uploads the tarball, `glyph-<v>-linux-x86_64.complete.mar` (unsigned), `application.ini`, and `mar-tools` (below) |
+| `build-windows` | ubuntu (cross) | `contents: read` | none | `build-windows.yml` called with `channel: release`. Uploads the installer, the zip, the unsigned MAR, `application.ini` |
+| `build-macos` | macos-15 | `contents: read` | none | `build-macos.yml` (#4) called with `channel: release`. Uploads the `.dmg`, the unsigned MAR (section 1.5), `application.ini` |
+| `test-windows` | windows-2025 | `contents: read`, `actions: read` | none | `test-windows.yml` called on this run's installer and zip. Must pass |
+| `compat` | ubuntu | `contents: read` | none | The top-sites smoke test on the Linux build, for information, as on main today |
+| `sign` | ubuntu | `contents: read` | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` | Environment `release`. Signs and verifies the three MARs (section 1.4) |
+| `publish` | ubuntu | `contents: write` | none | `SHA256SUMS`, notes, the GitHub release (section 1.6) |
+| `feed` | ubuntu | `contents: read` | `GLYPH_FEED_DEPLOY_KEY` | Environment `feed`. Writes the `release` channel's `update.xml` files (section 1.7) |
+
+The three builds run in parallel. Wall time is about the slowest build
+(Windows and macOS each take about two hours today) plus the Windows test and
+the approval, so about three hours of machine time from tag to feed.
+
+### 1.3 Rebuild at tag time, or reuse main's tested build?
+
+**Recommendation: rebuild at tag time** (decision 1 below).
+
+The deciding fact is that **the update channel is fixed when Glyph is
+built**. #57 sets `MAR_CHANNEL_ID` and `ACCEPTED_MAR_CHANNEL_IDS` in the
+mozconfig (configure options, `build/moz.configure/update-programs.configure:146-160`)
+and writes the channel into `channel-prefs.js` before the build, and the
+update URL's `%CHANNEL%` is that pref. A release build and a nightly build of
+the same commit are therefore different builds. Main's builds can be one
+channel or the other, not both.
+
+| | Rebuild at tag (recommended) | Reuse main's tested build |
+|---|---|---|
+| Channel | Main's builds are **nightly** channel and feed the nightly as they are (section 2). The tag build is **release** channel | Main's builds are **release** channel. The nightly then needs its own daily nightly-channel builds of all three platforms (about 5 build-hours a day), or a repack that rewrites channel files inside finished packages and installers, which is fragile and breaks once builds are code-signed |
+| What was tested | The same commit, rebuilt; the release workflow runs the same tests on the exact files it ships before anything is signed | The exact bytes that were tested |
+| Artifacts | Fresh | Main's artifacts are kept 7 days (`retention-days: 7` in the build workflows), so a release must come from a build less than a week old, or retention must grow and eat storage |
+| Commit and provenance | The tag's commit is the build's commit, by construction | The workflow must find the build run of exactly that commit; the nightly's fix in #49 (matching the test run by name) shows this is easy to get wrong |
+| macOS | Built for the release | Main has no macOS build until #4 merges, and then only if it runs on every push |
+| Time to release | About 3 hours more | Minutes |
+| Cost | Three builds per release | Nothing per release, but see Channel |
+
+The rebuild is not bit-for-bit what the nightly testers ran: the channel
+differs and the build ID is new. Both are what the release workflow's own
+tests then cover. Caches don't cross from pull requests: a run on a tag or on
+main can only restore caches made on its own ref or the default branch, so a
+tag build restores main's caches only, and saves none (as `updater-proof.yml`
+in #57 does).
+
+### 1.4 MARs and signing
+
+**Making the MAR** happens in each build job, which has the `mar` host tool
+in its objdir: `./mach repackage mar --input <package> --mar <objdir>/dist/host/bin/mar --arch <arch> --mar-channel-id glyph-release`
+(spikes/updater.md, section 1.4). `repackage mar` takes only a `.zip` or a
+`.tar` holding a single top-level folder
+(`python/mozbuild/mozbuild/repackaging/mar.py:29-58`), so:
+
+| Platform | MAR input | `--arch` |
+|---|---|---|
+| Linux | the `glyph-*.tar.xz` package | `x86_64` |
+| Windows | the `glyph-*.win64.zip` package (not the installer) | `x86_64` |
+| macOS | a `.tar` of `Glyph.app` made in the job from the build's `dist/` (the `.dmg` is not accepted) | `aarch64` |
+
+`mar.py` reads the MAR's product version from the package's
+`application.ini` (`mar.py:65`), so every MAR carries Firefox's version, as
+DECISIONS.md (Versions) requires.
+
+**The `sign` job** is the only job with the signing secret. It:
+
+1. runs in environment `release`, so it waits for the owner's approval
+   (section 4); the run summary already shows the notes and every artifact's
+   SHA-256 when the approval is asked for;
+2. downloads the three unsigned MARs and `mar-tools`: `signmar` and the
+   shared libraries beside it in the Linux build's `dist/bin`
+   (spikes/updater.md, section 2.4; #57's `scripts/ci/updater-proof.sh`
+   runs it the same way, with `LD_LIBRARY_PATH` set to that folder);
+3. imports the PKCS#12 into a fresh NSS database in `$RUNNER_TEMP` exactly
+   as `docs/keys.md` (#55) shows, never putting the passphrase on a command
+   line, and deletes the `.p12` at once;
+4. signs each MAR with `signmar -d nssdb -n glyph-mar-1 -s`;
+5. verifies each: `signmar -v` passes with `glyph-mar-1`, the MAR has one
+   signature, channel `glyph-release` and the expected version
+   (spikes/updater.md, section 2.5), and the file changed size;
+6. uploads the signed MARs and deletes the NSS database.
+
+It checks out the tag (for `scripts/release/sign-mars.sh`) with
+`persist-credentials: false`, restores no cache, and runs nothing downloaded
+except `signmar` from this same run's Linux build.
+
+### 1.5 macOS: the `.dmg`, unsigned
+
+- Built natively on `macos-15` for Apple silicon (`aarch64`), as #4 does.
+  Release notes say so: Intel Macs are not supported yet.
+- Unsigned (DECISIONS.md, Code signing). The release notes carry the
+  approval steps, in the template `scripts/release/notes.md`:
+
+  > **macOS: the first time you open Glyph.** Glyph isn't signed by Apple
+  > yet, so macOS stops it the first time. Open the disk image, drag Glyph to
+  > Applications and open it. When macOS says it can't verify Glyph, choose
+  > Done. Open System Settings, then Privacy & Security, scroll down to
+  > Security, and choose Open Anyway next to the message about Glyph. Confirm
+  > with your password. You only do this once per install.
+
+- **The macOS updater is not on by default** in this design (decision 3).
+  Two things are unproven for macOS: an update to an unsigned app
+  (spikes/updater.md, open question 10), and the channel files, which macOS
+  packages differently: `update-settings.ini` and `channel-prefs.js` are not
+  installed as files there (`browser/installer/package-manifest.in:167-171`
+  and `:276-283`), while #57's nightly switch edits `channel-prefs.js`. Until
+  a macOS updater proof passes, the release still makes and signs the macOS
+  MAR and attaches it, but the feed serves the macOS targets an empty
+  `<updates></updates>`. macOS users install a new release from the `.dmg`.
+- `build/mozconfig.macos` (#4) also needs `--disable-update-agent` once the
+  updater is on: configure offers that option on Windows and macOS only
+  (`update-programs.configure:223-233`), and the update agent needs the
+  maintenance service and starts Nimbus (spikes/updater.md, section 1.7).
+
+### 1.6 Assets, `SHA256SUMS` and the release
+
+Names follow `v0.1.0-beta.1`:
+
+| Asset | Example |
+|---|---|
+| Windows installer | `glyph-0.1.0-beta.2-win64-setup.exe` |
+| macOS disk image | `glyph-0.1.0-beta.2-macos-arm64.dmg` |
+| Linux tarball | `glyph-0.1.0-beta.2-linux-x86_64.tar.xz` |
+| Signed complete MARs | `glyph-0.1.0-beta.2-win64.complete.mar`, `-macos-arm64.complete.mar`, `-linux-x86_64.complete.mar` |
+| Checksums | `SHA256SUMS`: every file above, in `sha256sum` format |
+
+The `publish` job:
+
+1. writes `SHA256SUMS` over the **signed** MARs and the three packages;
+2. fills the notes template: the title "Glyph 0.1.0 Beta 2 (Firefox 161.0.1)",
+   what changed since the previous `v*` tag (first lines of the commits),
+   install notes per platform (SmartScreen on Windows, the macOS approval
+   above, "extract and run `glyph`" on Linux), and how to check
+   `SHA256SUMS` on each platform;
+3. creates the release as a **draft** with every asset, then publishes it,
+   so the release page never shows half the files. It is marked pre-release
+   while Glyph is in beta, as `v0.1.0-beta.1` is.
+
+The owner can edit the notes afterwards; nothing reads them back.
+
+### 1.7 The feed job
+
+Runs in environment `feed`, after `publish`. It:
+
+1. generates one `update.xml` per target with `scripts/release/feed.py`,
+   from each build's `application.ini` (`BuildID`, `Version`), the signed
+   MAR's size and SHA-512, and its release URL (spikes/updater.md, sections
+   1.3 and 4.3). `appVersion` and `platformVersion` are Firefox's version;
+   `displayVersion` is Glyph's (`0.1.0 Beta 2`); `detailsURL` is the release
+   page. No `actions` or `openURL` (spikes/updater.md, section 3.4);
+2. checks every MAR URL in those files resolves to a file of the stated size
+   (`curl -sIL`), so the feed never points at a missing file;
+3. clones `nich1/glyph-updates` with the deploy key, replaces
+   `update/release/<target>/update.xml` for each target, commits as the
+   owner with the message `release: v0.1.0-beta.2 (Firefox 161.0.1)`, and
+   pushes;
+4. waits (up to 15 minutes) until `https://nich1.github.io/glyph-updates/update/release/<target>/update.xml`
+   serves the new build ID, and writes the result to the run summary.
+
+**Targets.** `%BUILD_TARGET%` is `Services.appinfo.OS + "_" + UpdateUtils.ABI`
+(`toolkit/modules/UpdateUtils.sys.mjs:87-88`). On Windows the ABI ends in the
+**machine's** CPU, from `GetNativeSystemInfo` (`UpdateUtils.sys.mjs:1006-1062`,
+`:1073-1092`), so the x64 build running on an Arm Windows PC asks for its own
+target. Each file is published under every target the build can ask for:
+
+| Build | Targets (each confirmed from the updater proof's log before the first release) |
+|---|---|
+| Windows x64 | `WINNT_x86_64-msvc-x64`, and `WINNT_x86_64-msvc-aarch64` for Arm PCs running it under emulation |
+| Linux x86_64 | `Linux_x86_64-gcc3` |
+| macOS arm64 | `Darwin_aarch64-gcc3` (empty until decision 3 says otherwise) |
+
+A target with no file is a 404, which the client counts as a failed check
+(spikes/updater.md, section 4.4), so every target of both channels exists
+from the day the feed is created, with `<updates></updates>` if nothing is
+offered.
+
+**Rollback.** There is none: fix forward with a newer build. To stop a bad
+release spreading, the owner runs the feed job's script by hand with `--empty`
+(or edits the files on GitHub) to serve `<updates></updates>`
+(spikes/updater.md, section 4.3).
+
+**A known limit, from a decided choice.** Because the in-browser version is
+Firefox's (DECISIONS.md, Versions), two Glyph releases on the same Firefox
+base differ only in build ID. The client takes any update whose version is
+higher, or equal with a different build ID, and the updater's downgrade check
+lets an equal version through (spikes/updater.md, sections 1.3 and 1.5). So
+someone who controls the feed could serve an **older** Glyph build on the same
+Firefox base, signed by Glyph. That is the "replay gap" of the spike's open
+question 1, option (b). The feed repository's protections (section 5) are
+what stand in the way.
+
+## 2. The nightly feeds the nightly channel
+
+#49 publishes the newest tested build of main as the `nightly` pre-release
+(Windows only, gated on `test-windows.yml`). With the updater, the same
+workflow also feeds the `nightly` update channel:
+
+1. **Main's push builds are nightly-channel builds**: the build workflows set
+   `GLYPH_UPDATE_CHANNEL=nightly` (#57) unless called with `channel: release`.
+   Pull-request builds use the nightly channel too; nothing publishes them.
+   Each build job also makes its unsigned MAR with `--mar-channel-id glyph-nightly`.
+2. `nightly.yml` picks the Windows build run as today, and the Linux and
+   macOS build runs **of the same commit**, if they succeeded.
+3. A `sign` job in environment `nightly` (no approval, `main` only) signs
+   those MARs with the same key; nightly MARs are stamped `glyph-nightly`,
+   so a release install refuses them (error 22, spikes/updater.md, section
+   1.5) and the reverse.
+4. Replacing the release deletes the previous nightly's MARs, so the order
+   is: the `feed` job empties `update/nightly/*/update.xml`; the release is
+   replaced with installer, tarball, `.dmg`, the signed MARs and
+   `SHA256SUMS`; then the `feed` job writes the new nightly files. A client
+   that checks in between sees no update, which is harmless; one that is
+   mid-download retries at its next check.
+5. A platform whose build of that commit failed gets an empty file for that
+   day.
+
+Asset names keep #49's pattern: `glyph-nightly-YYYYMMDD-<sha7>-win64-setup.exe`,
+and the same stem for the others.
+
+## 3. What M5 needs from it
+
+Today, `upstream-watch.yml` opens a "Firefox <new> is out" issue and calls
+`upstream-trial.yml`, which reports whether the patches apply
+([upstream.md](upstream.md)); #52 opens an issue per failing patch. Bumping is
+manual. M5 hands a new Firefox version to a bump, build, release flow:
+
+1. **Bump.** When the trial passes, it dispatches a new
+   `upstream-bump.yml` with the version and the issue number. That workflow
+   (`contents: write`, `pull-requests: write`, no secrets) pushes a branch
+   `chore/firefox-<version>` that changes only `version`, committed as the
+   owner, and opens a pull request that closes the issue and carries the
+   trial report. A pull request opened with the workflow's token starts no
+   `pull_request` workflows (GitHub docs above), so the bump workflow
+   dispatches the checks, the three builds and `updater-proof.yml` on the
+   branch (`checks.yml` gains `workflow_dispatch` for this). Their checks
+   attach to the branch's commit, which the pull request shows.
+2. **Fix.** When the trial fails, the bump pull request is opened as a draft
+   with the report, and #52's per-patch issues name what to fix; an agent
+   fixes the patches on that branch with the `task` procedure.
+3. **Merge.** As today: the owner, or a session the owner allowed to merge
+   (AGENTS.md, Merging).
+4. **Release.** An ordinary Firefox release waits for the owner to tag. A
+   security release is dispatched automatically: on merge of a bump pull
+   request labelled `security`, a small job dispatches `release.yml` with
+   the next tag (decision 4) and main's head. The `release` environment's
+   approval is still the last gate.
+
+**Which releases are security releases.** The watcher's issue already links
+Mozilla's security advisories. Detecting them automatically (the version
+named in a Mozilla advisory) is part of M5's pull request below; until then
+the owner adds the `security` label to the issue, and the bump pull request
+copies it.
+
+**The 72-hour lane**, from Mozilla's release to a Glyph release in users'
+feed:
+
+| Step | Who | Typical time |
+|---|---|---|
+| Source and signature on archive.mozilla.org (product-details can lead it briefly, [upstream.md](upstream.md)) | Mozilla | Varies |
+| The watcher notices | `upstream-watch.yml`, every 6 hours | 0 to 6 h |
+| Trial | `upstream-trial.yml` | About 30 min |
+| Bump pull request and its builds | `upstream-bump.yml` | About 2 to 3 h |
+| Patch fixes, if any | An agent | Hours; this is where the margin goes |
+| Merge | The owner, or an allowed session | Owner's time |
+| Release builds and tests | `release.yml` | About 3 h |
+| Approval | The owner | Owner's time |
+| Feed live | `feed` job and Pages | Minutes |
+| Clients update | Each install checks every 6 hours and installs on restart | 0 to 6 h, plus a restart |
+
+Machine time is about 10 hours when every patch applies. Of the rest, two
+steps need the owner (merge and approval); decision 2 is about whether the
+approval stays.
+
+## 4. Permissions and secrets
+
+**Environments** (Settings, Environments, made once by the owner):
+
+| Environment | Required reviewer | Deployment refs | Secrets |
+|---|---|---|---|
+| `release` | the owner | tags `v*-beta.*`, and `main` (for the dispatch mode) | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` |
+| `nightly` | none (decision 2) | `main` | the same two secrets |
+| `feed` | none | `main`, tags `v*-beta.*` | `GLYPH_FEED_DEPLOY_KEY` |
+
+#55's script uploads the signing secrets as **repository** secrets, which any
+workflow on any branch of this repository could read. They move into the
+`release` and `nightly` environments, and the repository-level copies are
+deleted. The key script changes to upload with `gh secret set --env`.
+
+**Which job sees what:**
+
+- Only the `sign` jobs (one in `release.yml`, one in `nightly.yml`) see the
+  signing secrets. They have `contents: read` only, restore no cache, and
+  delete the key material before they end.
+- Only the `feed` jobs see the deploy key, which can write to
+  `nich1/glyph-updates` and nothing else.
+- The build jobs, which run the most code (all of Firefox's build), see no
+  secret at all.
+- Each workflow sets `permissions: {}` at the top and grants per job.
+
+**Fork safety:**
+
+- `release.yml` runs on tag pushes and `workflow_dispatch`; `nightly.yml`
+  on its schedule and `workflow_dispatch`. All need write access to this
+  repository. Neither uses `pull_request_target` or `workflow_run` on pull
+  requests.
+- Environment secrets are only given to jobs on the allowed refs, and
+  workflows run for a fork's pull request receive no secrets at all.
+- No job consumes an artifact made by a pull-request run: the release builds
+  its own; the nightly picks `push` builds of main, as #49 does.
+- Caches: tag and main runs cannot restore a pull request's caches (section
+  1.3); release builds save none.
+- Every event value reaches scripts through `env:`, actions are pinned to a
+  commit SHA in these workflows, and `scripts/check.sh`'s workflow checks
+  (zizmor) cover them.
+- A repository ruleset on tags `v*` blocks deleting or moving a release tag
+  once made.
+
+## 5. The feed repository, `nich1/glyph-updates`
+
+**Layout** (served from the `main` branch's root; the address is fixed in
+every build by #57's `patches/updater/010-update-url.patch`):
+
+```
+glyph-updates/
+  .nojekyll                     serve files as they are, no Jekyll build
+  README.md                     what this is; "managed by glyph-browser's release workflow"
+  update/
+    release/
+      WINNT_x86_64-msvc-x64/update.xml
+      WINNT_x86_64-msvc-aarch64/update.xml
+      Linux_x86_64-gcc3/update.xml
+      Darwin_aarch64-gcc3/update.xml
+    nightly/
+      (the same four)
+```
+
+Only `update.xml` files and the two above. MARs stay release assets in
+`nich1/glyph-browser` (a Pages repository allows files up to 100 MB,
+spikes/updater.md, section 4.2). Every commit is made by a `feed` job, so the
+history is the record of what the feed offered and when.
+
+**What creates it:** a one-time seed: the owner creates the empty repository
+(or approves an agent doing it), then a seed pull request adds `.nojekyll`,
+the README and an empty `<updates></updates>` at all eight paths, using the
+same `scripts/release/feed.py --empty`.
+
+**What the owner does once:**
+
+1. Create the public repository `nich1/glyph-updates`, empty (GitHub Pages
+   on the Free plan needs a public repository). Or approve an agent running
+   `gh repo create nich1/glyph-updates --public`.
+2. Merge the seed pull request (or let it be pushed as the first commit).
+3. Settings, Pages: deploy from branch `main`, folder `/`. Check that
+   `https://nich1.github.io/glyph-updates/update/release/Linux_x86_64-gcc3/update.xml`
+   shows `<updates></updates>`.
+4. Settings, Rules: a ruleset on `main` that blocks force pushes and
+   deletion (normal pushes stay allowed, so the deploy key can publish).
+5. In your own terminal, make the deploy key and hand it over without it
+   touching a file anyone else reads:
+   `ssh-keygen -t ed25519 -N "" -C glyph-feed -f glyph-feed`,
+   `gh repo deploy-key add glyph-feed.pub -R nich1/glyph-updates --allow-write --title release-workflow`,
+   `gh secret set GLYPH_FEED_DEPLOY_KEY --env feed -R nich1/glyph-browser < glyph-feed`,
+   then delete both files. No agent handles it (#55's rules deny agents
+   `gh secret`).
+6. In `nich1/glyph-browser`, Settings, Environments: create `release`,
+   `nightly` and `feed` as in section 4; move the two signing secrets into
+   `release` and `nightly` and delete the repository-level ones.
+7. Settings, Rules: the tag ruleset on `v*` from section 4.
+8. Two-factor authentication stays on for the account; it guards both
+   repositories.
+
+## 6. Decisions for the owner
+
+**1. Where do release builds come from?**
+- (a) Rebuild the tagged commit with the release channel, and run the same
+  tests on it before signing. Main's builds become nightly-channel builds and
+  feed the nightly as they are.
+- (b) Reuse main's tested build of that commit, so the bytes shipped are the
+  bytes tested. Main's builds are release-channel, and the nightly gets its
+  own daily build of all three platforms.
+- (c) Reuse main's build and rewrite its channel files after the build.
+
+Recommendation: **(a)**. The channel is fixed at build time (section 1.3);
+(a) costs three builds per release instead of three a day, keeps provenance
+simple, and doesn't depend on 7-day artifacts. (c) breaks once builds are
+code-signed.
+
+**2. Which publishing steps wait for your approval?**
+- (a) Every release waits for your approval of the `release` environment,
+  security releases included; nightlies sign and publish unattended.
+- (b) Nothing waits: releases and nightlies publish once tests pass.
+- (c) Both wait, so the nightly needs a click every day.
+
+Recommendation: **(a)**. One click per release is the last check before
+every installed copy updates, and it fits inside 72 hours. The nightly
+reaches testers only, and a daily click would stall it.
+
+**3. Does the macOS build update itself before code signing?**
+- (a) Not yet: the release attaches a signed macOS MAR, but the feed serves
+  macOS nothing until a macOS updater proof passes on a Mac runner; users
+  reinstall from the `.dmg` until then.
+- (b) Yes, from the first release with the updater, untested on macOS.
+- (c) Not until code signing lands; build macOS without the updater.
+
+Recommendation: **(a)**. It keeps one build recipe on all platforms, and
+macOS can turn on with a feed change once proven, without a new release.
+
+**4. What tag does an automated Firefox bump get?**
+- (a) The next beta number on the current version (`v0.1.0-beta.2` to
+  `v0.1.0-beta.3`); you change the version itself by hand.
+- (b) The next patch version (`v0.1.1-beta.1`).
+- (c) Automation never picks a tag: a security release waits for you to tag
+  it.
+
+Recommendation: **(a)**. It needs no judgement from automation, keeps
+`v<version>-beta.<n>`, and the notes already name the new Firefox base.
+
+**Not asked, chosen in this design:** a deploy key (one repository only, no
+expiry) rather than a personal access token for writing the feed; nightlies
+carry all three platforms when their builds of the same commit succeed.
+
+## 7. Implementation plan
+
+Small pull requests, in order. Each passes `scripts/check.sh`; the ones that
+touch builds prove themselves on a CI run.
+
+| # | Pull request | Files | Needs |
+|---|---|---|---|
+| 0 | Settle the certificate file names: #55 writes six slot-named `.der` files to `keys/update/`, #57 reads `primary.der` and `secondary.der`. Make #55's script write the two names #57 reads, and upload its secrets with `--env release` and `--env nightly` | `scripts/keys/new-update-keys.sh`, `docs/keys.md` | #55, #57 |
+| 1 | `scripts/release/feed.py`: writes `update.xml` per channel and target, or `--empty`; selftest of the XML and target list, run by `scripts/check.sh` | `scripts/release/feed.py`, `scripts/check.sh` | none |
+| 2 | Seed `nich1/glyph-updates` (in that repository) | `.nojekyll`, `README.md`, `update/**/update.xml` | owner steps 1 to 3 |
+| 3 | Build workflows become callable (`workflow_call` with `channel`), default to the nightly channel, make the unsigned MAR, and upload `application.ini` and (Linux) `mar-tools` | `.github/workflows/build-linux.yml`, `build-windows.yml`, `build-macos.yml`, `scripts/ci/make-mar.sh`, `build/mozconfig.macos` | #4, #57 |
+| 4 | `test-windows.yml` callable on the calling run's artifacts | `.github/workflows/test-windows.yml` | 3 |
+| 5 | `scripts/release/sign-mars.sh`, and `updater-proof.yml` signs through it so the proof covers it | `scripts/release/sign-mars.sh`, `.github/workflows/updater-proof.yml`, `scripts/ci/updater-proof.sh` | #57 |
+| 6 | `release.yml` with notes and the feed job; first real run is `v0.1.0-beta.2` | `.github/workflows/release.yml`, `scripts/release/notes.md`, `scripts/release/publish.sh`, `docs/release.md` (status), `docs/map.md` (`.github/` row) | 1 to 5, owner steps 4 to 7 |
+| 7 | The nightly signs and feeds the nightly channel, all three platforms | `.github/workflows/nightly.yml` | #49, 3, 5, 6 |
+| 8 | macOS updater proof on a Mac runner; then the feed serves Darwin (decision 3) | `.github/workflows/updater-proof.yml`, `scripts/ci/updater-proof.sh` | 3 |
+| 9 | M5 bump: trial dispatches the bump pull request and its builds | `.github/workflows/upstream-bump.yml`, `.github/workflows/upstream-trial.yml`, `.github/workflows/checks.yml`, `scripts/upstream-bump.sh`, `docs/upstream.md` | 6, #52 |
+| 10 | M5 security lane: security detection, the label, release dispatch on merge | `.github/workflows/upstream-watch.yml`, `.github/workflows/upstream-bump.yml`, `docs/upstream.md` | 9 |
+
+Pull requests 1, 2 and 5 can start now and run in parallel; 3 waits for #4
+and #57.
