@@ -3,10 +3,12 @@
 
     scripts/try-checks.py settings SRC   preferences and policies (untouched source)
     scripts/try-checks.py anchors SRC    what scripts/apply.sh needs after the patches
-    scripts/try-checks.py selftest       each check rejects the input it should
+    scripts/try-checks.py pings DIR...   no installer source sends a ping, opens the survey
+                                         or names Mozilla\\Firefox
+    scripts/try-checks.py selftest      each check rejects the input it should
 
-settings and anchors print a Markdown section of the report and exit 1 if a
-check fails. selftest prints one line per failed case and exits 1 if any
+settings, anchors and pings print a Markdown section of the report and exit 1
+if a check fails. selftest prints one line per failed case and exits 1 if any
 failed. Exit 2 is a usage error.
 
 settings:
@@ -38,8 +40,30 @@ settings:
 
 anchors:
   The line scripts/apply.sh inserts after in package-manifest.in (once), the
-  Mac branding fallbacks it copies, and the root moz.build it appends to.
-  The anchor line and the fallbacks are read from scripts/apply.sh.
+  Mac branding fallbacks it copies, the root moz.build it appends to, and
+  the two lines of browser/app/firefox.exe.manifest it renames for Glyph's
+  glyph.exe.manifest (once each, with no other line naming Firefox). The
+  anchor line, the fallbacks and the manifest lines are read from
+  scripts/apply.sh. Also the pings check below, on the source's installer
+  folders (browser/installer/windows, toolkit/mozapps/installer/windows).
+
+pings:
+  No NSIS source (*.nsi, *.nsh, *.nsi.in, *.nsh.in) under the given folders
+  contains a way to send telemetry: nsJSON::Set /http (the install ping),
+  HttpPostFile::Post (the uninstall ping), TELEMETRY_BASE_URL or the host
+  incoming.telemetry.mozilla.org (patches/privacy/
+  installer-no-telemetry-pings.patch removes them). Nor the uninstaller's
+  survey: URLUninstallSurvey, the host qsurvey.mozilla.com, its checkbox
+  (MUI_FINISHPAGE_SHOWREADME, UN_SURVEY_CHECKBOX_LABEL, ShouldOpenSurvey) or
+  the Edge launch microsoft-edge: (patches/privacy/uninstaller-no-survey.patch).
+  Nor Firefox's registry key or folder, Mozilla\\Firefox, in any source but
+  the stub installer's (STUB_ONLY: Firefox builds the stub only for 32-bit
+  Windows, and Glyph builds win64), and no other source may !include one of
+  those (patches/branding/060-registry-keys-glyph.patch). Comments count too, and
+  case and spacing do not matter. Files with a UTF-16 byte-order mark are read
+  as UTF-16. A folder that is missing or holds no NSIS source fails, so a
+  wrong path cannot pass. CI runs it on the patched source and on the sources
+  makensis compiled (the objdir's browser/installer/windows/instgen).
 """
 
 import json
@@ -59,6 +83,10 @@ READ_ONLY_OK = {
     "general.config.sandbox_enabled",
     # Set at startup from the update channel (modules/libpref/Preferences.cpp).
     "toolkit.telemetry.enabled",
+    # Read with a fallback (toolkit/components/thumbnails/PageThumbs.sys.mjs).
+    "browser.pagethumbnails.capturing_disabled",
+    # Read with a fallback (browser/themes/BuiltInThemes.sys.mjs).
+    "extensions.activeThemeID",
 }
 
 DEF_FILES = re.compile(r"^(modules/libpref/init/|browser/app/profile/|(?!mobile/).*/pref/[^/]*\.js$|(?!mobile/).*/defaults/preferences/[^/]*\.js$)")
@@ -539,7 +567,122 @@ def check_anchors(src, glyph, w):
     else:
         w("- **FAIL**: apply.sh needs a root `moz.build` and no existing `glyph/` or `browser/branding/glyph/`.")
         bad += 1
+    bad += check_exe_manifest(src, apply_sh, w)
+    bad += check_installer_pings([os.path.join(src, *d.split("/")) for d in INSTALLER_DIRS], w, src)
     w("")
+    return bad
+
+
+def check_exe_manifest(src, apply_sh, w):
+    """The firefox.exe.manifest lines apply.sh renames: each once, and no other Firefox."""
+    lines = []
+    for var in ("exe_manifest_name", "exe_manifest_description"):
+        m = re.search(r"^\s*" + var + r"='([^']+)'", apply_sh, re.M)
+        if not m:
+            w(f"- **FAIL**: could not read `{var}` from `scripts/apply.sh`; update scripts/try-checks.py.")
+            return 1
+        lines.append(m.group(1))
+    path = os.path.join(src, "browser", "app", "firefox.exe.manifest")
+    if not os.path.isfile(path):
+        w("- **FAIL**: `browser/app/firefox.exe.manifest` is gone; apply.sh makes Glyph's manifest from it.")
+        return 1
+    text = read(path).split("\n")
+    bad = 0
+    for line in lines:
+        count = sum(1 for l in text if l == line)
+        if count == 1:
+            w(f"- OK: `browser/app/firefox.exe.manifest` has the line `{line.strip()}` once.")
+        else:
+            w(f"- **FAIL**: `browser/app/firefox.exe.manifest` has the line `{line.strip()}` {count} times; "
+              "apply.sh renames it and needs exactly 1.")
+            bad += 1
+    others = [l.strip() for l in text if "Firefox" in l and l not in lines]
+    if others:
+        w(f"- **FAIL**: `browser/app/firefox.exe.manifest` names Firefox in lines apply.sh does not rename: `{others[0]}`.")
+        bad += 1
+    return bad
+
+
+# --- Installer pings ----------------------------------------------------------
+
+INSTALLER_DIRS = ("browser/installer/windows", "toolkit/mozapps/installer/windows")
+NSIS_SUFFIXES = (".nsi", ".nsh", ".nsi.in", ".nsh.in")
+PING_PATTERNS = (
+    ("nsJSON::Set /http", re.compile(r"nsJSON\s*::\s*Set\s+/http\b", re.I)),
+    ("HttpPostFile::Post", re.compile(r"HttpPostFile\s*::\s*Post\b", re.I)),
+    ("TELEMETRY_BASE_URL", re.compile(r"TELEMETRY_BASE_URL", re.I)),
+    ("incoming.telemetry.mozilla.org", re.compile(r"incoming\.telemetry\.mozilla\.org", re.I)),
+    # The uninstall survey (patches/privacy/uninstaller-no-survey.patch).
+    ("URLUninstallSurvey", re.compile(r"URLUninstallSurvey", re.I)),
+    ("qsurvey.mozilla.com", re.compile(r"qsurvey\.mozilla\.com", re.I)),
+    ("MUI_FINISHPAGE_SHOWREADME", re.compile(r"MUI_FINISHPAGE_SHOWREADME", re.I)),
+    ("UN_SURVEY_CHECKBOX_LABEL", re.compile(r"UN_SURVEY_CHECKBOX_LABEL", re.I)),
+    ("ShouldOpenSurvey", re.compile(r"ShouldOpenSurvey", re.I)),
+    ("microsoft-edge:", re.compile(r"microsoft-edge\s*:", re.I)),
+)
+# Firefox's registry key and folder (Software\Mozilla\Firefox, %APPDATA%\Mozilla\Firefox):
+# the installer must use Glyph's (patches/branding/060-registry-keys-glyph.patch).
+FIREFOX_KEY = ("Mozilla\\Firefox", re.compile(r"Mozilla\s*\\+\s*Firefox", re.I))
+# Only the stub installer uses these; it is built only for 32-bit Windows
+# (browser/moz.configure, requires_stub_installer), and Glyph builds win64.
+STUB_ONLY = ("stub.nsi", "stub.nsh", "test_stub.nsi")
+INCLUDE = re.compile(r'^\s*!include\s+(?:/\S+\s+)*"?([^"\s]+)', re.I)
+
+
+def nsis_text(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    return data.decode("utf-8", errors="replace")
+
+
+def check_installer_pings(dirs, w, base=None):
+    """No NSIS source under dirs can send a telemetry ping."""
+    bad = 0
+    for d in dirs:
+        shown = os.path.relpath(d, base).replace(os.sep, "/") if base else d
+        files = []
+        if os.path.isdir(d):
+            for parent, _, names in os.walk(d):
+                files += [os.path.join(parent, n) for n in sorted(names) if n.lower().endswith(NSIS_SUFFIXES)]
+        if not files:
+            w(f"- **FAIL**: `{shown}` has no NSIS sources (*.nsi, *.nsh, *.nsi.in, *.nsh.in) to check for pings.")
+            bad += 1
+            continue
+        hits, firefox, includes = [], [], []
+        for path in sorted(files):
+            rel = os.path.relpath(path, base if base else d).replace(os.sep, "/")
+            stub = os.path.basename(path).lower() in STUB_ONLY
+            for number, line in enumerate(nsis_text(path).splitlines(), 1):
+                for label, pattern in PING_PATTERNS:
+                    if pattern.search(line):
+                        hits.append(f"`{rel}:{number}` ({label})")
+                if stub:
+                    continue
+                if FIREFOX_KEY[1].search(line):
+                    firefox.append(f"`{rel}:{number}` ({FIREFOX_KEY[0]})")
+                m = INCLUDE.match(line)
+                if m and m.group(1).replace("\\", "/").split("/")[-1].lower() in STUB_ONLY:
+                    includes.append(f"`{rel}:{number}` ({m.group(1)})")
+        if hits:
+            w(f"- **FAIL**: installer sources in `{shown}` can send a ping or open the survey: " + ", ".join(hits[:10])
+              + (f" and {len(hits) - 10} more" if len(hits) > 10 else "") + ".")
+            bad += 1
+        else:
+            w(f"- OK: none of the {len(files)} NSIS sources in `{shown}` contains "
+              + ", ".join(label for label, _ in PING_PATTERNS) + ".")
+        if firefox:
+            w(f"- **FAIL**: installer sources in `{shown}` name Firefox's registry key or folder: " + ", ".join(firefox[:10])
+              + (f" and {len(firefox) - 10} more" if len(firefox) > 10 else "") + ".")
+            bad += 1
+        if includes:
+            w(f"- **FAIL**: installer sources in `{shown}` include a stub-only source (" + ", ".join(STUB_ONLY)
+              + "), which this check skips: " + ", ".join(includes) + ".")
+            bad += 1
+        if not firefox and not includes:
+            w(f"- OK: no NSIS source in `{shown}` but the stub installer's ({', '.join(STUB_ONLY)}) "
+              f"names {FIREFOX_KEY[0]}, and none includes those.")
     return bad
 
 
@@ -548,6 +691,10 @@ def run(what, src, glyph=ROOT):
     out = []
     if what == "settings":
         bad = check_prefs(src, glyph, out.append) + check_policies(src, glyph, out.append)
+    elif what == "pings":
+        out.append("## Installer pings\n")
+        bad = check_installer_pings([src], out.append)
+        out.append("")
     else:
         bad = check_anchors(src, glyph, out.append)
     return bad, "\n".join(out)
@@ -566,17 +713,27 @@ lockPref("browser.newtabpage.activity-stream.feeds.telemetry", false);
 """
 GOOD_APPLY = """mac_fallbacks=(Assets.car dsstore)
   anchor='@RESPATH@/browser/defaults/settings'
+  exe_manifest_name='        name="Firefox"'
+  exe_manifest_description='<description>Firefox</description>'
     cat > "$src/glyph/glyph-autoconfig.js" <<'EOF'
 // Glyph: load glyph.cfg.
 pref("general.config.filename", "glyph.cfg");
 EOF
 """
+MANIFEST = ('<assembly>\n<assemblyIdentity\n        version="1.0.0.0"\n        name="Firefox"\n/>\n'
+            '<description>Firefox</description>\n</assembly>\n')
+TELEMETRY_NSH = "Function SendTelemetryPing\n  Exch $0\n  Pop $0\nFunctionEnd\n"
+NSIS = "browser/installer/windows/nsis/"
 GOOD_FILES = {
     "mach": "",
     "moz.build": "",
     "browser/installer/package-manifest.in": "[Default Preferences]\n@RESPATH@/browser/defaults/settings\n",
     "browser/branding/unofficial/Assets.car": "x",
     "browser/branding/unofficial/dsstore": "x",
+    "browser/app/firefox.exe.manifest": MANIFEST,
+    "browser/installer/windows/nsis/telemetry.nsh": TELEMETRY_NSH,
+    "browser/installer/windows/nsis/defines.nsi.in": "# Constants\n!define TELEMETRY_NAMESPACE firefox-installer\n",
+    "toolkit/mozapps/installer/windows/nsis/common.nsh": "; https://example.org/ in a comment\n",
     "modules/libpref/init/StaticPrefList.yaml": "# c.static is a pref\n- name: c.static\n  type: int32_t\n  value: 0\n",
     "modules/libpref/init/all.js": ('pref("glob", "/*.example");  // a value that opens no comment\n'
                                     'pref("a.locked", true);\n/* pref("zz", 1); */\n'
@@ -712,7 +869,69 @@ CASES = {
     "anchor line indented": ("anchors", {"browser/installer/package-manifest.in": "  @RESPATH@/browser/defaults/settings\n"}, {}, "0 times"),
     "Mac fallback gone": ("anchors", {"browser/branding/unofficial/dsstore": None}, {}, "`browser/branding/unofficial/dsstore` is gone"),
     "no root moz.build": ("anchors", {"moz.build": None}, {}, "root `moz.build`"),
-    "apply.sh without an anchor": ("anchors", {}, {"scripts/apply.sh": GOOD_APPLY.replace("anchor=", "anchr=")}, "could not read the anchor"),
+    "manifest name line indented differently": ("anchors", {
+        "browser/app/firefox.exe.manifest": MANIFEST.replace('        name="Firefox"', '  name="Firefox"')},
+        {}, 'has the line `name="Firefox"` 0 times'),
+    "manifest description twice": ("anchors", {
+        "browser/app/firefox.exe.manifest": MANIFEST + "<description>Firefox</description>\n"},
+        {}, "`<description>Firefox</description>` 2 times"),
+    "manifest names Firefox elsewhere": ("anchors", {
+        "browser/app/firefox.exe.manifest": MANIFEST.replace("</assembly>", "<!-- Firefox -->\n</assembly>")},
+        {}, "lines apply.sh does not rename"),
+    "manifest gone": ("anchors", {"browser/app/firefox.exe.manifest": None}, {}, "`browser/app/firefox.exe.manifest` is gone"),
+    "apply.sh without the manifest lines": ("anchors", {}, {
+        "scripts/apply.sh": GOOD_APPLY.replace("exe_manifest_name=", "name=")}, "could not read `exe_manifest_name`"),
+    # Installer pings (anchors scans the source's installer folders).
+    "install ping still sent": ("anchors", {NSIS + "telemetry.nsh": TELEMETRY_NSH.replace(
+        "  Exch $0\n", "  nsJSON::Set /http ping\n  Exch $0\n")}, {}, "`browser/installer/windows/nsis/telemetry.nsh:2` (nsJSON::Set /http)"),
+    "install ping, other case and spacing": ("anchors", {NSIS + "telemetry.nsh": TELEMETRY_NSH + "  nsjson::set  /HTTP ping\n"},
+        {}, "(nsJSON::Set /http)"),
+    "install ping only in a comment": ("anchors", {NSIS + "telemetry.nsh": TELEMETRY_NSH + "; nsJSON::Set /http ping\n"},
+        {}, "(nsJSON::Set /http)"),
+    "base URL still defined": ("anchors", {NSIS + "defines.nsi.in": "!define TELEMETRY_BASE_URL https://example.org/submit\n"},
+        {}, "`browser/installer/windows/nsis/defines.nsi.in:1` (TELEMETRY_BASE_URL)"),
+    "uninstall ping still posted": ("anchors", {NSIS + "uninstaller.nsi": 'HttpPostFile::Post $6 "" $5\n'},
+        {}, "(HttpPostFile::Post)"),
+    "endpoint host written out": ("anchors", {"toolkit/mozapps/installer/windows/nsis/common.nsh": "StrCpy $0 https://incoming.telemetry.mozilla.org/x\n"},
+        {}, "(incoming.telemetry.mozilla.org)"),
+    "ping in a UTF-16 locale file": ("anchors", {NSIS + "baseLocale.nsh": "\ufeffnsJSON::Set /http ping\n".encode("utf-16-le")},
+        {}, "baseLocale.nsh:1` (nsJSON::Set /http)"),
+    "installer folder gone": ("anchors", {"toolkit/mozapps/installer/windows/nsis/common.nsh": None},
+        {}, "`toolkit/mozapps/installer/windows` has no NSIS sources"),
+    "pings: folder without NSIS sources": ("pings", {NSIS + "telemetry.nsh": None, NSIS + "defines.nsi.in": None,
+        "toolkit/mozapps/installer/windows/nsis/common.nsh": None}, {}, "has no NSIS sources"),
+    "pings: staged defines.nsi with the URL": ("pings", {"defines.nsi": "!define TELEMETRY_BASE_URL https://example.org/\n"},
+        {}, "`defines.nsi:1` (TELEMETRY_BASE_URL)"),
+    "pings: clean folder": ("pings", {}, {}, None),
+    "survey URL defined": ("anchors", {NSIS + "uninstaller.nsi": '!define URLUninstallSurvey "https://example.org/s"\n'},
+        {}, "`browser/installer/windows/nsis/uninstaller.nsi:1` (URLUninstallSurvey)"),
+    "survey host under another name": ("anchors", {NSIS + "uninstaller.nsi": '!define SurveyURL "https://QSURVEY.mozilla.com/s3/x"\n'},
+        {}, "(qsurvey.mozilla.com)"),
+    "survey checkbox on the finish page": ("anchors", {NSIS + "uninstaller.nsi": "!define  MUI_FINISHPAGE_SHOWREADME\n"},
+        {}, "(MUI_FINISHPAGE_SHOWREADME)"),
+    "survey label in a staged UTF-16 locale file": ("pings", {"custom.nsh": "\ufeffLangString UN_SURVEY_CHECKBOX_LABEL 0 \"Tell\"\r\n".encode("utf-16-le")},
+        {}, "`custom.nsh:1` (UN_SURVEY_CHECKBOX_LABEL)"),
+    "survey flag still read": ("anchors", {NSIS + "uninstaller.nsi": '${If} $ShouldOpenSurvey == "1"\n'},
+        {}, "(ShouldOpenSurvey)"),
+    "Edge launch": ("anchors", {NSIS + "uninstaller.nsi": 'ExecInExplorer::Exec "microsoft-edge :$R1"\n'},
+        {}, "(microsoft-edge:)"),
+    # Firefox's registry key and folder (patches/branding/060-registry-keys-glyph.patch).
+    "Firefox profile folder in common.nsh": ("anchors", {"toolkit/mozapps/installer/windows/nsis/common.nsh":
+        '${If} ${FileExists} "$APPDATA\\Mozilla\\Firefox\\installs.ini"\n'},
+        {}, "`toolkit/mozapps/installer/windows/nsis/common.nsh:1` (Mozilla\\Firefox)"),
+    "Firefox key, other case and doubled backslashes": ("pings", {"shared.nsh": 'WriteRegStr HKCU "software\\\\MOZILLA\\\\firefox" x y\n'},
+        {}, "`shared.nsh:1` (Mozilla\\Firefox)"),
+    "Firefox key only in a comment": ("anchors", {NSIS + "uninstaller.nsi": "; ex: Software\\Mozilla\\Firefox\\TaskBarIDs\n"},
+        {}, "`browser/installer/windows/nsis/uninstaller.nsi:1` (Mozilla\\Firefox)"),
+    "Firefox key in a staged UTF-16 file": ("pings", {"defines.nsi": "﻿!define K \"Software\\Mozilla\\Firefox\\Launcher\"\r\n".encode("utf-16-le")},
+        {}, "`defines.nsi:1` (Mozilla\\Firefox)"),
+    "Firefox folder only in the stub installer": ("anchors", {NSIS + "stub.nsh": 'ReadINIStr $1 "$APPDATA\\Mozilla\\Firefox\\profiles.ini" a b\n',
+        NSIS + "test_stub.nsi": 'CreateDirectory "$0\\Mozilla\\Firefox"\n', NSIS + "stub.nsi": '!include "stub.nsh"\n'}, {}, None),
+    "full installer includes a stub-only source": ("anchors", {NSIS + "installer.nsi": '!include "stub.nsh"\n'},
+        {}, "include a stub-only source"),
+    "full installer includes a stub-only source by path": ("pings", {"installer.nsi": "  !include /NONFATAL nsis\\Test_Stub.nsi\n"},
+        {}, "(nsis\\Test_Stub.nsi)"),
+    "apply.sh without an anchor":("anchors", {}, {"scripts/apply.sh": GOOD_APPLY.replace("anchor=", "anchr=")}, "could not read the anchor"),
 }
 
 
@@ -724,6 +943,10 @@ def write_tree(base, files):
                 os.remove(path)
             continue
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        if isinstance(content, bytes):
+            with open(path, "wb") as f:
+                f.write(content)
+            continue
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(content if isinstance(content, str) else json.dumps(content))
 
@@ -767,6 +990,11 @@ def main():
         if not failures:
             print(f"selftest: all {len(CASES)} cases behave")
         sys.exit(1 if failures else 0)
+    if len(sys.argv) >= 3 and sys.argv[1] == "pings":
+        out = ["## Installer pings\n"]
+        bad = check_installer_pings(sys.argv[2:], out.append)
+        print("\n".join(out))
+        sys.exit(1 if bad else 0)
     if len(sys.argv) != 3 or sys.argv[1] not in ("settings", "anchors"):
         sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
         sys.exit(2)

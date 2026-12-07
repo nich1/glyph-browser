@@ -36,10 +36,12 @@ Totals: 62 preferences (28 `lockPref`, 34 `defaultPref`) and 12 top-level polici
 | Background connections | Only when needed: OpenH264, push | Needs a patch | [Needs a patch](#needs-a-patch-or-later-track) |
 | Background connections | Location: OS services, after permission | Preference | [Location](#background-connections-location) |
 | Background connections | Off: link prefetch and speculative connections | Preferences | [Prefetch](#background-connections-off-prefetch-and-speculative-connections) |
-| Background connections | Removed: telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, system add-on updates | Preferences and policies | [Removed](#background-connections-removed) |
+| Background connections | Removed: telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, system add-on updates, the uninstall survey | Preferences, policies and patches | [Removed](#background-connections-removed) |
 | Usability | DRM: asks on the first site | Preference (Firefox's own prompt) | [DRM](#usability-drm) |
 | Usability | Extensions: anything from addons.mozilla.org | Policy and preferences | [Extensions](#usability-extensions) |
 | Usability | Sync: none | Preference | [Mozilla account and Sync](#mozilla-account-and-sync) |
+| Usability | New tab shortcuts: Ground News, with its logo | Preferences and a patch | [New tab shortcuts](#usability-new-tab-shortcuts) |
+| Usability | Theme: dark | Preference | [Theme](#usability-theme) |
 
 ## Philosophy: works by default, stricter on demand
 
@@ -158,6 +160,20 @@ These stop every in-browser path that sends a crash report: the tab-crash page c
 
 Upstream turns Fingerprinting Protection on only in private windows; Glyph turns it on in all windows. Its default target set includes per-site canvas randomization (`toolkit/components/resistfingerprinting/RFPTargetsDefault.inc:8-9`). `privacy.fingerprintingProtection.overrides` (`modules/libpref/init/all.js:796`) is left empty, and Mozilla's remote webcompat overrides stay on so sites keep working. resistFingerprinting stays off until the Strict switch exists.
 
+### Patches
+
+Five patches taken from LibreWolf 161.0.1-1 (commit `20ab89daf0db65407314a4da4f3d02b92f983864`), marked "take" in [librewolf-audit.md](librewolf-audit.md#2-patches). Each patch's header names its source. How to check them by hand in a built Glyph: [tests/runtime/fingerprinting.md](../tests/runtime/fingerprinting.md).
+
+| Patch | Effect | Site-compatibility risk |
+|---|---|---|
+| [`fingerprinting/branding-not-web-accessible.patch`](../patches/fingerprinting/branding-not-web-accessible.patch) (LibreWolf `limit-access.patch`, from Tor Browser) | Web pages can no longer load `chrome://branding/` files (logos, wordmark). Firefox registers the folder as `contentaccessible=yes` (`browser/branding/official/content/jar.mn:6`, and the same line in Glyph's `branding/glyph/content/jar.mn`), so any page could load `chrome://branding/content/about-logo.png` and tell Glyph apart from Firefox by its size or pixels, whatever the user agent says. The check sits in `nsScriptSecurityManager::CheckLoadURIFlags` (`caps/nsScriptSecurityManager.cpp:1031`): only privileged `about:` pages may load these files, not `about:blank`, `about:srcdoc` or `about:reader`; everything else gets `NS_ERROR_DOM_BAD_URI`. | None expected: no website should depend on the browser's logo. Extension pages (`moz-extension://`) are blocked as well; an extension that shows the browser's own logo would show a broken image. |
+| [`fingerprinting/canvas-randomize-readback.patch`](../patches/fingerprinting/canvas-randomize-readback.patch) (LibreWolf `fpp-canvas-fix.patch`) | Fingerprinting Protection's per-site canvas noise also covers `getImageData()`, WebGL `readPixels()` and `getBufferSubData()`, and the image buffer the 2D and WebGL contexts hand out. With Firefox's default targets both `CanvasRandomization` and `EfficientCanvasRandomization` are on (`toolkit/components/resistfingerprinting/RFPTargetsDefault.inc:8-9`), so `CanvasUtils::ImageExtractionResult` returns `EfficientRandomize` (`dom/canvas/CanvasUtils.cpp:385-389`, and `:551-557` for `OffscreenCanvas`). Stock 161 applies noise for that value only when encoding (`toDataURL`, `toBlob`), so a fingerprinting script could read exact pixels through `getImageData()` instead. The noise is keyed per site and per session, like the existing randomisation. | **Medium.** Pages that read canvas pixels back get a few slightly changed pixel values, in every window. Canvas image editors, colour pickers, pixel-exact games and client-side image processing (QR decoding, image comparison) could show subtle differences. `EfficientCanvasRandomization` is also in Firefox's baseline target set (`RFPTargetsDefaultBaseline.inc:8`, `privacy.baselineFingerprintingProtection` defaults to true at `modules/libpref/init/StaticPrefList.yaml:18700`), so turning Fingerprinting Protection off does not remove the noise; a site-specific exception (the tracking protection allow list) or the canvas-extraction permission does. Needs the M2 compatibility test with canvas-heavy sites before release, as the audit says. |
+| [`fingerprinting/letterboxing-restore.patch`](../patches/fingerprinting/letterboxing-restore.patch) (LibreWolf `letterboxing-restore.patch`) | Letterboxing keeps rounding content sizes after a session with several tabs is restored: `RFPHelper` also observes the selected tab's browser stack on `TabSelect`. | None by default: the code runs only while `privacy.resistFingerprinting.letterboxing` is on (read at `toolkit/components/resistfingerprinting/RFPHelper.sys.mjs:12`), which Glyph leaves off; it is for the future Strict switch. |
+| [`fingerprinting/window-round-gtk.patch`](../patches/fingerprinting/window-round-gtk.patch) (LibreWolf `window-round.patch`) | On Linux (GTK), resistFingerprinting's rounding of a new window's content size subtracts the window's outer-to-inner size difference, so the rounded size comes out right. | None by default: `AppWindow::ForceRoundedDimensions` runs only under resistFingerprinting's `RoundWindowSize` target (`xpfe/appshell/AppWindow.cpp:2389-2396`), which Glyph leaves off; it is for the future Strict switch. |
+| [`privacy/clear-alt-svc-on-shutdown.patch`](../patches/privacy/clear-alt-svc-on-shutdown.patch) (LibreWolf `clear-alt-svc.patch`) | When the cache is cleared on shutdown, the HTTP Alt-Svc mappings (alternative endpoints that servers advertise, which can recognise a returning browser) are cleared too, at network teardown in `nsHttpHandler::Observe`. | None by default: `CacheObserver::ClearCacheOnShutdown()` (`netwerk/cache2/CacheObserver.h:74`) is true only when `privacy.sanitize.sanitizeOnShutdown` (default false, `modules/libpref/init/StaticPrefList.yaml:18871`) and `privacy.clearOnShutdown_v2.cache` are both on, and [Cookies](#privacy-cookies) leaves clearing on exit off. A user who turns it on reconnects over the default protocol on the next start until the server advertises again. |
+
+Not taken from the same area: `canvas-permission.patch` (the audit skips it; canvas prompts belong to the Strict switch).
+
 ## Privacy: Cookies
 
 | Preference | Glyph | Upstream | Verified at |
@@ -262,6 +278,9 @@ The OS providers stay at upstream defaults: `geo.provider.ms-windows-location` (
 | `browser.places.speculativeConnect.enabled` | `defaultPref` false | true | `browser/app/profile/firefox.js:1675` |
 | `network.preconnect` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:15842` |
 | `network.early-hints.preconnect.enabled` | `defaultPref` false | true | `modules/libpref/init/StaticPrefList.yaml:15874` |
+| `browser.pagethumbnails.capturing_disabled` | `defaultPref` true | unset, read as false (`toolkit/components/thumbnails/PageThumbs.sys.mjs:627-635`) | `BackgroundPageThumbs.sys.mjs:87`, `:130`; `PageThumbs.sys.mjs:188`, `:401` |
+
+**Background page screenshots.** A new tab tile that has no bundled icon and no favicon of at least `MIN_FAVICON_SIZE` gets a screenshot (`browser/extensions/newtab/lib/TopSitesFeed.sys.mjs:2274-2290`). Firefox takes it with `BackgroundPageThumbs.captureIfMissing` (`browser/extensions/newtab/lib/Screenshots.sys.mjs:41-45`), which loads the site in a hidden browser: a connection the user never asked for, the same kind as a speculative one. With capturing off, those calls return before loading anything, and the tile shows a letter. It also stops storing page thumbnails on disk: for Ctrl+Tab (`browser/components/tabbrowser/content/browser-ctrlTab.js:113-117`, whose live preview still draws through `captureToCanvas`, `:132`), of visited top sites (`browser/base/content/browser-thumbnails.js:134`), and for the AI window's history (`browser/components/aiwindow/models/HistoryThumbnails.sys.mjs:36`). Places previews would stop too, but they are already off by default. The tab hover, drag-and-drop and Windows taskbar previews take other paths and keep working. The new tab never drew an ordinary screenshot anyway, only custom ones, so tiles look the same. See also [New tab shortcuts](#usability-new-tab-shortcuts): Ground News's logo is bundled, so its tile needs neither.
 
 There is no `network.predictor.*` switch to set in 161: the only remaining predictor pref, `network.predictor.enable-hover-on-ssl`, is already false (`StaticPrefList.yaml:15585`). The `NetworkPrediction` policy is not used because it locks the DNS prefetch prefs (`Policies.sys.mjs:2585`), and "off" is a default, not a removal.
 
@@ -281,6 +300,30 @@ Firefox checks `aus5.mozilla.org` daily for newer versions of its built-in add-o
 |---|---|---|---|
 | `DisableSystemAddonUpdate` | true | Disallows the `SysAddonUpdate` feature; `AddonManager.systemUpdateEnabled()` then returns false and no system add-on update check runs | Schema `policies-schema.json:1691`; code `Policies.sys.mjs:1448-1453`; check `toolkit/mozapps/extensions/AddonManager.sys.mjs:1350-1358` |
 | `lockPref` `extensions.systemAddon.update.enabled` | false (upstream true) | The same check reads this first (`AddonManager.sys.mjs:1352`, name at `:31`), so updates stay off if another `policies.json` replaces Glyph's | `browser/app/profile/firefox.js:59` |
+
+### Windows installer: pings and the uninstall survey
+
+The Windows installer and uninstaller (`browser/installer/windows/nsis/`) are built from Firefox's own NSIS scripts. Two patches in [`patches/privacy/`](../patches/privacy/) remove what they would send or open:
+
+| Patch | What it removes | Verified at |
+|---|---|---|
+| `installer-no-telemetry-pings.patch` | The install ping (`nsJSON::Set /http` to `incoming.telemetry.mozilla.org`) and the uninstall ping (`HttpPostFile::Post` to the same host) | `telemetry.nsh:48-53`, `installer.nsi:860-863`, `:1814-1817`, `:1034-1043`, `uninstaller.nsi:330-402`, `defines.nsi.in:152` |
+| `uninstaller-no-survey.patch` | The finish page's opt-in "Tell Mozilla why you uninstalled" checkbox and the Mozilla survey it opened in Edge | `uninstaller.nsi:153`, `:202-205`, `:216-223`, `:1123-1144`; label `browser/locales/en-US/installer/custom.properties:76` |
+
+`scripts/try-checks.py pings` fails the Windows build, before and after compiling the installer, and the upstream trial if any of them comes back.
+
+### Windows installer: registry keys and folders
+
+[`patches/branding/060-registry-keys-glyph.patch`](../patches/branding/060-registry-keys-glyph.patch) makes the installer and uninstaller use the keys and folders the browser uses; its header lists every site, changed or left, with the lines.
+
+| What | Where (HKCU or `%APPDATA%`) | Browser side |
+|---|---|---|
+| Launcher settings | `Software\Glyph\Glyph\Launcher` | `toolkit/xre/LauncherRegistryInfo.cpp:145-147` (vendor and basename) |
+| Installer prefs | `Software\Glyph\Glyph\Installer\<install hash>` | `browser/components/installerprefs/InstallerPrefs.sys.mjs:45-53` (vendor and `glyph`; keys are case-insensitive) |
+| Taskbar IDs, reinstall marker | `Software\Mozilla\Glyph` (unchanged) | `widget/windows/WinTaskbar.cpp:259-262`, `ReinstallCheck.sys.mjs` (patch 050) |
+| Profile the uninstaller offers to refresh | `%APPDATA%\Glyph\Glyph\installs.ini` | the profile root, vendor and name |
+
+Glyph builds without the updater, so without the maintenance service: the installer no longer cleans the maintenance service's logs. Only the stub installer (`stub.nsh`, `test_stub.nsi`), which Firefox builds for 32-bit Windows only, still names `Mozilla\Firefox`; `scripts/try-checks.py pings` fails if any other installer source does, or includes one of those.
 
 ### Pocket
 
@@ -357,6 +400,32 @@ The choice is global once made: after the user enables DRM, other sites play wit
 | `extensions.update.autoUpdateDefault` | `defaultPref` true | true | `browser/app/profile/firefox.js:55` |
 
 Requiring signatures means anything signed by addons.mozilla.org installs. The policy states the default explicitly; uBlock Origin has its own entry. `install_sources` is not set, so self-hosted extensions signed by Mozilla also install; restricting to addons.mozilla.org only would be a stricter reading of the decision.
+
+## Usability: New tab shortcuts
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.topsites.useRemoteSetting` | `defaultPref` false | true | `browser/app/profile/firefox.js:1963` |
+| `browser.newtabpage.activity-stream.default.sites` | `defaultPref` `https://ground.news/` | Per region (`browser/extensions/newtab/lib/DefaultSites.sys.mjs`; US: Wikipedia, YouTube, AP News, Reddit) | `browser/extensions/newtab/lib/ActivityStream.sys.mjs:676-682` |
+| `browser.newtabpage.activity-stream.improvesearch.topSiteSearchShortcuts.searchEngines` | `defaultPref` empty | Per region (US: `google,amazon`) | `browser/extensions/newtab/lib/ActivityStream.sys.mjs:2253-2275` |
+
+**Where the shortcuts come from.** The new tab fills its shortcut row with these defaults behind the sites the user visits. With `browser.topsites.useRemoteSetting` true, `_readDefaults` takes them from the Remote Settings collection `top-sites` (`browser/extensions/newtab/lib/TopSitesFeed.sys.mjs:1226-1227`, `:1369`), whose bundled copy lists Wikipedia, YouTube, AP News (US only) and Reddit (`services/settings/dumps/main/top-sites.json`). With it false, `_readDefaults` uses the `default.sites` pref instead and returns before touching Remote Settings (`TopSitesFeed.sys.mjs:1191-1196`). The other top-sites module, `browser/components/topsites/TopSites.sys.mjs`, reads the same pref when the switch is off (`:340-344`). That pref's value is normally computed per region, but Activity Stream keeps a default already set by autoconfig: `DefaultPrefs.init` skips a pref that has one (`browser/extensions/newtab/lib/ActivityStreamPrefs.sys.mjs:82-86`) and `_updateDynamicPrefs` reuses it in place of the regional value (`ActivityStream.sys.mjs:3134-3137`). **Search shortcut tiles.** With `useRemoteSetting` false, the feed pins the search engines named in `improvesearch.topSiteSearchShortcuts.searchEngines` as tiles, instead of those flagged in the remote list (`TopSitesFeed.sys.mjs:1491-1502`); that pref is `google,amazon` in the US. The feature itself is on (`browser/app/profile/firefox.js:2105`). The remote list flags only Baidu, for China (`services/settings/dumps/main/top-sites.json`), so outside China an empty engine list keeps the row as it was, and in China it drops the Baidu tile: an empty name matches no provider and is dropped. The default search engine is never pinned either way.
+
+**Tile name and logo.** A tile's label is its host name without the domain suffix: "ground". Its logo comes from Firefox's bundled set: `TippyTopProvider` matches the tile's host, less `www.`, against `browser/components/topsites/content/tippytop/top_sites.json` and uses the image it names (`browser/components/topsites/TippyTopProvider.sys.mjs:51-57`), and a tile with such an icon draws it at full size (`browser/extensions/newtab/content-src/components/TopSites/TopSite.jsx:256-266`). Firefox's set has 42 sites, YouTube and twitter.com among them, but not Ground News or x.com. `patches/ui/010-ground-news-tile-icon.patch` adds Ground News: the 192x192 PNG ground.news serves as its touch icon, the size of Firefox's other images, and its favicon. `browser/components/topsites/jar.mn:9` packages the whole folder. Without it the tile showed a letter until a visit stored a favicon of at least 16 pixels (`TopSite.jsx:267-269`, `TopSitesConstants.mjs:40`), and no screenshot is taken (see [Off](#background-connections-off-prefetch-and-speculative-connections)). A shortcut the user adds for a site outside the set behaves that way too.
+
+All three are `defaultPref`, not locked, so the user can still pin, edit or remove shortcuts; a locked `default.sites` would be the enterprise-policy path at `TopSitesFeed.sys.mjs:1202-1209`, which Glyph does not need.
+
+## Usability: Theme
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `extensions.activeThemeID` | `defaultPref` `firefox-compact-dark@mozilla.org` | unset, read as `default-theme@mozilla.org` (the System theme, which follows the operating system) | `browser/themes/BuiltInThemes.sys.mjs:41-52` |
+
+**How it takes effect.** A theme is an add-on, and this pref names the active one. At startup `BuiltInThemes.maybeInstallActiveBuiltInTheme` installs the built-in theme the pref names (`browser/themes/BuiltInThemes.sys.mjs:41-52`); Dark is one of them (`browser/themes/BuiltInThemeConfig.sys.mjs:33`). Choosing a theme writes the pref as a user value (`toolkit/mozapps/extensions/internal/XPIDatabase.sys.mjs:2303-2306`), which outranks this default, so the default may not reach a profile made by an earlier Glyph: the one such profile checked held `default-theme@mozilla.org` as a user value, and keeps the System theme until the user picks Dark in Settings. Checked on Glyph 161.0.1 for Windows with this line added to `glyph.cfg` and a new profile: `extensions.json` listed `firefox-compact-dark@mozilla.org` active and the other three built-in themes inactive.
+
+**Restore Defaults.** Customize's Restore Defaults enables the theme CustomizableUI holds as the default, which Firefox fixes to `default-theme@mozilla.org` (`browser/components/customizableui/CustomizableUI.sys.mjs:23`, `:330`, `:4698`). `patches/ui/020-restore-defaults-glyph-theme.patch` takes it from the default branch of this pref instead, so Restore Defaults returns to Dark, and Dark counts as the default state that leaves the button disabled (`:5159-5163`).
+
+**Websites.** `layout.css.prefers-color-scheme.content-override` stays at Firefox's default, 2 (`modules/libpref/init/StaticPrefList.yaml:11502`), which takes the color scheme pages see from the browser's theme (`layout/style/PreferenceSheet.cpp:216-222`). With Dark, sites that offer a dark version use it. Fingerprinting Protection does not change what pages see here: `CSSPrefersColorScheme` is not among its default targets (`toolkit/components/resistfingerprinting/RFPTargetsDefault.inc`); resistFingerprinting, the Strict switch, would report light.
 
 ## Mozilla account and Sync
 

@@ -78,14 +78,15 @@ zizmor) catch some of these; the rest only you can check.
 - **Platform paths.** macOS: the app is `<Name>.app`, the executable is in
   `Contents/MacOS/`, Glyph's files (`glyph.cfg`, `distribution/`) in
   `Contents/Resources/` (`scripts/apply.sh`, step 3). Windows: executables
-  end in `.exe`, and the package zip holds a `firefox/` folder
+  end in `.exe`, the package zip holds a `glyph/` folder with `glyph.exe`,
+  and the installer is `glyph-*.win64.installer.exe` beside it
   (`build-windows.yml`, smoke test). Linux: files sit in the package's top
   folder beside the executable. Name the file in the Firefox source or the
   CI log that shows the layout you assume, for each platform you touch.
 - **A glob matches exactly one file.** A step that picks build output with a
-  glob (`ls dist/firefox-*.zip`, `ls -d *.app | head -1`) silently takes the
-  wrong file when a second one matches: on Windows, `firefox-*.zip` also
-  matched `firefox-*.win64.xpt_artifacts.zip`. Use
+  glob (`ls dist/glyph-*.zip`, `ls -d *.app | head -1`) silently takes the
+  wrong file when a second one matches: on Windows, `firefox-*.zip` (now
+  `glyph-*.zip`) also matched `firefox-*.win64.xpt_artifacts.zip`. Use
   `scripts/ci/one-file.sh '<glob>'`, which prints the one match or fails
   listing them all, or count the matches yourself and fail unless one.
 - **Bash 3.2 and BSD tools** for anything macOS CI runs (its `/bin/bash` is
@@ -104,6 +105,19 @@ zizmor) catch some of these; the rest only you can check.
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test
   of the behaviour.
+- **A Firefox component Glyph starts shipping is audited first.** Before a
+  change ships a part of Firefox that Glyph did not ship before (the
+  installer, the uninstaller, a helper program), grep all of its source for
+  network calls (`http`, `https://`, `/http`, `Post`, `Get`, `ExecShell`,
+  `URL`, the plugin or API that sends) and for Firefox's own names and keys
+  (`Firefox`, `Mozilla\Firefox`). List each hit in the description as removed,
+  allowed by `docs/DECISIONS.md`, or left with an issue. The installer was
+  shipped with an install ping and a key under Firefox's name (#34).
+- **Generated files are read back from the build.** A file the change writes
+  for the build to pick up (a manifest, a pref file, a resource) is checked
+  in the built package or binary by a CI step, not only in `firefox-src/`:
+  `build-windows.yml` greps `glyph.exe` for its manifest. Wiring that no test
+  reads can break silently (#33, #34).
 - **No conflict with other open pull requests.** For each one
   (`gh pr list`), after `git fetch origin`:
   `git merge-tree --write-tree --name-only HEAD origin/<their-branch>`

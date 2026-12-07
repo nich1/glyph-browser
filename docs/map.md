@@ -17,15 +17,15 @@ map. Parallel changes that each listed their new file here kept conflicting.
 | `version` | The pinned Firefox release version | In use: 161.0.1 |
 | `keys/` | Mozilla's release signing key, used to verify the source | In use |
 | `scripts/` | Build and check scripts, each described in its header. Entry points: `check.sh`, the one verification command; `fetch.sh` downloads and verifies the Firefox source; `apply.sh` puts Glyph's changes into it; `check-package.py` checks a built package; `ledger.py` checks `docs/ledger.md` | In use |
-| `build/` | `mozconfig`, the Firefox build options; `mozconfig.macos` adds the Apple Silicon target | In use: Glyph branding, executable still `firefox` |
-| `.github/` | CI workflows, each described in its header. `checks.yml` runs `scripts/check.sh` on every pull request; one build workflow per platform builds Linux, Windows and macOS; `preflight.yml` configures all three in minutes; `upstream-watch.yml` watches for Firefox releases | In use |
+| `build/` | `mozconfig`, the Firefox build options; `mozconfig.macos` adds the Apple Silicon target | In use: Glyph branding, executable `glyph` |
+| `.github/` | CI workflows, each described in its header. `checks.yml` runs `scripts/check.sh` on every pull request; one `build-*.yml` per platform builds Linux, Windows and macOS (about 80 minutes on Linux); `preflight.yml` configures all three in minutes; `upstream-watch.yml` watches for Firefox releases | In use |
 | `docs/` | Product and process documents, each described in its first lines. Start with `DECISIONS.md` (authoritative), `PLAN.md` (milestones) and `BUILDING.md`; `DEFAULTS.md` maps decisions to Firefox settings; `ledger.md` records what went wrong and its process fix | In use |
 | `.claude/` | Agent roles (`agents/`) and procedures (`skills/`) | In use |
-| `patches/` | One small patch per change, in a folder per area (`branding/`, `privacy/`, `ui/`); each patch's header says what it changes and where it came from. `scripts/apply-fixups.py` runs after them | In use: `branding/`, `privacy/`; `ui/` planned (M1) |
+| `patches/` | One small patch per change, in a folder per area (`branding/`, `fingerprinting/`, `privacy/`, `ui/`); each patch's header says what it changes and where it came from. `scripts/apply-fixups.py` runs after them | In use: `branding/`, `fingerprinting/`, `privacy/`, `ui/` |
 | `settings/` | `glyph.cfg` preferences and `policies.json` enterprise policies | In use |
-| `branding/` | `glyph/`: Glyph names, icons, installer art; profile in Glyph's own folder | In use: placeholder icons |
+| `branding/` | `glyph/`: Glyph names, icons, installer art; profile in Glyph's own folder | In use: icons from the Glyph logo |
 | `extensions/` | `extensions.json` pins each bundled extension (uBlock Origin): download URLs, size, SHA-256. `scripts/fetch-extensions.py` downloads and verifies them for `scripts/apply.sh` | In use |
-| `tests/` | `compat/`: the top-sites smoke test run by `compat.yml` after each Linux build of main, and `MANUAL.md`, the checklist run by hand before a release | In use (M2, first slice) |
+| `tests/` | `compat/`: the top-sites smoke test run by `compat.yml` after each Linux build of main, and `MANUAL.md`, the checklist run by hand before a release. `runtime/`: manual checks of a built Glyph's behaviour | In use (M2, first slice) |
 
 ## Milestones
 

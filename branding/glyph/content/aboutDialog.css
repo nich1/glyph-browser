@@ -4,13 +4,13 @@
 
 @media not ((prefers-contrast) and (prefers-color-scheme: light)) {
   #aboutDialogContainer {
-    background-color: #1e1b4b;
+    background-color: #000000;
     color: #fff;
     color-scheme: dark;
   }
 
   #bottomBox {
-    background-color: hsla(243, 47%, 10%, 0.5);
+    background-color: hsla(0, 0%, 12%, 0.5);
   }
 }
 

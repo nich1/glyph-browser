@@ -242,12 +242,14 @@ jobs:
       - name: Smoke test
         working-directory: firefox-src
         run: |
-          ./obj-glyph/dist/bin/firefox --version
-          timeout 120 ./obj-glyph/dist/bin/firefox --headless --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
+          set -euo pipefail
+          ./obj-glyph/dist/bin/glyph --version
+          timeout 120 ./obj-glyph/dist/bin/glyph --headless --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
           test -s "$RUNNER_TEMP/about-blank.png"
           # Glyph's settings are in the package where Firefox reads them, and a
           # headless run with a fresh profile shows them in effect.
-          python3 ../scripts/check-package.py obj-glyph/dist/firefox-*.tar.* --run
+          pkg="$(../scripts/ci/one-file.sh 'obj-glyph/dist/glyph-*.tar.*')"
+          python3 ../scripts/check-package.py "$pkg" --run
 
       - name: Memory diagnostics
         if: failure()
@@ -285,6 +287,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: glyph-linux-x64
-          path: firefox-src/obj-glyph/dist/firefox-*.tar.*
+          path: firefox-src/obj-glyph/dist/glyph-*.tar.*
           retention-days: 7
           if-no-files-found: error

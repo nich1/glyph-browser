@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
-"""Draw Glyph's placeholder icons: a white letter G on a solid colour.
+"""Draw Glyph's icons from its logo.
 
-    scripts/make-placeholder-icons.py [--out DIR]
+    scripts/make-icons.py [--out DIR]
 
 Writes every image file the branding directory needs (PNG, ICO, ICNS, BMP and
 SVG, at the sizes Firefox's browser/branding/unofficial uses) into DIR,
 default branding/glyph/. Uses only the Python standard library, and the
 output is the same on every run.
 
-These are stand-ins until the real logo set arrives; branding/glyph/README.md
-says how to replace them. Once the real files are in, this script is no
-longer needed (running it again would overwrite them).
+The logo is a ring in three arcs (cyan, yellow, magenta) around an angular
+letter G shaded from cyan through purple and pink to yellow, on black. It is
+drawn here from its geometry, measured on the owner's 1254 px artwork, so
+every size is drawn sharp rather than scaled down from one picture. In the
+coordinates below the ring's outer radius is 1 and y points down. Taskbar
+sizes (32 px and under) get a thicker ring and wider gaps so the three arcs
+still read at 16 px.
+
+Application icons are the logo on a black disc, so it shows on light and dark
+taskbars alike; tiles and installer art put it on a black field; the private
+window variant uses a deep purple. Edit the geometry or colours here and run
+the script again; branding/glyph/README.md lists what each file is for.
 """
 
 import argparse
@@ -21,85 +30,156 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Colours, as (R, G, B).
-INDIGO = (79, 70, 229)
-DARK = (46, 16, 101)
+# --- The logo -------------------------------------------------------------------
+
+# Artwork pixels -> logo units: centre of the ring and its outer radius.
+ART_CX, ART_CY, ART_R = 620.5, 616.0, 399.0
+
+CYAN = (0, 250, 254)
+YELLOW = (255, 214, 30)
+MAGENTA = (252, 41, 202)
+BLACK = (0, 0, 0)
+PURPLE_NIGHT = (36, 8, 64)
 WHITE = (255, 255, 255)
 PAGE = (244, 244, 245)
 PALE = (238, 242, 255)
 
-# Each style: background colour, letter colour, and the background shape:
-# "tile" fills the whole image (Windows tiles, installer art), "icon" is a
-# rounded square with a margin (application icons).
+R_IN = 341.0 / ART_R  # inner edge of the ring
+# The ring's three arcs, in degrees counterclockwise from +x (the gaps between
+# them sit at about 84, 203 and 337 degrees).
+ARCS = ((87.0, 200.5, CYAN), (206.0, 334.5, MAGENTA), (340.5, 441.5, YELLOW))
+
+
+def _art(x, y):
+    return ((x - ART_CX) / ART_R, (y - ART_CY) / ART_R)
+
+
+# The letter G, one polygon, traced on the artwork.
+G = [_art(x, y) for x, y in (
+    (467, 418), (868, 418), (818, 488), (497, 488), (470, 521), (659, 731),
+    (665, 626), (628, 578), (767, 578), (735, 628), (705, 885), (379, 524),
+)]
+G_BOX = (min(p[0] for p in G), min(p[1] for p in G), max(p[0] for p in G), max(p[1] for p in G))
+G_EDGES = [(G[i], G[i - 1]) for i in range(len(G))]
+
+# The letter's shading runs along (0.6, 0.8) in artwork pixels: position
+# t = 0.6 x + 0.8 y, colour stops sampled from the artwork.
+G_STOPS = ((620, (0, 245, 255)), (740, (60, 158, 251)), (856, (186, 29, 252)),
+           (900, (253, 68, 187)), (992, (253, 144, 97)), (1111, (255, 240, 8)))
+
+
+def g_colour(u, v):
+    t = 0.6 * (u * ART_R + ART_CX) + 0.8 * (v * ART_R + ART_CY)
+    if t <= G_STOPS[0][0]:
+        return G_STOPS[0][1]
+    for (t0, c0), (t1, c1) in zip(G_STOPS, G_STOPS[1:]):
+        if t <= t1:
+            f = (t - t0) / (t1 - t0)
+            return tuple(round(a + (b - a) * f) for a, b in zip(c0, c1))
+    return G_STOPS[-1][1]
+
+
+def in_g(u, v):
+    if not (G_BOX[0] <= u <= G_BOX[2] and G_BOX[1] <= v <= G_BOX[3]):
+        return False
+    inside = False
+    for (x0, y0), (x1, y1) in G_EDGES:
+        if (y0 > v) != (y1 > v) and u < x0 + (v - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside
+
+
+def ring_colour(u, v, small):
+    """The arc's colour at (u, v), or None between and outside the arcs."""
+    r = math.hypot(u, v)
+    inner = R_IN - (0.07 if small else 0.0)  # thicker ring at taskbar sizes
+    if not inner <= r <= 1.0:
+        return None
+    angle = math.degrees(math.atan2(-v, u)) % 360
+    widen = 2.5 if small else 0.0  # wider gaps at taskbar sizes
+    for start, end, colour in ARCS:
+        for a in (angle, angle + 360):
+            if start + widen <= a <= end - widen:
+                return colour
+    return None
+
+
+def logo_colour(u, v, small):
+    """The logo's colour at (u, v), or None where its background shows."""
+    if in_g(u, v):
+        return g_colour(u, v)
+    return ring_colour(u, v, small)
+
+
+# --- Styles ---------------------------------------------------------------------
+
+# Each style: field colour, the shape it fills ("disc" for application icons,
+# "tile" for the whole image, "page" for a document's rounded square), and the
+# logo's ring radius as a fraction of the image's shorter side (0: no logo).
 STYLES = {
-    "app": (INDIGO, WHITE, "icon"),
-    "private": (DARK, WHITE, "icon"),
-    "document": (PAGE, INDIGO, "icon"),
-    "tile": (INDIGO, WHITE, "tile"),
-    "private-tile": (DARK, WHITE, "tile"),
-    "plain": (PALE, None, "tile"),
+    "app": (BLACK, "disc", 0.44),
+    "private": (PURPLE_NIGHT, "disc", 0.44),
+    "document": (PAGE, "page", 0.30),
+    "tile": (BLACK, "tile", 0.32),
+    "private-tile": (PURPLE_NIGHT, "tile", 0.32),
+    "plain": (PALE, "tile", 0),
 }
-
-# The letter, in units of the image's shorter side, y pointing down:
-# a ring open at the upper right, and a bar from the centre to the right.
-CX = CY = 0.5
-R_OUT, R_IN = 0.30, 0.22
-GAP_FROM, GAP_TO = 8.0, 60.0  # degrees, counterclockwise from the +x axis
-BAR_TOP, BAR_BOTTOM, BAR_LEFT = 0.46, 0.54, 0.56
-
-MARGIN, CORNER = 0.06, 0.20  # rounded square of "icon" style
+DISC = 1.12  # the black disc's radius, in ring radii
+PAGE_MARGIN, PAGE_CORNER = 0.06, 0.20  # document style's rounded square
 
 
-def in_letter(u, v):
-    if BAR_LEFT <= u <= CX + R_OUT and BAR_TOP <= v <= BAR_BOTTOM:
-        return True
-    dx, dy = u - CX, v - CY
-    r = math.hypot(dx, dy)
-    if not R_IN <= r <= R_OUT:
+def in_page(x, y):
+    half = 0.5 - PAGE_MARGIN
+    if abs(x - 0.5) > half or abs(y - 0.5) > half:
         return False
-    angle = math.degrees(math.atan2(-dy, dx))
-    return not GAP_FROM < angle < GAP_TO
-
-
-def in_rounded_square(u, v):
-    half = 0.5 - MARGIN
-    dx = max(abs(u - 0.5) - (half - CORNER), 0.0)
-    dy = max(abs(v - 0.5) - (half - CORNER), 0.0)
-    if abs(u - 0.5) > half or abs(v - 0.5) > half:
-        return False
-    return dx * dx + dy * dy <= CORNER * CORNER
+    dx = max(abs(x - 0.5) - (half - PAGE_CORNER), 0.0)
+    dy = max(abs(y - 0.5) - (half - PAGE_CORNER), 0.0)
+    return dx * dx + dy * dy <= PAGE_CORNER * PAGE_CORNER
 
 
 def render(width, height, style):
     """Return rows of (R, G, B, A) tuples."""
-    bg, fg, shape = STYLES[style]
+    field, shape, ring = STYLES[style]
     side = min(width, height)
-    ox, oy = (width - side) / 2, (height - side) / 2
-    if fg is None:
-        return [[bg + (255,)] * width for _ in range(height)]
-    ss = 4 if side <= 64 else 2  # samples per axis, for anti-aliasing
+    small = side <= 32
+    if shape == "disc":
+        # Fill the image with the disc, less a hairline margin.
+        ring = 0.5 / (DISC + (0.01 if small else 0.04))
+    scale = ring * side  # pixels per logo unit
+    cx, cy = width / 2, height / 2
+    ss = 8 if side <= 32 else 4 if side <= 64 else 3 if side <= 256 else 2
     n = ss * ss
     offsets = [(i + 0.5) / ss for i in range(ss)]
     rows = []
     for y in range(height):
         row = []
         for x in range(width):
-            back = letter = 0
+            r = g = b = a = 0
             for sy in offsets:
-                v = (y + sy - oy) / side
+                py = y + sy
                 for sx in offsets:
-                    u = (x + sx - ox) / side
-                    inside = shape == "tile" or in_rounded_square(u, v)
-                    if inside:
-                        back += 1
-                        if 0 <= u <= 1 and 0 <= v <= 1 and in_letter(u, v):
-                            letter += 1
-            if back == 0:
+                    px = x + sx
+                    u, v = (px - cx) / scale if scale else 0, (py - cy) / scale if scale else 0
+                    if shape == "tile":
+                        inside = True
+                    elif shape == "disc":
+                        inside = math.hypot(u, v) <= DISC
+                    else:
+                        inside = in_page((px - (width - side) / 2) / side, (py - (height - side) / 2) / side)
+                    if not inside:
+                        continue
+                    colour = field
+                    if scale:
+                        mark = logo_colour(u, v, small)
+                        if mark is not None:
+                            colour = mark
+                        elif shape == "page" and math.hypot(u, v) <= DISC:
+                            colour = BLACK
+                    r += colour[0]; g += colour[1]; b += colour[2]; a += 1
+            if a == 0:
                 row.append((0, 0, 0, 0))
-                continue
-            t = letter / back
-            rgb = tuple(round(b + (f - b) * t) for b, f in zip(bg, fg))
-            row.append(rgb + (round(255 * back / n),))
+            else:
+                row.append((round(r / a), round(g / a), round(b / a), round(255 * a / n)))
         rows.append(row)
     return rows
 
@@ -211,38 +291,49 @@ def hexcolour(rgb):
     return "#%02x%02x%02x" % rgb
 
 
-def letter_svg_paths(size, colour):
-    """The same letter as in_letter(), as SVG elements in a size x size box."""
-    c = CX * size
-    r_mid = (R_OUT + R_IN) / 2 * size
-    width = (R_OUT - R_IN) * size
-    # From the gap's lower edge, clockwise on screen (sweep 1), the long way
-    # round (large arc 1) to its upper edge.
-    start, end = math.radians(GAP_FROM), math.radians(GAP_TO)
-    x0, y0 = c + r_mid * math.cos(start), c - r_mid * math.sin(start)
-    x1, y1 = c + r_mid * math.cos(end), c - r_mid * math.sin(end)
-    bar_x, bar_y = BAR_LEFT * size, BAR_TOP * size
-    bar_w, bar_h = (CX + R_OUT - BAR_LEFT) * size, (BAR_BOTTOM - BAR_TOP) * size
-    return (
-        f'  <path d="M{x0:.1f} {y0:.1f}A{r_mid:.1f} {r_mid:.1f} 0 1 1 {x1:.1f} {y1:.1f}" '
-        f'fill="none" stroke="{colour}" stroke-width="{width:.1f}"/>\n'
-        f'  <rect x="{bar_x:.1f}" y="{bar_y:.1f}" width="{bar_w:.1f}" height="{bar_h:.1f}" '
-        f'fill="{colour}"/>\n'
-    )
+def _arc_path(r_mid, start, end):
+    # From start to end degrees counterclockwise on screen (y up), i.e. SVG
+    # sweep 0 in y-down coordinates.
+    a0, a1 = math.radians(start), math.radians(end)
+    x0, y0 = r_mid * math.cos(a0), -r_mid * math.sin(a0)
+    x1, y1 = r_mid * math.cos(a1), -r_mid * math.sin(a1)
+    large = 1 if (end - start) % 360 > 180 else 0
+    return f"M{x0:.4f} {y0:.4f}A{r_mid:.4f} {r_mid:.4f} 0 {large} 0 {x1:.4f} {y1:.4f}"
 
 
 def logo_svg():
-    size = 256
-    half = (0.5 - MARGIN) * size
-    corner = CORNER * size
+    """The logo as vector art: disc, three arcs and the shaded letter."""
+    r_mid, width = (1 + R_IN) / 2, 1 - R_IN
+    # The gradient axis in logo units: the (0.6, 0.8) direction, through the
+    # first and last stops.
+    def at(t):
+        # Point on the axis line through the ring centre's t-value.
+        t_c = 0.6 * ART_CX + 0.8 * ART_CY
+        d = (t - t_c) / ART_R
+        return 0.6 * d, 0.8 * d
+    (x1, y1), (x2, y2) = at(G_STOPS[0][0]), at(G_STOPS[-1][0])
+    span = G_STOPS[-1][0] - G_STOPS[0][0]
+    stops = "".join(
+        f'      <stop offset="{(t - G_STOPS[0][0]) / span:.4f}" stop-color="{hexcolour(c)}"/>\n'
+        for t, c in G_STOPS)
+    arcs = "".join(
+        f'  <path d="{_arc_path(r_mid, s, e)}" fill="none" stroke="{hexcolour(c)}" '
+        f'stroke-width="{width:.4f}"/>\n' for s, e, c in ARCS)
+    points = " ".join(f"{u:.4f},{v:.4f}" for u, v in G)
     return (
         MPL_XML
-        + f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
-        f'viewBox="0 0 {size} {size}">\n'
-        f'  <rect x="{size / 2 - half:.1f}" y="{size / 2 - half:.1f}" width="{2 * half:.1f}" '
-        f'height="{2 * half:.1f}" rx="{corner:.1f}" fill="{hexcolour(INDIGO)}"/>\n'
-        + letter_svg_paths(size, hexcolour(WHITE))
-        + "</svg>\n"
+        + f'<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" '
+        f'viewBox="{-DISC - 0.04:.2f} {-DISC - 0.04:.2f} {2 * DISC + 0.08:.2f} {2 * DISC + 0.08:.2f}">\n'
+        "  <defs>\n"
+        f'    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="{x1:.4f}" y1="{y1:.4f}" '
+        f'x2="{x2:.4f}" y2="{y2:.4f}">\n'
+        + stops
+        + "    </linearGradient>\n"
+        "  </defs>\n"
+        f'  <circle r="{DISC}" fill="{hexcolour(BLACK)}"/>\n'
+        + arcs
+        + f'  <polygon points="{points}" fill="url(#g)"/>\n'
+        "</svg>\n"
     )
 
 
@@ -262,7 +353,7 @@ def document_pdf_svg():
         MPL_XML
         + '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">\n'
         '  <path d="M38 9h126l54 54v185H38z" fill="#fafafa" stroke="#80808e" stroke-width="3"/>\n'
-        f'  <rect x="38" y="150" width="180" height="60" fill="{hexcolour(INDIGO)}"/>\n'
+        f'  <rect x="38" y="150" width="180" height="60" fill="{hexcolour(BLACK)}"/>\n'
         '  <text x="128" y="196" text-anchor="middle" fill="#fff" font-family="sans-serif" '
         'font-size="44" font-weight="bold">PDF</text>\n'
         "</svg>\n"
@@ -308,13 +399,14 @@ def files():
 
     # File names are fixed by Firefox's build (browser/app/moz.build,
     # python/mozbuild/mozbuild/nsis.py), whatever the product is called.
-    out.append(("firefox.ico", ico((16, 32, 48, 256), "app")))
+    # The taskbar picks 16, 20, 24, 32, 40 or 48 px by display scale.
+    out.append(("firefox.ico", ico((16, 20, 24, 32, 40, 48, 64, 256), "app")))
     out.append(("firefox64.ico", ico((16, 32, 48, 64), "app")))
     out.append(("document.ico", ico((16, 32, 48, 256), "document")))
     out.append(("document_pdf.ico", ico((256,), "document")))
     out.append(("newtab.ico", ico((16, 32), "app")))
     out.append(("newwindow.ico", ico((16, 32), "app")))
-    out.append(("pbmode.ico", ico((16, 32, 48, 256), "private")))
+    out.append(("pbmode.ico", ico((16, 20, 24, 32, 40, 48, 256), "private")))
 
     out.append(("firefox.icns", icns("app")))
     out.append(("document.icns", icns("document")))

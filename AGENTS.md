@@ -69,14 +69,17 @@ it in the pull request.
 does (when something is logged, applied or skipped) cites the lines, and you
 have read the conditions around them first: the guarding `if`, the
 preference that gates it, any flag that resets. Write what the code does
-under those conditions, not what a name or a single line suggests.
+under those conditions, not what a name or a single line suggests. A claim
+about one of Firefox's data files (a Remote Settings dump, a JSON list) is
+checked against every entry in it, not a filtered view.
 
 **Zero telemetry.** No new network connection, of any kind, unless a line in
 `docs/DECISIONS.md` ("Background connections") allows it. If unsure, stop and
 ask.
 
 **Licence.** MPL 2.0, like Firefox. New files carry no other licence. Do not
-add the Firefox name or logo.
+add the Firefox name or logo, except to say which Firefox version a release
+is based on (`docs/DECISIONS.md`, Name and licence).
 
 **Text.** LF line endings (`.gitattributes` enforces it). Names:
 branches `type/short-description`, commits and pull request titles

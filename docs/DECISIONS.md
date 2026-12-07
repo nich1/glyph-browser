@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates removed on 2026-12-05. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, on 2026-12-06. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -8,7 +8,9 @@ Decided on 2026-12-04; system add-on updates removed on 2026-12-05. Each line is
 - **Release train:** track Firefox's rapid releases; ship security releases within days, through automation.
 - **Platforms:** Windows, macOS, Linux.
 - **Build:** GitHub Actions.
-- **Name and licence:** Glyph, under MPL 2.0. No Firefox name or logo.
+- **Name and licence:** Glyph, under MPL 2.0. No Firefox name or logo, except to say which Firefox version a release is based on.
+- **Versions:** Glyph has its own version, starting at 0.1.0 Beta, and every release names its Firefox base ("Glyph 0.1.0 Beta, based on Firefox 161.0.1"). Release tags are `v<version>-beta.<n>` while in beta. Inside the browser the version stays Firefox's (`version`), because extensions and the updater compare it.
+- **Channels:** beta releases, and a nightly: the newest build of main that passed the Windows runtime test, published daily as the `nightly` pre-release for testers (started 2026-12-07).
 
 ## Philosophy
 
@@ -39,10 +41,12 @@ Decided on 2026-12-04; system add-on updates removed on 2026-12-05. Each line is
 - **Only when needed:** the OpenH264 codec downloads when a site first needs it. Push notifications connect only once a site has permission.
 - **Location:** use the operating system's location services, only after a site is given permission.
 - **Off:** link prefetch and speculative connections.
-- **Removed:** telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, Mozilla's system add-on updates (Glyph's built-in add-ons update with each Glyph release instead).
+- **Removed:** telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, Mozilla's system add-on updates (Glyph's built-in add-ons update with each Glyph release instead), the Windows uninstaller's "Tell Mozilla why you uninstalled" survey.
 
 ## Usability
 
 - **DRM:** asks on the first site that needs it.
 - **Extensions:** on, anything from addons.mozilla.org.
 - **Sync:** none.
+- **New tab shortcuts:** Ground News only, in every region, in place of Firefox's (in the US: Wikipedia, YouTube, AP News, Reddit). Its logo ships with Glyph, so the shortcut shows it from the first launch.
+- **Theme:** dark by default, for the browser and for websites that offer a dark version. Users can pick another theme.

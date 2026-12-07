@@ -411,6 +411,37 @@ check_try_checks() {
   fi
 }
 
+# 13. scripts/winversion.py, which renames the installer self-extractor's
+#     version strings, still reads both length units Windows resource
+#     compilers write and refuses each kind of unexpected file.
+check_winversion() {
+  run_selftest scripts/winversion.py
+}
+
+# 14. scripts/winicon.py, which writes Glyph's icon over the installer
+#     self-extractor's, still round-trips a small executable and refuses each
+#     kind of unexpected file or icon.
+check_winicon() {
+  run_selftest scripts/winicon.py
+}
+
+# Runs SCRIPT's selftest, as checks 13 and 14 do.
+run_selftest() {
+  local name="$1 selftest"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  local out
+  if out="$("$python" -I "$1" selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 check_workflows
 check_scripts
 check_version
@@ -423,6 +454,8 @@ check_build_workflows
 check_exec_bits
 check_ledger
 check_try_checks
+check_winversion
+check_winicon
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"

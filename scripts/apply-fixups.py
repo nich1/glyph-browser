@@ -18,6 +18,18 @@
    true", as LibreWolf's scripts/patch.sh does, so no Glean ping is exempt
    from data collection being off.
 
+3. The installer's self-extractor names Glyph and shows its logo. The
+   Windows installer starts with Firefox's prebuilt 7-Zip self-extractor
+   (other-licenses/7zstub/firefox/7zSD.Win32.sfx and 7zSD.ARM64.sfx), whose
+   version strings say Firefox and Mozilla; Windows shows them in the
+   installer's Properties and in Task Manager. scripts/winversion.py renames
+   the four values in place. A value that is neither Firefox's nor already
+   Glyph's stops the script: the self-extractor changed and needs a look.
+   Its icon, the one Explorer and the download list show for the installer,
+   is Firefox's; scripts/winicon.py writes the images of Glyph's
+   branding/glyph/firefox.ico over it in place. An image size Glyph's icon
+   lacks, or an image too long for its place, stops the script.
+
 Deterministic: the result depends only on the source tree and the patches.
 Prints what it changed. Exits 1 on an error.
 """
@@ -27,6 +39,10 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import winicon  # noqa: E402
+import winversion  # noqa: E402
 
 # "+++ b/path" and "--- a/path" lines of a -p1 diff; /dev/null is skipped.
 DIFF_PATH = re.compile(r"^(?:\+\+\+|---) [ab]/(\S+)", re.M)
@@ -97,6 +113,40 @@ def follow_collection_switch(src):
     print(f"  Glean: {occurrences} ping(s) in {changed} file(s) now follow the data-collection switch")
 
 
+# Firefox's prebuilt installer self-extractors (browser/moz.configure, nsis_sfx_module).
+SFX_STUBS = ("other-licenses/7zstub/firefox/7zSD.Win32.sfx", "other-licenses/7zstub/firefox/7zSD.ARM64.sfx")
+# Glyph's application icon, from this repository (branding/glyph/ is copied
+# into the tree after the fix-ups).
+GLYPH_ICON = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "branding", "glyph", "firefox.ico")
+
+
+def rename_installer_stub(src):
+    if not os.path.isfile(GLYPH_ICON):
+        die("branding/glyph/firefox.ico is missing; the installer's icon is made from it")
+    with open(GLYPH_ICON, "rb") as f:
+        icon = f.read()
+    for rel in SFX_STUBS:
+        path = os.path.join(src, *rel.split("/"))
+        if not os.path.isfile(path):
+            die(f"{rel} is missing; Firefox moved its installer self-extractor: update SFX_STUBS")
+        with open(path, "rb") as f:
+            data = f.read()
+        try:
+            renamed = winversion.rename(data)
+        except winversion.VersionError as e:
+            die(f"{rel}: {e}. Firefox's installer self-extractor changed: update scripts/winversion.py")
+        try:
+            branded = winicon.replace(renamed, icon)
+        except winicon.IconError as e:
+            die(f"{rel}: {e}. Firefox's installer self-extractor or Glyph's firefox.ico changed: see scripts/winicon.py")
+        if branded != data:
+            with open(path, "wb") as f:
+                f.write(branded)
+        names = "now name" if renamed != data else "already name"
+        logo = "now shows" if branded != renamed else "already shows"
+        print(f"  installer: {rel} version strings {names} Glyph; its icon {logo} Glyph's")
+
+
 def main():
     if len(sys.argv) < 2:
         die("usage: apply-fixups.py FIREFOX_SRC PATCH...")
@@ -105,6 +155,7 @@ def main():
         die(f"{src} is not a Firefox source tree")
     fix_cargo_checksums(src, patches)
     follow_collection_switch(src)
+    rename_installer_stub(src)
 
 
 if __name__ == "__main__":

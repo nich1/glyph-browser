@@ -3,13 +3,16 @@
 
     scripts/check-package.py PACKAGE [--run] [--binary NAME]
 
-PACKAGE is the archive `./mach package` makes on Linux (firefox-*.tar.xz) or an
-unpacked installation directory.
+PACKAGE is the archive `./mach package` makes on Linux (glyph-*.tar.xz) or an
+unpacked installation directory (the glyph/ folder of glyph-*.win64.zip, or an
+installed copy). NAME is the executable, glyph by default (build/mozconfig,
+--with-app-name); on Windows NAME.exe.
 
 Without --run, checks that application.ini names the vendor Glyph and the
 application Glyph (these decide the profile folder) with remoting name glyph,
-and that the files scripts/apply.sh installs are in the package where Firefox
-reads them:
+that the executable is NAME (or NAME.exe) and no firefox or firefox.exe is
+left, and that the files scripts/apply.sh installs are in the package where
+Firefox reads them:
 
   glyph.cfg                          identical to settings/glyph.cfg
   defaults/pref/glyph-autoconfig.js  inside omni.ja (or loose), pointing
@@ -46,9 +49,18 @@ back, in the browser's own chrome context:
     storage; and the extension has started and saved its filter-list
     selection, which includes every list the policy turns on.
 
-and, on Linux, starts it once more with an empty home directory and no
---profile, and checks it made its profile in ~/.config/glyph/glyph and
-nothing in Firefox's ~/.mozilla or ~/.config/mozilla.
+and, before that, starts it once with no --profile and checks where it made
+its profile:
+
+  - Linux: with an empty home directory, in ~/.config/glyph/glyph and
+    nothing in Firefox's ~/.mozilla or ~/.config/mozilla;
+  - Windows: in %APPDATA%\\Glyph\\Glyph (the vendor and name from
+    application.ini, toolkit/xre/nsXREDirProvider.cpp AppendProfilePath),
+    and no file added or changed in Firefox's %APPDATA%\\Mozilla\\Firefox or
+    %LOCALAPPDATA%\\Mozilla\\Firefox. Windows takes these folders from the
+    user's account, not the environment, so the check uses the real ones:
+    it is skipped if Glyph already has a profile there (run it on an account
+    where Glyph has never started, such as a fresh CI runner).
 
 The runtime check needs no network: the extension comes from the package and
 uBlock Origin's first-run list selection uses the catalogue inside its XPI.
@@ -152,6 +164,20 @@ def check_branding(pkg):
         fail("application.ini: " + "; ".join(bad))
     else:
         ok("application.ini names vendor Glyph, application Glyph, remoting name glyph")
+
+
+def check_executable(pkg, binary):
+    # Package.read returns None for a missing file; a directory is not a file.
+    found = [n for n in (binary, binary + ".exe") if pkg.read(n) is not None]
+    stale = [n for n in ("firefox", "firefox.exe") if n not in (binary, binary + ".exe")
+             and pkg.read(n) is not None]
+    if not found:
+        fail(f"no executable {binary} or {binary}.exe in the package root "
+             "(build/mozconfig sets it with --with-app-name)")
+    elif stale:
+        fail(f"{stale[0]} is in the package next to {found[0]}: the executable was not renamed")
+    else:
+        ok(f"the executable is {found[0]}, with no firefox or firefox.exe")
 
 
 def check_files(pkg):
@@ -610,22 +636,33 @@ def run_check(pkg_path, binary):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def unpacked(pkg_path, work):
+    """The installation directory: PACKAGE itself, or the top folder of the tarball unpacked into work."""
+    if Path(pkg_path).is_dir():
+        return Path(pkg_path)
+    with tarfile.open(pkg_path) as t:
+        if hasattr(tarfile, "data_filter"):
+            t.extractall(work / "pkg", filter="data")
+        else:
+            t.extractall(work / "pkg")
+    (install,) = [p for p in (work / "pkg").iterdir() if p.is_dir()]
+    return install
+
+
 def check_profile_location(pkg_path, binary):
-    """Linux: a first start with an empty home makes Glyph's profile, not Firefox's."""
-    if not sys.platform.startswith("linux"):
-        print("SKIP  profile location: checked on Linux only")
-        return
+    """A first start with no --profile makes Glyph's profile, not Firefox's."""
+    if sys.platform.startswith("linux"):
+        profile_location_linux(pkg_path, binary)
+    elif sys.platform == "win32":
+        profile_location_windows(pkg_path, binary)
+    else:
+        print("SKIP  profile location: checked on Linux and Windows only")
+
+
+def profile_location_linux(pkg_path, binary):
     work = Path(tempfile.mkdtemp(prefix="glyph-home-"))
     try:
-        if Path(pkg_path).is_dir():
-            install = Path(pkg_path)
-        else:
-            with tarfile.open(pkg_path) as t:
-                if hasattr(tarfile, "data_filter"):
-                    t.extractall(work / "pkg", filter="data")
-                else:
-                    t.extractall(work / "pkg")
-            (install,) = [p for p in (work / "pkg").iterdir() if p.is_dir()]
+        install = unpacked(pkg_path, work)
         home = work / "home"
         home.mkdir()
         env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
@@ -654,20 +691,109 @@ def check_profile_location(pkg_path, binary):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def file_states(roots):
+    """(path, size, mtime) of every file under each existing root."""
+    states = set()
+    for root in roots:
+        if root.is_dir():
+            for f in root.rglob("*"):
+                try:
+                    if f.is_file():
+                        st = f.stat()
+                        states.add((str(f), st.st_size, st.st_mtime_ns))
+                except OSError:
+                    pass
+    return states
+
+
+def profile_location_windows(pkg_path, binary):
+    # Firefox asks Windows for the Roaming and Local AppData folders
+    # (SHGetKnownFolderPath, toolkit/xre/nsXREDirProvider.cpp GetUserDataDirectoryHome)
+    # and appends <Vendor>\<Name> (AppendProfilePath). %APPDATA% and
+    # %LOCALAPPDATA% name the same folders, but setting them does not move
+    # Firefox, so this checks the account's real folders.
+    appdata = Path(os.environ["APPDATA"])
+    local = Path(os.environ["LOCALAPPDATA"])
+    ours = appdata / "Glyph" / "Glyph"
+    theirs = [appdata / "Mozilla" / "Firefox", local / "Mozilla" / "Firefox"]
+    shown = {appdata: "%APPDATA%", local: "%LOCALAPPDATA%"}
+
+    def show(p):
+        for base, name in shown.items():
+            try:
+                return name + "\\" + str(p.relative_to(base))
+            except ValueError:
+                pass
+        return str(p)
+
+    if (ours / "profiles.ini").exists():
+        print(f"SKIP  profile location: {show(ours)}\\profiles.ini already exists, so a start "
+              "would reuse that profile; run on a Windows account where Glyph has never started")
+        return
+    before = file_states(theirs)
+    work = Path(tempfile.mkdtemp(prefix="glyph-first-start-"))
+    try:
+        install = unpacked(pkg_path, work)
+        exe = install / (binary + ".exe")
+        env = dict(os.environ, MOZ_HEADLESS="1")
+        shot = work / "shot.png"
+        # --wait-for-browser: the launcher process would otherwise exit at once
+        # (browser/app/winlauncher/LauncherProcessWin.cpp).
+        cmd = [str(exe), "--headless", "--screenshot", str(shot), "--wait-for-browser", "about:blank"]
+        try:
+            result = subprocess.run(cmd, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, timeout=120)
+        except subprocess.TimeoutExpired:
+            fail("profile location: the headless first start did not finish within 120 seconds")
+            return
+        output = result.stdout.decode(errors="replace")[-2000:]
+
+        changed = sorted({path for path, _, _ in file_states(theirs) - before})
+        if changed:
+            fail("a first start added or changed files in Firefox's folders: "
+                 + ", ".join(show(Path(p)) for p in changed[:10]))
+        ini_path = ours / "profiles.ini"
+        if not ini_path.is_file():
+            fail(f"no {show(ini_path)} after a first start (exit {result.returncode}):\n{output}")
+            return
+        ini = configparser.ConfigParser(interpolation=None)
+        ini.optionxform = str
+        ini.read(ini_path, encoding="utf-8")
+        dirs = []
+        for section in ini.sections():
+            if section.startswith("Profile") and "Path" in ini[section]:
+                rel = ini[section].get("IsRelative", "1") == "1"
+                path = ini[section]["Path"]
+                dirs.append(ours / path if rel else Path(path))
+        inside = [d for d in dirs if d.is_dir() and ours.resolve() in d.resolve().parents]
+        if not inside:
+            fail(f"{show(ini_path)} names no profile folder inside {show(ours)}: "
+                 f"{[str(d) for d in dirs] or 'none'}")
+        elif not changed:
+            ok(f"a first start made its profile in {show(inside[0])}, nothing in "
+               "%APPDATA%\\Mozilla\\Firefox or %LOCALAPPDATA%\\Mozilla\\Firefox")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("package", help="firefox-*.tar.xz from ./mach package, or an installation directory")
+    parser.add_argument("package", help="glyph-*.tar.xz from ./mach package, or an installation directory")
     parser.add_argument("--run", action="store_true", help="also start the browser and read the settings back")
-    parser.add_argument("--binary", default="firefox", help="executable name in the package (default: firefox)")
+    parser.add_argument("--binary", default="glyph",
+                        help="executable name in the package, without .exe (default: glyph)")
     args = parser.parse_args()
 
     pkg = Package(args.package)
     check_branding(pkg)
+    check_executable(pkg, args.binary)
     check_files(pkg)
     check_telemetry_files(pkg)
     if args.run:
-        run_check(args.package, args.binary)
+        # The first start goes first: on Windows it needs an account where
+        # Glyph has never run (see profile_location_windows).
         check_profile_location(args.package, args.binary)
+        run_check(args.package, args.binary)
 
     if failures:
         print(f"check-package FAILED: {len(failures)} check(s) failed")
