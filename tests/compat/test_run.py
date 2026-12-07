@@ -178,10 +178,45 @@ class SiteList(unittest.TestCase):
             self.assertTrue(s["url"].startswith("https://"), s)
 
 
+class JudgeWebcompat(unittest.TestCase):
+    def pref(self, value, exists=True):
+        return [{"name": run.WEBCOMPAT_SWITCH, "value": value, "locked": False, "exists": exists}]
+
+    def test_live(self):
+        self.assertTrue(run.judge_webcompat({"installed": True, "active": True, "version": "1"}, self.pref(True))["ok"])
+
+    def test_not_installed(self):
+        r = run.judge_webcompat({"installed": False, "active": False, "version": None}, self.pref(True))
+        self.assertFalse(r["ok"])
+        self.assertFalse(r["installed"])
+
+    def test_switch_must_be_true_not_truthy(self):
+        addon = {"installed": True, "active": True, "version": "1"}
+        for v in (False, 1, "true", None):
+            self.assertFalse(run.judge_webcompat(addon, self.pref(v))["ok"], v)
+
+    def test_switch_missing(self):
+        addon = {"installed": True, "active": True, "version": "1"}
+        self.assertFalse(run.judge_webcompat(addon, [])["ok"])
+        self.assertFalse(run.judge_webcompat(addon, self.pref(True, exists=False))["ok"])
+
+    def test_prefs_are_read(self):
+        names = []
+        class B:
+            def script(self, context, script, args=None):
+                names.extend(args[0])
+                return {"app": {}, "prefs": []}
+        run.read_settings(B(), [])
+        for n in run.WEBCOMPAT_PREFS:
+            self.assertIn(n, names)
+
+
 class FakeBrowser:
     """Stands in for run.Browser: no process, scripted answers."""
 
     start_fails_after = None  # fail the Nth start (1-based)
+    webcompat_active = True  # the site-fix add-on's isActive
+    webcompat_switch = True  # extensions.webcompat.enable_interventions
 
     def __init__(self, exe, work):
         self.starts = 0
@@ -207,8 +242,11 @@ class FakeBrowser:
         if script is run.READ_PREFS:
             return {
                 "app": {"name": "Fake", "version": "1", "buildID": "1", "os": "Linux"},
-                "prefs": [{"name": n, "value": False, "locked": True, "exists": True} for n in args[0]],
+                "prefs": [{"name": n, "value": self.webcompat_switch if n == run.WEBCOMPAT_SWITCH else False,
+                           "locked": True, "exists": True} for n in args[0]],
             }
+        if script is run.READ_WEBCOMPAT:
+            return {"installed": True, "active": self.webcompat_active, "version": "161.1.0"}
         if script is run.PAGE_STATE:
             return {"readyState": "complete", "url": self.url, "title": "t", "status": 200}
         return {"messages": [["content javascript", "e1"], ["content javascript", "e2"]], "capped": False}
@@ -221,11 +259,13 @@ class FakeBrowser:
 
 
 class RunWithFakeBrowser(unittest.TestCase):
-    def go(self, sites, fails_after=None):
+    def go(self, sites, fails_after=None, webcompat_active=True, webcompat_switch=True):
         self.tmp = tempfile.TemporaryDirectory()
         d = Path(self.tmp.name)
         (d / "sites.json").write_text(json.dumps({"sites": sites}))
         FakeBrowser.start_fails_after = fails_after
+        FakeBrowser.webcompat_active = webcompat_active
+        FakeBrowser.webcompat_switch = webcompat_switch
         real, run.Browser = run.Browser, FakeBrowser
         try:
             args = run.argparse.Namespace(
@@ -257,6 +297,25 @@ class RunWithFakeBrowser(unittest.TestCase):
         a = results["sites"][0]
         self.assertEqual((a["console_errors"], a["console_report_only"]), (2, 0))
         self.assertEqual(a["console_by_category"], {"content javascript": 2})
+
+    def test_site_fixes_live(self):
+        code, results, report = self.go([{"name": "A", "url": "https://a.example/"}])
+        self.assertEqual(code, 0)
+        self.assertTrue(results["webcompat"]["ok"])
+        self.assertIn("Mozilla's site fixes are live.", report)
+
+    def test_site_fixes_addon_inactive_exits_3(self):
+        code, results, report = self.go([{"name": "A", "url": "https://a.example/"}], webcompat_active=False)
+        self.assertEqual(code, 3)
+        self.assertEqual([s["name"] for s in results["sites"]], ["A"])  # sites still visited
+        self.assertIn("installed but not active", report)
+        self.assertIn("**NOT live**", report)
+
+    def test_site_fixes_switch_off_exits_3(self):
+        code, results, report = self.go([{"name": "A", "url": "https://a.example/"}], webcompat_switch=False)
+        self.assertEqual(code, 3)
+        self.assertFalse(results["webcompat"]["switch_on"])
+        self.assertIn("is off", report)
 
     def test_restart_fails(self):
         code, results, report = self.go(

@@ -17,11 +17,17 @@ It also reads back, in the browser's chrome context, every lockPref line of
 glyph.cfg (--cfg, default settings/glyph.cfg) plus a few policy-managed Firefox Suggest prefs, once
 after startup and again after the last site, and reports value and lock.
 
+Once after startup it checks that Mozilla's site fixes are live: the built-in
+add-on webcompat@mozilla.org is active and its interventions switch is on
+(docs/site-interventions.md, section 6, step 1). If not, the run still visits
+every site, and then exits 3.
+
 Writes to DIR (default compat-results/): results.json, report.md and
 screenshots/<site>.png. A site that fails is reported, not fatal.
 
 Exit codes: 0 the run finished (whatever the sites did); 1 the harness broke
-or the browser died and could not be restarted; 2 the browser did not start.
+or the browser died and could not be restarted; 2 the browser did not start;
+3 the run finished but Mozilla's site fixes are not live.
 """
 
 import argparse
@@ -66,6 +72,19 @@ EXTRA_PREFS = [
     "browser.urlbar.suggest.quicksuggest.sponsored",
     "browser.urlbar.quicksuggest.online.enabled",
 ]
+# Mozilla's site fixes (docs/site-interventions.md). The add-on's id is in
+# browser/extensions/webcompat/manifest.json:8; its interventions switch is
+# extensions.webcompat.enable_interventions (modules/libpref/init/all.js:4220,
+# read at lib/interventions.js:9); granularOverrides (all.js:800) is where
+# Glyph's own per-site fixes go; remoteOverrides.enabled
+# (StaticPrefList.yaml:18684) lets Mozilla's remote overrides apply.
+WEBCOMPAT_ID = "webcompat@mozilla.org"
+WEBCOMPAT_SWITCH = "extensions.webcompat.enable_interventions"
+WEBCOMPAT_PREFS = [
+    WEBCOMPAT_SWITCH,
+    "privacy.fingerprintingProtection.granularOverrides",
+    "privacy.fingerprintingProtection.remoteOverrides.enabled",
+]
 # Called out first in the report: docs/DEFAULTS.md notes its lock is not yet
 # confirmed in a running build.
 FOCUS_PREF = "browser.urlbar.quicksuggest.enabled"
@@ -94,6 +113,22 @@ return {
   app: {name: Services.appinfo.name, version: Services.appinfo.version,
         buildID: Services.appinfo.appBuildID, os: Services.appinfo.OS},
 };
+"""
+
+# The site-fix add-on's state. Returns a promise, which Marionette awaits, as
+# READ_EXTENSION in scripts/check-package.py does.
+READ_WEBCOMPAT = """
+const [id] = arguments;
+return (async () => {
+  const { AddonManager } = ChromeUtils.importESModule(
+    "resource://gre/modules/AddonManager.sys.mjs");
+  const addon = await AddonManager.getAddonByID(id);
+  return {
+    installed: !!addon,
+    active: addon ? addon.isActive : false,
+    version: addon ? addon.version : null,
+  };
+})();
 """
 
 # Console errors from web content logged at or after a time (ms since epoch).
@@ -346,9 +381,24 @@ def locked_prefs(cfg=CFG):
 
 def read_settings(browser, wanted):
     names = [n for n, _ in wanted]
-    names += [n for n in [FOCUS_PREF] + EXTRA_PREFS if n not in names]
+    names += [n for n in [FOCUS_PREF] + EXTRA_PREFS + WEBCOMPAT_PREFS if n not in names]
     got = browser.script("chrome", READ_PREFS, [names])
     return got["app"], got["prefs"]
+
+
+def judge_webcompat(addon, prefs):
+    """Whether Mozilla's site fixes are live: the add-on is active and its
+    interventions switch is on. prefs is a READ_PREFS reading."""
+    switch = next((p for p in prefs or [] if p["name"] == WEBCOMPAT_SWITCH), None)
+    switch_on = bool(switch and switch["exists"] and switch["value"] is True)
+    addon = addon or {}
+    return {
+        "installed": bool(addon.get("installed")),
+        "active": bool(addon.get("active")),
+        "version": addon.get("version"),
+        "switch_on": switch_on,
+        "ok": bool(addon.get("active")) and switch_on,
+    }
 
 
 def judge_prefs(wanted, start, end):
@@ -451,6 +501,17 @@ def render_report(results):
         "overflow the buffer."
     )
 
+    wc = results.get("webcompat")
+    if wc is not None:
+        lines += ["", "### Mozilla's site fixes", ""]
+        state = "active" if wc["active"] else ("installed but not active" if wc["installed"] else "not installed")
+        switch = "on" if wc["switch_on"] else "off"
+        verdict = "live" if wc["ok"] else "**NOT live**"
+        lines.append(
+            f"`{WEBCOMPAT_ID}` {cell(wc['version']) or ''} is {state}; "
+            f"`{WEBCOMPAT_SWITCH}` is {switch}. Mozilla's site fixes are {verdict}."
+        )
+
     prefs = results.get("prefs") or []
     if prefs:
         lines += ["", "### Locked settings, read back from the running build", ""]
@@ -520,6 +581,7 @@ def run(args):
         "browser": None,
         "sites": [],
         "prefs": [],
+        "webcompat": None,
         "harness_error": None,
     }
     work = Path(tempfile.mkdtemp(prefix="glyph-compat-"))
@@ -534,6 +596,8 @@ def run(args):
         try:
             browser.start()
             results["browser"], start_prefs = read_settings(browser, wanted)
+            addon = browser.script("chrome", READ_WEBCOMPAT, [WEBCOMPAT_ID])
+            results["webcompat"] = judge_webcompat(addon, start_prefs)
         except (BrowserDied, RuntimeError) as e:
             results["harness_error"] = f"the browser did not start: {e}"
             print(browser.log_tail(), file=sys.stderr)
@@ -571,6 +635,8 @@ def run(args):
             try:
                 _, end_prefs = read_settings(browser, wanted)
                 results["prefs"] = judge_prefs(wanted, start_prefs, end_prefs)
+                if not results["webcompat"]["ok"]:
+                    code = 3
             except (BrowserDied, RuntimeError) as e:
                 results["prefs"] = judge_prefs(wanted, start_prefs, None)
                 results["harness_error"] = f"reading settings after the run: {e}"
