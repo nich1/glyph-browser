@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour and the cyan accents chosen on 2026-12-07. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour, the cyan accents and the Windows install location chosen on 2026-12-07. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -23,6 +23,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
   - Feed: a separate `glyph-updates` repository on GitHub Pages (`nich1.github.io/glyph-updates`). Moving it later takes a release that points to the new address.
   - Channels: release and nightly, each with its own update channel, so nightly installs update daily and beta installs get releases only.
   - Windows installs per user (in the user's own folder, as Chrome does), so updates install without an administrator prompt.
+  - The installer offers no Program Files choice. An install there is possible only with the installer's `/InstallDirectoryPath` option, because without Mozilla's maintenance service (which needs code signing) every update there asks for administrator permission. Revisit once builds are signed.
   - Complete updates only, no partial ones. Checked every 6 hours, downloaded in the background, installed on the next restart.
   - Linux updates itself only in the plain tarball; other Linux formats, if any, update through their own channel.
   - Each build's update carries its own build number, so an older update with the same version cannot be offered again (fixed before the first signed release).
