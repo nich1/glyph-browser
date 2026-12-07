@@ -461,6 +461,14 @@ check_patch_issues() {
   run_selftest scripts/patch-issues.py
 }
 
+# scripts/release/feed.py, which writes the update feed's update.xml files,
+# still writes exactly the attributes Firefox's update client reads, for
+# every target of both channels, keeps macOS empty, and refuses each kind of
+# bad input.
+check_feed() {
+  run_selftest scripts/release/feed.py
+}
+
 # Checks are not numbered (see the top of this file): pull requests that each
 # added "check 16" conflicted with one another. A comment that opens with a
 # number, or a document under docs/, .claude/ or AGENTS.md that cites
@@ -478,7 +486,7 @@ check_unnumbered() {
   fi
 }
 
-# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench and check_patch_issues do.
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_patch_issues and check_feed do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -511,6 +519,7 @@ check_winversion
 check_winicon
 check_bench
 check_patch_issues
+check_feed
 check_unnumbered
 check_private_keys
 

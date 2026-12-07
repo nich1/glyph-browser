@@ -93,7 +93,7 @@ A minimal response that offers a complete MAR:
           detailsURL="https://github.com/nich1/glyph-browser/releases/tag/v0.0.2">
     <patch type="complete"
            URL="https://github.com/nich1/glyph-browser/releases/download/v0.0.2/glyph-0.0.2.linux-x86_64.complete.mar"
-           size="83886080" hashFunction="sha512" hashValue="..."/>
+           size="83886080"/>
   </update>
 </updates>
 ```
@@ -104,7 +104,7 @@ How the client reads it:
 
 - **`<update>` attributes** (`UpdateService.sys.mjs:2400-2450`): `appVersion`, `buildID`, `displayVersion`, `platformVersion`, `type` (`minor` or `major`; `major` only changes the prompt), `detailsURL`, `promptWaitTime`, `unsupported`. Any other attribute, such as `actions` or `openURL`, is kept as a property and drives post-update pages. Glyph shouldn't set those.
 - **`<patch>` attributes** (`UpdateService.sys.mjs:2140-2185`): `type` (`complete` or `partial`), `URL`, and `size`, which must be non-zero. One `<update>` may carry one complete patch and one partial patch.
-- **`hashFunction` and `hashValue` are not checked by the client in 161.0.1.** The string `hash` doesn't appear in `UpdateService.sys.mjs`. Balrog and Zen still send them, and Glyph should too because they cost nothing. But integrity rests on the MAR signature, not on these attributes.
+- **`hashFunction` and `hashValue` are not read by the client in 161.0.1.** The string `hash` doesn't appear in `UpdateService.sys.mjs`; an attribute the parser doesn't know goes into a property bag (`UpdateService.sys.mjs:2182-2186`), and nothing reads those two back. Balrog and Zen still send them; Glyph's feed doesn't, because every attribute it writes is one the client reads (`scripts/release/feed.py`). Integrity rests on the MAR signature.
 - **Which update is chosen** (`#selectUpdate`, `UpdateService.sys.mjs:3793-`): the client skips any update where `updateIsAtLeastAsOldAs(update, currentVersion, currentBuildID)` is true (`UpdateService.sys.mjs:1954-1964`). That means its `appVersion` is lower than the running version, or equal with the same `buildID`. It then picks the newest remaining `minor` or `major` update. Because of this, one static file that always names the latest build serves every client correctly. Clients on the latest build see an update that isn't newer and ignore it.
 - A test feed can serve the same build over and over by advertising a buildID in the far future. That is what `./mach update serve` does (`tools/update-programs/mach_commands.py:152-`, default buildID `22221010555555`).
 
@@ -238,7 +238,7 @@ signmar -d nssdb -n glyph-mar-1 -s unsigned.mar signed.mar
 
 **With the Python `mar` tool** ([mozilla-releng/build-mar](https://github.com/mozilla-releng/build-mar), which `MarFiles.md` recommends for manual MAR work). `mar -c out.mar -k key.pem -H <channel> -V <version> <files>` creates and signs a MAR in one step. A 4096-bit key selects SHA-384 and a 2048-bit key selects SHA-1 ([`src/mardor/cli.py`](https://github.com/mozilla-releng/build-mar/blob/master/src/mardor/cli.py), `get_key_from_cmdline`); only the 4096-bit form is accepted by the updater. It can also print a hash for external signing and inject the signature (`--hash sha384`, `--add-signature`), which would let an offline machine or a hardware key sign without the private key ever reaching CI. Not tested yet; S3 should try it as an alternative.
 
-Signing changes the file's size and SHA-512, so write `update.xml` **after** signing. Zen's `update_manifests` step fixes them up after signing for the same reason.
+Signing changes the file's size, so write `update.xml` **after** signing. Zen's `update_manifests` step fixes them up after signing for the same reason.
 
 ### 2.5 Verifying
 
@@ -339,7 +339,7 @@ The MAR is too large for a Pages repository, which has a 100 MB per-file limit, 
 1. Build every platform. Run `./mach repackage mar` per platform.
 2. A separate signing job, the only one holding the key, signs every MAR and verifies it with `signmar -v`.
 3. Upload the MARs to the GitHub release.
-4. Generate `update.xml` per target from each build's `application.ini` (`BuildID`, `Version`), the signed MAR's size and SHA-512, and the release URL.
+4. Generate `update.xml` per target from each build's `application.ini` (`BuildID`, `Version`), the signed MAR's size, and the release URL.
 5. Commit the `update.xml` files to the Pages repository **last**, after the MAR URLs resolve. Clients never see a feed pointing at a missing file.
 6. Rollback: you can't roll back to an older build (clients ignore older versions, and the updater refuses a downgrade). Fix forward with a new, higher version. To stop a bad release spreading, replace the feed with an empty `<updates></updates>`.
 
@@ -392,7 +392,7 @@ Versioning for the test: build 0.0.1 with `browser/config/version.txt` set to `0
 | 3 | Build and package 0.0.2, as above. | Its `application.ini` shows `Version=0.0.2` and a later `BuildID`. |
 | 4 | Make the MAR: `./mach repackage mar --input <0.0.2 tarball> --mar <objdir>/dist/host/bin/mar --arch x86_64 --mar-channel-id glyph-release --output glyph-0.0.2.linux-x86_64.complete.mar`. | `mar -T` lists files and the product info `glyph-release` / `0.0.2`, with 0 signatures. |
 | 5 | Sign with `signmar` (section 2.4). Also try the Python tool's hash-and-inject path. | `signmar -v` exits 0 (which also means algorithm 2). `mar -T` shows exactly 1 signature. |
-| 6 | Write `feed/update/release/Linux_x86_64-gcc3/update.xml` (section 1.3) using 0.0.2's `BuildID` and the **signed** MAR's size and SHA-512. Put the MAR under `feed/`. | `xmllint --noout` passes. The size equals `stat -c %s` of the signed MAR. |
+| 6 | Write `feed/update/release/Linux_x86_64-gcc3/update.xml` (section 1.3) using 0.0.2's `BuildID` and the **signed** MAR's size. Put the MAR under `feed/`. | `xmllint --noout` passes. The size equals `stat -c %s` of the signed MAR. |
 | 7 | Serve it: `python3 -m http.server 8000 --directory feed`. | `curl -sI http://127.0.0.1:8000/update/release/Linux_x86_64-gcc3/update.xml` returns 200. The MAR returns 200 with the right `Content-Length`. |
 | 8 | Install 0.0.1: extract the tarball into a user-writable folder, `~/s3/glyph`. Add `distribution/policies.json` with `{"policies": {"AppUpdateURL": "http://127.0.0.1:8000/update/release/%BUILD_TARGET%/update.xml"}}` (`SettingUpAnUpdateServer.md`). Start it with a fresh profile (`-profile ~/s3/p1`) and `app.update.log=true`. | `about:policies` shows `AppUpdateURL`. The About dialog shows 0.0.1. |
 | 9 | Check for updates from the About dialog. | The Browser Console logs `getUpdateURL - update URL:` with `Linux_x86_64-gcc3` and `force=1`. The server log shows `GET .../update.xml`, then `GET` for the MAR. The dialog offers "Restart to update". `update.status` in the update directory (find it with the command in `SettingUpAnUpdateServer.md`) reads `applied`. |

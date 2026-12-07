@@ -230,11 +230,16 @@ The owner can edit the notes afterwards; nothing reads them back.
 Runs in environment `feed`, after `publish`. It:
 
 1. generates one `update.xml` per target with `scripts/release/feed.py`,
-   from each build's `application.ini` (`BuildID`, `Version`), the signed
-   MAR's size and SHA-512, and its release URL (spikes/updater.md, sections
-   1.3 and 4.3). `appVersion` and `platformVersion` are Firefox's version;
-   `displayVersion` is Glyph's (`0.1.0 Beta 2`); `detailsURL` is the release
-   page. No `actions` or `openURL` (spikes/updater.md, section 3.4);
+   from each build's `application.ini` (`BuildID`, `Version`, and
+   `[Gecko] MaxVersion`), the signed MAR's size, and the release's tag
+   (spikes/updater.md, sections 1.3 and 4.3). `appVersion` and
+   `platformVersion` are Firefox's version; `displayVersion` is Glyph's, in
+   the format of DECISIONS.md, Versions (`0.1.1-161.0.1`, so the tag is
+   `v0.1.1-161.0.1`); `detailsURL` is the release page. The script writes only
+   attributes Firefox's client reads, each cited in its header: no
+   `hashFunction` or `hashValue` (nothing reads them), no `actions` or
+   `openURL` (spikes/updater.md, section 3.4). It refuses to offer a macOS
+   update while decision 3 keeps that feed empty;
 2. checks every MAR URL in those files resolves to a file of the stated size
    (`curl -sIL`), so the feed never points at a missing file;
 3. clones `nich1/glyph-updates` with the deploy key, replaces
