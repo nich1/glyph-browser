@@ -98,6 +98,16 @@ zizmor) catch some of these; the rest only you can check.
   `scripts/apply.sh` does.
   Test with `docker run --rm -v "$PWD:/w" bash:3.2 bash /w/<script>` if you
   can.
+- **Say what the build does, not what was decided.** DECISIONS.md says what
+  Glyph will do; a user-facing sentence about what Glyph does now is checked
+  against the build: `settings/`, `patches/`, `build/mozconfig`, and the
+  rows of `docs/DEFAULTS.md` that are not done yet. Anything not built yet is
+  written as planned (#46, #51).
+- **An absolute needs a search for exceptions.** Before writing "nothing",
+  "never", "no ... at all" or "every", search for the other code paths that
+  could make it false (a second check, a platform-specific path, a separate
+  permission) and name what you searched. Otherwise write what you checked,
+  not an absolute (#51, #54).
 - **Grep the docs for what you changed.** When a change settles a path, file
   name, exit code or procedure that a document already describes (a spike, a
   README, a design), `git grep` `docs/` and the READMEs for the old wording
