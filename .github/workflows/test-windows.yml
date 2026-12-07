@@ -289,6 +289,23 @@ jobs:
           EXE: ${{ steps.unpack.outputs.exe }}
         run: python tests/runtime/colour_scheme_check.py --browser "$EXE"
 
+      # The accent ends in cyan, not orange, in the browser window
+      # (patches/ui/050-toolbar-gradient-cyan.patch, 060-accent-cyan.patch),
+      # read from computed styles; a screenshot is kept as evidence.
+      - name: Accent colours
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: python tests/runtime/accent_check.py --browser "$EXE" --out accent-windows
+
+      - name: Upload accent screenshot
+        if: always() && steps.unpack.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: accent-windows
+          path: accent-windows/
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Compatibility smoke test (information only)
         if: always() && steps.unpack.outcome == 'success'
         continue-on-error: true
