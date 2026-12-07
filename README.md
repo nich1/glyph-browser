@@ -1,24 +1,92 @@
 # Glyph
 
-A browser built on Firefox. No telemetry. uBlock Origin included. Defaults that don't break the sites you use.
+Glyph is a privacy browser. It sends no telemetry, comes with uBlock Origin
+built in, and turns on Fingerprinting Protection and encrypted DNS (Quad9 by
+default). Its defaults are chosen so that mainstream sites keep working on
+first launch.
 
-Early development. Not ready for daily use yet.
+## Download
 
-## Status
+The current release is **Glyph 0.1.0 Beta, based on Firefox 161.0.1**. It is a
+beta: expect rough edges.
 
-Glyph is at its first milestone: proving that it can be built and updated on free infrastructure before any changes land. See [the plan](docs/PLAN.md) and [the decisions behind it](docs/DECISIONS.md).
+- **Windows:** download the installer from
+  [GitHub Releases](https://github.com/nich1/glyph-browser/releases/tag/v0.1.0-beta.1)
+  (tag `v0.1.0-beta.1`, with a `SHA256SUMS` file) or from
+  <https://www.nicholasrtaylor.com/downloads>.
+  The installer is not signed yet, so Windows SmartScreen warns you before it
+  runs. Click **More info**, then **Run anyway**.
+- **Linux and macOS:** no download yet. Both are planned. Contributors can
+  take a Linux build from CI ([docs/BUILDING.md](docs/BUILDING.md), "Getting a
+  build without building").
+- **Testers:** a nightly pre-release, under the `nightly` tag, is the newest
+  build of `main` that passed the Windows test, published daily from
+  7 December 2026. It is for testing, not daily use.
 
-## How it's built
+## Glyph does not use Google Safe Browsing
 
-Glyph is a set of changes applied to Firefox's release source, not a copy of Firefox. The build downloads the Firefox version pinned in [`version`](version), checks it against Mozilla's signing key, applies Glyph's changes and compiles it.
+Most browsers check the sites you visit and the files you download against
+Google's Safe Browsing lists, and show a warning page when one matches. Glyph
+turns Safe Browsing off, including its check of downloaded files, so you won't
+see those warnings.
+
+What protects you instead is uBlock Origin, which is on by default and blocks
+known malware and phishing sites with these lists:
+
+- uBlock filters: Badware risks;
+- Online Malicious URL Blocklist;
+- Phishing URL Blocklist. uBlock Origin downloads this list the first time
+  Glyph starts, so phishing protection begins once that download finishes.
+
+These lists block addresses: nothing checks a file once it has downloaded.
+Be careful with downloads from sites you don't know. If you
+would like Safe Browsing back as an option, say so in an issue: the decision
+will be revisited if users ask for it.
+
+## What Glyph connects to in the background
+
+- **Kept:** update checks to Glyph's own feed; certificate revocation data
+  (CRLite) and blocklists from Mozilla, including its site-fix lists; extension
+  update checks; uBlock Origin list updates; the captive portal check that
+  detects hotel and airport Wi-Fi sign-in pages.
+- **On:** search suggestions from DuckDuckGo, the default search engine. A
+  choice to turn them off at first run is planned.
+- **Only when needed:** the OpenH264 video codec downloads when a site first
+  needs it. Push notifications connect only after you allow a site to send
+  them. Your location comes from your operating system, and only after you
+  allow a site to use it.
+- **Off:** link prefetching and speculative connections.
+- **Removed:** telemetry, studies, crash report upload, Pocket, sponsored
+  content, Mozilla's sponsored and online address-bar suggestions, Mozilla
+  account, VPN and Relay promotions, Mozilla's system add-on updates, and the
+  uninstaller's survey.
+
+[docs/DECISIONS.md](docs/DECISIONS.md) is the full list of product decisions.
+
+## Report a problem
+
+Open an issue on [GitHub](https://github.com/nich1/glyph-browser/issues). Say
+which Glyph version you use, your operating system, and the steps that show
+the problem.
+
+## Contributing
+
+Glyph is a set of changes applied to an upstream release source, not a copy of
+it. The build downloads the release pinned in [`version`](version), checks it
+against Mozilla's signing key, applies Glyph's changes and compiles it.
 
 ```sh
-scripts/fetch.sh   # download and verify the Firefox source into firefox-src/
+scripts/fetch.sh   # download and verify the source into firefox-src/
 scripts/apply.sh   # apply patches/ and install settings/ into firefox-src/
+scripts/check.sh   # the checks CI runs on every pull request
 ```
 
-Building needs about 40 GB of free disk and a couple of hours. Linux is the supported build host for now. [docs/BUILDING.md](docs/BUILDING.md) has the full steps, how CI builds, and how to download a CI build instead.
+Building needs about 40 GB of free disk; Linux is the build host.
+[docs/BUILDING.md](docs/BUILDING.md) has the full steps, measured build times
+and how CI builds. Start with [AGENTS.md](AGENTS.md) for how the repository is
+organised and its rules, and [docs/PLAN.md](docs/PLAN.md) for what comes next.
 
 ## Licence
 
-[MPL 2.0](LICENSE), the same as Firefox. The licence doesn't cover the Glyph name or logo. Firefox is a trademark of the Mozilla Foundation; Glyph is not affiliated with Mozilla.
+[MPL 2.0](LICENSE). The licence doesn't cover the Glyph name or logo. Glyph is
+not affiliated with Mozilla.
