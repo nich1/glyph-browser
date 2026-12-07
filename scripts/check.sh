@@ -420,7 +420,14 @@ check_winicon() {
   run_selftest scripts/winicon.py
 }
 
-# Runs SCRIPT's selftest, as checks 13 and 14 do.
+# 15. scripts/bench/bench.py, the Windows benchmark, still computes its
+#     statistics and summary table, serves only files inside Speedometer's
+#     folder, injects its result hook, and finds a browser's process tree.
+check_bench() {
+  run_selftest scripts/bench/bench.py
+}
+
+# Runs SCRIPT's selftest, as checks 13 to 15 do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -451,6 +458,7 @@ check_ledger
 check_try_checks
 check_winversion
 check_winicon
+check_bench
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"
