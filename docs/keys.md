@@ -19,9 +19,14 @@ Glyph key, so no channel can fall back to a Mozilla key.
 
 Offline copies exist **only in the owner's Vaultwarden**. No private key, PKCS#12
 bundle or NSS database is ever committed: `scripts/check.sh` (check 15,
-`scripts/key-guard.py`) fails if one is. No AI agent ever reads them:
-`.claude/settings.json` denies Claude Code reading or editing key files and
-running `bw get`, `bw list` or `gh secret`.
+`scripts/key-guard.py`) fails if one is. AI agents must never read them, and
+three things stand in the way. The real guard is that private keys only ever
+exist in the owner's terminal session and in Vaultwarden: the script refuses
+to run without a terminal. On top of that, `.claude/settings.json` denies
+Claude Code's own file tools on key files, and the commands `bw get`,
+`bw list` and `gh secret`. Those deny rules do not stop every path (a script
+or a recursive `grep` run through the shell can still read a file), so they
+are a backstop, not the guarantee.
 
 Fingerprints (SHA-256 of each certificate): not yet made.
 

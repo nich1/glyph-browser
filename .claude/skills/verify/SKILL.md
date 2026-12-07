@@ -98,6 +98,10 @@ zizmor) catch some of these; the rest only you can check.
   `scripts/apply.sh` does.
   Test with `docker run --rm -v "$PWD:/w" bash:3.2 bash /w/<script>` if you
   can.
+- **Grep the docs for what you changed.** When a change settles a path, file
+  name, exit code or procedure that a document already describes (a spike, a
+  README, a design), `git grep` `docs/` and the READMEs for the old wording
+  and update every hit in the same pull request (#33, #50, #55).
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.
