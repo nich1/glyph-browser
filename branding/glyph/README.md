@@ -71,7 +71,7 @@ The Windows tile colours are in `firefox.VisualElementsManifest.xml` and
 | Remoting name (`MOZ_APP_REMOTINGNAME`) | `glyph` | `build/mozconfig` |
 | Executable and package (`MOZ_APP_NAME`) | `glyph`: `glyph.exe`, `glyph-*.tar.xz`, `glyph-*.win64.zip`, `glyph-*.win64.installer.exe` | `build/mozconfig` |
 | Windows app manifest | `glyph.exe.manifest`, Firefox's with the names changed | `scripts/apply.sh` |
-| Windows installer: folder, Start menu, Settings > Apps, publisher | Glyph (`C:\Program Files\Glyph`) | `branding.nsi`, `patches/branding/040-installer-names-glyph.patch` |
+| Windows installer: folder, Start menu, Settings > Apps, publisher | Glyph (`%LOCALAPPDATA%\Programs\Glyph`, per user: `patches/updater/020-windows-per-user-install.patch`) | `branding.nsi`, `patches/branding/040-installer-names-glyph.patch` |
 | Windows registry keys of the installer and browser | `Software\Glyph\Glyph` (launcher, installer prefs), `Software\Mozilla\Glyph` (taskbar IDs) | `patches/branding/060-registry-keys-glyph.patch` |
 | Name in the user agent (`MOZ_APP_UA_NAME`) | Firefox | `patches/branding/020-ua-name-firefox.patch` |
 

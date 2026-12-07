@@ -531,7 +531,7 @@ def run_check(pkg_path, binary):
         # started as Contents/Resources/../MacOS/firefox it printed "Couldn't
         # load XPCOM" and exited (runs 47552448997 and 47579532707).
         exe = bundle_dirs(install)[-1] / binary
-        if not exe.exists() and (install / (binary + ".exe")).exists():
+        if not exe.is_file() and (install / (binary + ".exe")).is_file():
             exe = install / (binary + ".exe")
         profile = work / "profile"
         profile.mkdir()

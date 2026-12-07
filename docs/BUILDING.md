@@ -22,8 +22,31 @@ and other pings off); the header of `scripts/apply.sh` lists everything else
 it does, such as the branding, the extensions and the Windows app manifest.
 
 `build/mozconfig` in brief: release, optimised, no debug build, **no debug
-symbols**, no tests, no crash reporter, no updater, sccache as the compiler
-cache, object directory `obj-glyph`.
+symbols**, no tests, no crash reporter, sccache as the compiler cache, object
+directory `obj-glyph`. No updater, until the owner commits Glyph's update
+certificates to `keys/update/`: see "The updater gate" below.
+
+## The updater gate
+
+Firefox's updater is built only when `keys/update/` holds Glyph's two public
+certificates, under the names of Firefox's six updater certificates
+(`release_primary.der`, `release_secondary.der` and so on;
+`keys/update/README.md`).
+`scripts/apply.sh` runs `scripts/updater.sh`, which logs the decision
+(`Updater: OFF, because keys/update/ has no Glyph certificates` or
+`Updater: ON` with both certificates' SHA-256 fingerprints), copies the
+six over Firefox's, and writes it to
+`firefox-src/.glyph-updater`, which `build/mozconfig` reads. With the gate
+open the build has `--enable-updater`, Firefox's release update channel and
+the MAR channel ID `glyph-release` (or `glyph-nightly` with
+`GLYPH_UPDATE_CHANNEL=nightly`); Windows also has
+`--disable-maintenance-service` and `--disable-update-agent`
+(`build/mozconfig.win64`). Some of the six without the others, slots that
+disagree, or a
+certificate that is not RSA-4096 in DER form, stops `apply.sh` before it
+touches the tree. `bash scripts/updater.sh state` prints which way the gate
+stands; `scripts/check.sh` runs its selftest. docs/DEFAULTS.md, "Security:
+Updates", lists the options, patches and preferences.
 
 ## Building locally on Linux
 
@@ -87,7 +110,7 @@ own artifact:
 | Artifact | File | What it is |
 |---|---|---|
 | `glyph-windows-x64` | `glyph-<version>.en-US.win64.zip` | The browser in a `glyph/` folder; run `glyph\glyph.exe` from anywhere |
-| `glyph-windows-x64-installer` | `glyph-<version>.en-US.win64.installer.exe` | The full installer: installs into `C:\Program Files\Glyph` with a Start menu entry and an uninstaller (Settings > Apps). `/S` installs silently. Unsigned: code signing is not set up yet |
+| `glyph-windows-x64-installer` | `glyph-<version>.en-US.win64.installer.exe` | The full installer: installs for the current user into `%LOCALAPPDATA%\Programs\Glyph`, with no administrator prompt (`patches/updater/020-windows-per-user-install.patch`), with a Start menu entry and an uninstaller (Settings > Apps). An earlier install in Program Files is updated in place, after a prompt. `/S` installs silently. Unsigned: code signing is not set up yet |
 | `glyph-windows-x64-settings` | `settings/`, `extensions/extensions.json` | The settings the build was made from, which `test-windows.yml` compares the package with |
 
 The installer comes from the same `./mach package`: on a Windows target it
@@ -169,6 +192,23 @@ time. It restores the toolchain cache on Linux but never saves it, and
 downloads the source each time: caching the 820 MB tarball would crowd the
 compiler cache out of the repository's 10 GB allowance to save about 45 s.
 
+**Updater proof.** `.github/workflows/updater-proof.yml` runs on pull
+requests that touch the updater's files (`build/mozconfig`, `keys/update/`,
+`patches/updater/`, `scripts/apply.sh`, `scripts/updater.sh`, its own
+scripts, `version`) and by hand. It makes three throwaway RSA-4096 TEST keys
+on the runner, opens the gate with two of them, builds and packages Linux x64
+(restoring the caches, never saving them), then runs
+`scripts/ci/updater-proof.sh`: it checks configure's record
+(`scripts/ci/check-updater-config.py`), the certificates compiled into the
+updater, `update-settings.ini` and the update URL; makes complete MARs with
+`./mach repackage mar`, signs them with `signmar`, and has the built updater
+apply each to a fresh copy of the package. Signed with the primary or the
+recovery key, the update installs; unsigned, signed with the unrelated key,
+stamped with Mozilla's channel, an older version, or Mozilla's own 161.0.1
+MAR, it is refused (`update.status` `failed: 19`, `22` or `23`) and the
+install is unchanged. A second job configures the Windows cross build with
+the gate open. The TEST private keys never leave the runner.
+
 **Windows at runtime.** The Windows build is cross-compiled, so its own job
 can only inspect the zip. `.github/workflows/test-windows.yml` runs after each
 successful Windows build of `main`, or by hand with the run id of any Windows
@@ -179,8 +219,9 @@ test-windows.yml --ref <branch> -f run-id=<id>`; never a fork's): on a
 checks that the profile is made in `%APPDATA%\Glyph\Glyph` and nothing in
 `%APPDATA%\Mozilla\Firefox`. It then runs the installer from
 `glyph-windows-x64-installer` silently (`/S`), checks the install folder,
-uninstall entry and Start menu shortcut, and runs the same check on the
-installed copy. Last, the compatibility smoke test, for information only.
+uninstall entry (under HKLM or HKCU) and Start menu shortcut, that it
+installed into `%LOCALAPPDATA%\Programs\Glyph` and not Program Files, and runs the same
+check on the installed copy. Last, the compatibility smoke test, for information only.
 
 **Artifact:** `glyph-linux-x64`, the `glyph-*.tar.*` from `obj-glyph/dist/`,
 kept 7 days.
@@ -206,7 +247,7 @@ cd glyph-build && tar -xf glyph-*.tar.* && ./glyph/glyph
 Artifacts expire after 7 days; if the latest green run is older, there is
 nothing to download. Check which commit the run built: a run from before
 `scripts/apply.sh` existed is stock Firefox without Glyph's settings. Builds
-are unsigned and have no updater.
+are unsigned and have no updater (see "The updater gate").
 
 ## CI constraints
 

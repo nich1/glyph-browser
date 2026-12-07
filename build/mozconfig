@@ -29,9 +29,46 @@ ac_add_options --disable-debug
 # with them, free runners lost contact during the libxul link.
 # Crash reports aren't symbolicated yet, so nothing uses them.
 ac_add_options --disable-debug-symbols
+# Speed: thin link-time optimization of the C++ code
+# (build/moz.configure/lto-pgo.configure:255-258). Not "cross", the Rust and C++
+# LTO Mozilla's release builds use: it needs rustc and clang on the same LLVM,
+# and the bootstrapped clang is older than rustc 1.100's LLVM 23, so the
+# libxul link failed with "Not an int attribute" (run 47724731318). Measured
+# with .github/workflows/bench.yml against the build without it.
+ac_add_options --enable-lto=thin
 ac_add_options --disable-tests
 ac_add_options --disable-crashreporter
-ac_add_options --disable-updater
+
+# The updater: on only when scripts/apply.sh found Glyph's two certificates in
+# keys/update/ and copied them into the updater (scripts/updater.sh). Its
+# decision is in firefox-src/.glyph-updater; without that file, or with
+# updater=off, there is no updater, as before the certificates existed.
+# - Firefox's release channel, also for nightlies, so both get release
+#   defaults (modules/libpref/init/all.js, `#if MOZ_UPDATE_CHANNEL != release`).
+#   A nightly differs only in app.update.channel, its feed (scripts/updater.sh).
+# - The MAR channel ID: the updater applies only MARs stamped glyph-<channel>
+#   (build/moz.configure/update-programs.configure:146-160,
+#   toolkit/mozapps/update/updater/archivereader.cpp:119-149). It is a second
+#   barrier after the signature: the updater checks the signature first and the
+#   channel ID only then (toolkit/mozapps/update/updater/updater.cpp:3420-3429),
+#   so a genuine Mozilla MAR fails on its signature (error 19), and a MAR signed
+#   with Glyph's key for the other channel fails on the channel ID (error 22).
+# The Windows-only options are in build/mozconfig.win64.
+glyph_updater=off
+glyph_channel=
+if [ -f "$topsrcdir/.glyph-updater" ]; then
+  glyph_updater="$(sed -n 's/^updater=//p' "$topsrcdir/.glyph-updater")"
+  glyph_channel="$(sed -n 's/^channel=//p' "$topsrcdir/.glyph-updater")"
+fi
+if [ "$glyph_updater" = on ]; then
+  ac_add_options --enable-updater
+  ac_add_options --enable-update-channel=release
+  export MAR_CHANNEL_ID="glyph-$glyph_channel"
+  export ACCEPTED_MAR_CHANNEL_IDS="glyph-$glyph_channel"
+else
+  ac_add_options --disable-updater
+fi
+unset glyph_updater glyph_channel
 
 # Privacy > Telemetry: none. Telemetry reporting defaults to on only when
 # MOZILLA_OFFICIAL is set (toolkit/moz.configure:1224-1228); an empty value
