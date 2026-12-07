@@ -56,6 +56,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **DNS:** DNS over HTTPS to a provider chosen at first run (Quad9 preselected), falling back to system DNS. The first-run screen offers Quad9, Mullvad, Cloudflare and a custom provider (chosen 2026-12-07).
   - Encrypted DNS is on from the first launch, before the choice, except on networks that signal they filter DNS (schools, workplaces, parental controls), where Glyph uses the network's DNS, as Firefox's own rollout does. The welcome screen says so, and Settings can override it (chosen 2026-12-07). How Glyph detects those networks is still to be designed.
 - **First-run screen** (chosen 2026-12-07; design in `docs/first-run.md`): Glyph's pages inside Firefox's own welcome screen. Profiles made before the screen existed see it once, on the first launch after the update.
+  - Its first question is where Glyph will mostly be used: a personal device, school or work, or a shared or family computer. Each answer presets settings (personal: encrypted DNS always; school or work: the network's DNS; shared or family: encrypted DNS except on filtering networks). The next screen shows every preset setting with a line on why it is recommended for that use, and each can be changed there or later in Settings. Detection of filtering networks stays on for anyone who skips the question (chosen 2026-12-07).
 - **Default search:** DuckDuckGo.
 
 ## Background connections
