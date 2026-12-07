@@ -427,7 +427,14 @@ check_bench() {
   run_selftest scripts/bench/bench.py
 }
 
-# Runs SCRIPT's selftest, as checks 13 to 15 do.
+# 16. scripts/patch-issues.py, which opens an issue for each patch the upstream
+#     trial says does not apply, still writes the agreed title, reuses an open
+#     issue instead of opening a duplicate, and rejects each kind of bad input.
+check_patch_issues() {
+  run_selftest scripts/patch-issues.py
+}
+
+# Runs SCRIPT's selftest, as checks 13 to 16 do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -459,6 +466,7 @@ check_try_checks
 check_winversion
 check_winicon
 check_bench
+check_patch_issues
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"
