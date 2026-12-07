@@ -420,14 +420,21 @@ check_winicon() {
   run_selftest scripts/winicon.py
 }
 
-# 15. scripts/patch-issues.py, which opens an issue for each patch the upstream
+# 15. scripts/bench/bench.py, the Windows benchmark, still computes its
+#     statistics and summary table, serves only files inside Speedometer's
+#     folder, injects its result hook, and finds a browser's process tree.
+check_bench() {
+  run_selftest scripts/bench/bench.py
+}
+
+# 16. scripts/patch-issues.py, which opens an issue for each patch the upstream
 #     trial says does not apply, still writes the agreed title, reuses an open
 #     issue instead of opening a duplicate, and rejects each kind of bad input.
 check_patch_issues() {
   run_selftest scripts/patch-issues.py
 }
 
-# Runs SCRIPT's selftest, as checks 13 to 15 do.
+# Runs SCRIPT's selftest, as checks 13 to 16 do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -458,6 +465,7 @@ check_ledger
 check_try_checks
 check_winversion
 check_winicon
+check_bench
 check_patch_issues
 
 if ((failures)); then
