@@ -59,7 +59,7 @@ def title(path, version):
 
 
 def check_version(version):
-    if not VERSION_RE.match(version or ""):
+    if not VERSION_RE.fullmatch(version or ""):
         raise TrialIssueError(f"not a Firefox release version: {version!r}")
 
 
@@ -196,7 +196,7 @@ def open_issues(report_text, version, run_url, upstream, gh, dry_run=False):
     check_version(version)
     if not run_url.startswith("https://"):
         raise TrialIssueError(f"the run URL is not an https URL: {run_url!r}")
-    if upstream and not re.match(r"^[0-9]+$", upstream):
+    if upstream and not re.fullmatch(r"[0-9]+", upstream):
         raise TrialIssueError(f"the upstream issue is not a number: {upstream!r}")
     failing = parse_report(report_text)
     if not failing:
@@ -373,6 +373,8 @@ def selftest():
         "bad version": (lambda: open_issues(GOOD, "162.0; rm -rf /", RUN, "", FakeGh()), "not a Firefox release version"),
         "empty version": (lambda: open_issues(GOOD, "", RUN, "", FakeGh()), "not a Firefox release version"),
         "bad upstream issue": (lambda: open_issues(GOOD, "162.0", RUN, "7 --label x", FakeGh()), "not a number"),
+        "version with a trailing newline": (lambda: open_issues(GOOD, "162.0\n", RUN, "", FakeGh()), "not a Firefox release version"),
+        "upstream issue with a trailing newline": (lambda: open_issues(GOOD, "162.0", RUN, "7\n", FakeGh()), "not a number"),
         "run URL not https": (lambda: open_issues(GOOD, "162.0", "javascript:x", "", FakeGh()), "not an https URL"),
         "no summary line": (lambda: parse_report(GOOD.replace("**FAIL**: of", "FAIL: of")), "summary line"),
         "no Patches section": (lambda: parse_report(GOOD.replace("## Patches", "## Patch list")), "'## Patches'"),
