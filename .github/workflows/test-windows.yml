@@ -220,6 +220,13 @@ jobs:
           INSTALL: ${{ steps.unpack.outputs.install }}
         run: python scripts/check-package.py "$INSTALL" --run
 
+      # Strict mode's module turned on and off in the zip's build, with the
+      # prefs read back (tests/runtime/strict.md).
+      - name: Strict mode runtime check
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: python tests/runtime/strict_check.py --browser "$EXE"
+
       # The full installer, silent (/S), as an administrator (the runner's
       # account), so for all users into %ProgramFiles%\Glyph: InstallDir is
       # $PROGRAMFILES64\${BrandFullName} (browser/installer/windows/nsis/installer.nsi)
