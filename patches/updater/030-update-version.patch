@@ -1,0 +1,133 @@
+Give each build its own update version, so an update of the same build or
+an older one is refused (docs/DECISIONS.md, Security > Updates: "Each
+build's update carries its own build number").
+
+Before this, every Glyph build on Firefox 161.0.1 had the version 161.0.1.
+The updater refused only a MAR whose version is lower than MOZ_APP_VERSION
+(updater.cpp:3427-3428, archivereader.cpp:161-165: an equal version passes),
+and the browser skipped an offered update only when its version is lower, or
+equal with the same build ID (UpdateService.sys.mjs:1955-1964). An older
+Glyph build, properly signed, could be offered again.
+
+The update version is Firefox's version as three numbers, then Glyph's build
+number: 161.0.1.812 (scripts/updater.sh, which writes it over the
+@GLYPH_UPDATE_VERSION@ placeholder in both files; the MAR and the feed's
+appVersion carry the same). Services.appinfo.version and the user agent stay
+Firefox's (docs/DECISIONS.md, Versions).
+
+- updater.cpp: the MAR's version is compared with GLYPH_UPDATE_VERSION, not
+  MOZ_APP_VERSION. A build where the placeholder was not replaced does not
+  compile.
+- archivereader.cpp: a MAR whose version equals the updater's is refused
+  too, with the downgrade error (23).
+- UpdateService.sys.mjs: an offered update's appVersion is compared with
+  GLYPH_UPDATE_VERSION, and an equal one is never newer, whatever its build
+  ID. In a build without the updater the placeholder is empty and Firefox's
+  comparison is unchanged.
+
+diff --git a/toolkit/mozapps/update/UpdateService.sys.mjs b/toolkit/mozapps/update/UpdateService.sys.mjs
+--- a/toolkit/mozapps/update/UpdateService.sys.mjs
++++ b/toolkit/mozapps/update/UpdateService.sys.mjs
+@@ -1948,6 +1948,21 @@ function pingStateAndStatusCodes(aUpdate, aStartup, aStatus) {
+   AUSTLMY.pingStateCode(suffix, stateCode);
+ }
+ 
++// Glyph: this build's update version, Firefox's version and Glyph's build
++// number (161.0.1.812), written by Glyph's scripts/updater.sh; empty in a
++// build without the updater. Glyph's feed gives each update's appVersion in
++// the same form, so it is compared with this, not with Services.appinfo.version,
++// which stays Firefox's for extensions and websites.
++const GLYPH_UPDATE_VERSION = "@GLYPH_UPDATE_VERSION@";
++
++/**
++ * Glyph: the version an offered update is compared with: this build's update
++ * version, or Firefox's version in a build without one.
++ */
++function currentUpdateVersion() {
++  return GLYPH_UPDATE_VERSION || Services.appinfo.version;
++}
++
+ /**
+  * This returns true if the passed update is the same version or older than the
+  * version and build ID values passed. Otherwise it returns false.
+@@ -1957,6 +1972,11 @@ function updateIsAtLeastAsOldAs(update, version, buildID) {
+     return false;
+   }
+   let versionComparison = Services.vc.compare(update.appVersion, version);
++  // Glyph: every build has its own update version, so an equal version is the
++  // same build, whatever its build ID: never newer.
++  if (GLYPH_UPDATE_VERSION) {
++    return versionComparison <= 0;
++  }
+   return (
+     versionComparison < 0 ||
+     (versionComparison == 0 && update.buildID == buildID)
+@@ -1970,7 +1990,7 @@ function updateIsAtLeastAsOldAs(update, version, buildID) {
+ function updateIsAtLeastAsOldAsCurrentVersion(update) {
+   return updateIsAtLeastAsOldAs(
+     update,
+-    Services.appinfo.version,
++    currentUpdateVersion(),
+     Services.appinfo.appBuildID
+   );
+ }
+@@ -3071,7 +3091,7 @@ export class UpdateService {
+       if (
+         updateIsAtLeastAsOldAs(
+           lazy.UM.internal.readyUpdate,
+-          Services.appinfo.version,
++          currentUpdateVersion(),
+           Services.appinfo.appBuildID
+         )
+       ) {
+@@ -3079,7 +3099,7 @@ export class UpdateService {
+       } else if (
+         updateIsAtLeastAsOldAs(
+           lazy.UM.internal.downloadingUpdate,
+-          Services.appinfo.version,
++          currentUpdateVersion(),
+           Services.appinfo.appBuildID
+         )
+       ) {
+diff --git a/toolkit/mozapps/update/updater/archivereader.cpp b/toolkit/mozapps/update/updater/archivereader.cpp
+--- a/toolkit/mozapps/update/updater/archivereader.cpp
++++ b/toolkit/mozapps/update/updater/archivereader.cpp
+@@ -160,7 +160,10 @@ int ArchiveReader::VerifyProductInformation(const char* MARChannelID,
+         - 12.0 being older than 12.1a1 */
+     int versionCompareResult =
+         mozilla::CompareVersions(appVersion, productInfoBlock.productVersion);
+-    if (1 == versionCompareResult) {
++    // Glyph: an equal version is refused too. Each Glyph build has its own
++    // update version (updater.cpp, GLYPH_UPDATE_VERSION), so a MAR with the
++    // installed build's version is that same build offered again.
++    if (versionCompareResult >= 0) {
+       rv = VERSION_DOWNGRADE_ERROR;
+     }
+   }
+diff --git a/toolkit/mozapps/update/updater/updater.cpp b/toolkit/mozapps/update/updater/updater.cpp
+--- a/toolkit/mozapps/update/updater/updater.cpp
++++ b/toolkit/mozapps/update/updater/updater.cpp
+@@ -3399,6 +3399,14 @@ static int PopulategMARStrings() {
+ }
+ #endif  // MOZ_VERIFY_MAR_SIGNATURE
+ 
++// Glyph: this build's update version, Firefox's version and Glyph's build
++// number (161.0.1.812). Glyph's scripts/updater.sh writes it in place of the
++// placeholder. Every Glyph build has its own, strictly increasing, so the
++// version check below refuses a MAR of this build or an older one.
++#define GLYPH_UPDATE_VERSION "@GLYPH_UPDATE_VERSION@"
++static_assert(GLYPH_UPDATE_VERSION[0] >= '0' && GLYPH_UPDATE_VERSION[0] <= '9',
++              "GLYPH_UPDATE_VERSION is not set: run Glyph's scripts/apply.sh");
++
+ static int GetUpdateFileName(NS_tchar* fileName, int maxChars) {
+   NS_tsnprintf(fileName, maxChars, NS_T("%s/update.mar"), gPatchDirPath);
+   return OK;
+@@ -3425,7 +3433,7 @@ static void UpdateThreadFunc([[maybe_unused]] void* param) {
+       rv = PopulategMARStrings();
+       if (rv == OK) {
+         rv = gArchiveReader.VerifyProductInformation(
+-            gMARStrings.MARChannelID.get(), MOZ_APP_VERSION);
++            gMARStrings.MARChannelID.get(), GLYPH_UPDATE_VERSION);
+       }
+     }
+ #endif

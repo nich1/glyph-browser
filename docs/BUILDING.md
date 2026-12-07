@@ -41,7 +41,12 @@ open the build has `--enable-updater`, Firefox's release update channel and
 the MAR channel ID `glyph-release` (or `glyph-nightly` with
 `GLYPH_UPDATE_CHANNEL=nightly`); Windows also has
 `--disable-maintenance-service` and `--disable-update-agent`
-(`build/mozconfig.win64`). Some of the six without the others, slots that
+(`build/mozconfig.win64`). The gate open, it also writes the build's update
+version, Firefox's version and the commit count (`161.0.1.812`), into the
+updater and the update service, and as `update_version=` in
+`firefox-src/.glyph-updater`, for the build's MAR (`mar -V`) and the feed's
+`appVersion`; this needs the checkout's full history, and `apply.sh` stops in a
+shallow clone (`patches/updater/030-update-version.patch`). Some of the six without the others, slots that
 disagree, or a
 certificate that is not RSA-4096 in DER form, stops `apply.sh` before it
 touches the tree. `bash scripts/updater.sh state` prints which way the gate
