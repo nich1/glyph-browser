@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour, the cyan accents and the Windows install location chosen on 2026-12-07. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour, the cyan accents, the Windows install location and the version format chosen on 2026-12-07. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -9,7 +9,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Platforms:** Windows, macOS, Linux.
 - **Build:** GitHub Actions.
 - **Name and licence:** Glyph, under MPL 2.0. No Firefox name or logo, except to say which Firefox version a release is based on.
-- **Versions:** Glyph has its own version, starting at 0.1.0 Beta, and every release names its Firefox base ("Glyph 0.1.0 Beta, based on Firefox 161.0.1"). Release tags are `v<version>-beta.<n>` while in beta. Inside the browser the version stays Firefox's (`version`), because extensions and the updater compare it.
+- **Versions:** Glyph's own number, then the Firefox version it is based on: `0.1.1-161.0.1`, tagged `v0.1.1-161.0.1` (chosen 2026-12-07; 0.1.0 Beta 1 keeps its old tag). Glyph's last number goes up by one with every release, including the automatic release for a new Firefox, because that release also carries whatever Glyph changes merged since the last one. Until 1.0, "Beta" is a label on the releases page and in the About dialog, not part of the number. Inside the browser the version stays Firefox's (`version`), because extensions and the updater compare it.
 - **Releases** (chosen 2026-12-07; design in `docs/release.md`): each release is built from scratch at its tag, not copied from a nightly, so the download matches the tagged code. Publishing a release waits for the owner's approval; nightlies publish without it. macOS gets no updates until the owner has tested a real update on a Mac.
 - **Channels:** beta releases, and a nightly: the newest build of main that passed the Windows runtime test, published daily as the `nightly` pre-release for testers (started 2026-12-07).
 
