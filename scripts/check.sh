@@ -427,7 +427,14 @@ check_bench() {
   run_selftest scripts/bench/bench.py
 }
 
-# Runs SCRIPT's selftest, as checks 13 to 15 do.
+# 16. scripts/patch-issues.py, which opens an issue for each patch the upstream
+#     trial says does not apply, still writes the agreed title, reuses an open
+#     issue instead of opening a duplicate, and rejects each kind of bad input.
+check_patch_issues() {
+  run_selftest scripts/patch-issues.py
+}
+
+# Runs SCRIPT's selftest, as checks 13 to 16 do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -444,7 +451,7 @@ run_selftest() {
   fi
 }
 
-# 16. The updater gate (scripts/updater.sh) still keeps the updater off
+# 17. The updater gate (scripts/updater.sh) still keeps the updater off
 #     without Glyph's certificates, puts both into all six slots with them,
 #     and refuses each kind of bad certificate or half-done setup. Also says
 #     which way the gate stands for this checkout.
@@ -483,6 +490,7 @@ check_try_checks
 check_winversion
 check_winicon
 check_bench
+check_patch_issues
 check_updater_gate
 
 if ((failures)); then
