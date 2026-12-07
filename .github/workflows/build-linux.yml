@@ -244,6 +244,11 @@ jobs:
           pkg="$(../scripts/ci/one-file.sh 'obj-glyph/dist/glyph-*.tar.*')"
           python3 ../scripts/check-package.py "$pkg" --run
 
+      # Strict mode's module turned on and off in the built browser, with the
+      # prefs read back (tests/runtime/strict.md).
+      - name: Strict mode runtime check
+        run: python3 tests/runtime/strict_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
       - name: Memory diagnostics
         if: failure()
         run: |
