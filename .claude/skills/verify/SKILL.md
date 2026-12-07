@@ -124,6 +124,9 @@ zizmor) catch some of these; the rest only you can check.
   setting's name. Read that function to its first `if`. For each "because",
   "so" or explaining colon in your diff, name the line; a reason you cannot
   point to is removed (#24, #33, #38, #45).
+- **A line citation points at the line that does it.** Open each `file:line`
+  you cite and check it is the line doing what your sentence says: the read,
+  not the constant's definition; the call, not the import (#20, #50).
 - **A test fails on stock Firefox.** A check that cannot fail proves nothing:
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test
