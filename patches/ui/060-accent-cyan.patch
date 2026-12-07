@@ -1,0 +1,168 @@
+End the violet accent in cyan everywhere, not orange.
+
+patches/ui/050-toolbar-gradient-cyan.patch made the toolbar gradient's right
+end cyan. The same violet-to-orange accent is drawn in other parts of the
+browser's own UI; this makes each of them end in cyan too, with the Nova
+palette's cyan at the same step as the orange it replaces, as 050 did.
+
+- Selected tab border, Firefox View button, menu separators, feature
+  callouts: all draw --tab-border-color-accent (browser/themes/shared/
+  tabbrowser/tabs.css:1089, :3240; customizableui/panelUI-shared.css:1812;
+  browser/components/asrouter/modules/FeatureCallout.sys.mjs:2392), a
+  linear-gradient from --tab-border-color-selected-leading (violet-30) to
+  --tab-border-color-selected-trailing (tab.tokens.css:115-117). The trailing
+  stop orange-30 #ff9565 becomes cyan-30 #4cc4e1 (tokens-shared.css:935,
+  :896), in the shipped tab.tokens.css and in its source,
+  tab.nova.tokens.json, so a token rebuild keeps it.
+- Sidebar tabs in an inactive window (sidebar-tab-row.css:140,
+  sidebar-opentabs.css:35) and the AI chatbot promo border
+  (genai/content/chatbot-promo.css:18): the light-scheme orange-30 end
+  becomes cyan-30. Their dark-scheme end is violet-50 and stays.
+- The text-selection callout's edge (tabbrowser/content-area.css:1024):
+  orange-30 becomes cyan-30.
+- The AI chatbot footer promo tint (genai/chat.css:252): orange-10 and
+  orange-70 become cyan-10 and cyan-70, the values 050 chose.
+- The theme previews: the default and Dark/Light theme card in about:addons
+  (toolkit/mozapps/extensions/default-theme/preview-nova.svg:22, :39, :42,
+  picked in aboutaddons-utils.mjs:749-769) and the theme picker swatch
+  (browser/themes/ThemesList.sys.mjs:81, :85) hard-code the old hex values;
+  they get the same cyan hex values.
+
+Tab group colours, container colours and the Nova "Spark" theme's own
+orange are not the accent and are unchanged.
+---
+diff --git a/browser/components/genai/chat.css b/browser/components/genai/chat.css
+index fdb3f59..16852e2 100644
+--- a/browser/components/genai/chat.css
++++ b/browser/components/genai/chat.css
+@@ -249,7 +249,7 @@ browser {
+     --promo-background: linear-gradient(
+       180deg,
+       light-dark(color-mix(in srgb, var(--color-violet-10) 20%, transparent), color-mix(in srgb, var(--color-violet-70) 20%, transparent)) 0%,
+-      light-dark(color-mix(in srgb, var(--color-orange-10) 20%, transparent), color-mix(in srgb, var(--color-orange-70) 20%, transparent)) 100%
++      light-dark(color-mix(in srgb, var(--color-cyan-10) 20%, transparent), color-mix(in srgb, var(--color-cyan-70) 20%, transparent)) 100%
+     );
+     --promo-mask:
+       linear-gradient(to right, transparent 0%, black 45%, black 55%, transparent 100%),
+diff --git a/browser/components/genai/content/chatbot-promo.css b/browser/components/genai/content/chatbot-promo.css
+index 5be0951..a9f3ce2 100644
+--- a/browser/components/genai/content/chatbot-promo.css
++++ b/browser/components/genai/content/chatbot-promo.css
+@@ -15,7 +15,7 @@
+ .promo-container {
+   /* stylelint-disable-next-line stylelint-plugin-mozilla/no-base-design-tokens */
+   background:
+-    linear-gradient(90deg, var(--color-violet-30) 50%, light-dark(var(--color-orange-30), var(--color-violet-50)) 100%) border-box,
++    linear-gradient(90deg, var(--color-violet-30) 50%, light-dark(var(--color-cyan-30), var(--color-violet-50)) 100%) border-box,
+     var(--panel-background-color) padding-box;
+   color: var(--panel-text-color);
+   border-radius: var(--promo-border-radius);
+diff --git a/browser/components/sidebar/sidebar-opentabs.css b/browser/components/sidebar/sidebar-opentabs.css
+index 7c82343..1f35743 100644
+--- a/browser/components/sidebar/sidebar-opentabs.css
++++ b/browser/components/sidebar/sidebar-opentabs.css
+@@ -32,7 +32,7 @@
+     --tab-border-color-accent: linear-gradient(
+       96deg,
+       color-mix(in srgb, var(--color-violet-30) 60%, transparent) 20.68%,
+-      color-mix(in srgb, light-dark(var(--color-orange-30), var(--color-violet-50)) 60%, transparent) 79.34%
++      color-mix(in srgb, light-dark(var(--color-cyan-30), var(--color-violet-50)) 60%, transparent) 79.34%
+     );
+   }
+ }
+diff --git a/browser/components/sidebar/sidebar-tab-row.css b/browser/components/sidebar/sidebar-tab-row.css
+index 7d4a267..8afcc79 100644
+--- a/browser/components/sidebar/sidebar-tab-row.css
++++ b/browser/components/sidebar/sidebar-tab-row.css
+@@ -137,7 +137,7 @@
+   @media -moz-pref("browser.nova.enabled") {
+     outline-color: color-mix(in srgb, var(--tab-border-color-selected) 60%, transparent);
+     --tab-border-color-selected-leading: color-mix(in srgb, var(--color-violet-30) 60%, transparent);
+-    --tab-border-color-selected-trailing: color-mix(in srgb, light-dark(var(--color-orange-30), var(--color-violet-50)) 60%, transparent);
++    --tab-border-color-selected-trailing: color-mix(in srgb, light-dark(var(--color-cyan-30), var(--color-violet-50)) 60%, transparent);
+   }
+ }
+ 
+diff --git a/browser/themes/ThemesList.sys.mjs b/browser/themes/ThemesList.sys.mjs
+index 5480890..e7c1d12 100644
+--- a/browser/themes/ThemesList.sys.mjs
++++ b/browser/themes/ThemesList.sys.mjs
+@@ -78,11 +78,11 @@ export const FIREFOX_THEMES_LIST = [
+     themePickerColors: {
+       light: {
+         type: "gradient",
+-        value: "linear-gradient(96deg, #EADDFF 39.84%, #FFDBC5 101.72%)",
++        value: "linear-gradient(96deg, #EADDFF 39.84%, #C3EEF8 101.72%)",
+       },
+       dark: {
+         type: "gradient",
+-        value: "linear-gradient(96deg, #3E315F 39.84%, #701c07 101.72%)",
++        value: "linear-gradient(96deg, #3E315F 39.84%, #034554 101.72%)",
+       },
+     },
+   },
+diff --git a/browser/themes/shared/tabbrowser/content-area.css b/browser/themes/shared/tabbrowser/content-area.css
+index ab74093..2ba2f78 100644
+--- a/browser/themes/shared/tabbrowser/content-area.css
++++ b/browser/themes/shared/tabbrowser/content-area.css
+@@ -1021,7 +1021,7 @@ split-view-footer {
+   --panel-padding: var(--selection-callout-caret-room) 0;
+   --selection-callout-edge-fill: var(--panel-background-color);
+   --selection-callout-edge-start: var(--color-violet-30);
+-  --selection-callout-edge-end: var(--color-orange-30);
++  --selection-callout-edge-end: var(--color-cyan-30);
+   --selection-callout-link-hit-size: 26px;
+ 
+   @media (forced-colors) {
+diff --git a/browser/themes/shared/tabbrowser/tab.nova.tokens.json b/browser/themes/shared/tabbrowser/tab.nova.tokens.json
+index cfc1cc7..3f24cc7 100644
+--- a/browser/themes/shared/tabbrowser/tab.nova.tokens.json
++++ b/browser/themes/shared/tabbrowser/tab.nova.tokens.json
+@@ -39,7 +39,7 @@
+         },
+         "trailing": {
+           "value": {
+-            "default": "{color.orange.30}",
++            "default": "{color.cyan.30}",
+             "forcedColors": "{tab.border.color.selected.@base}"
+           }
+         }
+diff --git a/browser/themes/shared/tabbrowser/tab.tokens.css b/browser/themes/shared/tabbrowser/tab.tokens.css
+index 04e41ef..421ba70 100644
+--- a/browser/themes/shared/tabbrowser/tab.tokens.css
++++ b/browser/themes/shared/tabbrowser/tab.tokens.css
+@@ -114,7 +114,7 @@
+       --tab-border-color-hover: transparent;
+       --tab-border-color-accent: linear-gradient(96deg, var(--tab-border-color-selected-leading) 20.68%, var(--tab-border-color-selected-trailing) 79.34%);
+       --tab-border-color-selected-leading: var(--color-violet-30);
+-      --tab-border-color-selected-trailing: var(--color-orange-30);
++      --tab-border-color-selected-trailing: var(--color-cyan-30);
+       --tab-box-shadow-selected: none;
+       --tab-container-margin-inline-pinned-expanded: 4px;
+       --tab-group-blue: light-dark(var(--color-blue-50), var(--color-blue-30));
+diff --git a/toolkit/mozapps/extensions/default-theme/preview-nova.svg b/toolkit/mozapps/extensions/default-theme/preview-nova.svg
+index 319fbf7..cabed34 100644
+--- a/toolkit/mozapps/extensions/default-theme/preview-nova.svg
++++ b/toolkit/mozapps/extensions/default-theme/preview-nova.svg
+@@ -19,7 +19,7 @@
+   <defs>
+     <linearGradient id="active-tab-stroke" x1="42.796" x2="165.407" y1="6.835" y2="64.925" gradientUnits="userSpaceOnUse">
+       <stop stop-color="#b89cff"/>
+-      <stop stop-color="#ff9565" offset=".712"/>
++      <stop stop-color="#4cc4e1" offset=".712"/>
+     </linearGradient>
+   </defs>
+   <style>
+@@ -36,10 +36,10 @@
+     background: env(--tabbar-background, light-dark(
+       linear-gradient(96deg,
+         color-mix(#EADDFF 50%, transparent) 39.84%,
+-        color-mix(#FFDBC5 50%, transparent) 101.72%),
++        color-mix(#C3EEF8 50%, transparent) 101.72%),
+       linear-gradient(96deg,
+         color-mix(#3E315F 50%, transparent) 39.84%,
+-        color-mix(#701C07 50%, transparent) 101.72%)
++        color-mix(#034554 50%, transparent) 101.72%)
+     )), light-dark(#fff, #1d1b1f);
+ 
+     --text-color: env(--text-color, light-dark(#180e30, #f2f0f8));

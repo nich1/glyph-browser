@@ -293,3 +293,18 @@ jobs:
       # (patches/fingerprinting/rfp-keep-color-scheme.patch), read in a page.
       - name: Colour scheme under resistFingerprinting
         run: python3 tests/runtime/colour_scheme_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
+      # The accent ends in cyan, not orange, in the browser window
+      # (patches/ui/050-toolbar-gradient-cyan.patch, 060-accent-cyan.patch),
+      # read from computed styles; a screenshot is kept as evidence.
+      - name: Accent colours
+        run: python3 tests/runtime/accent_check.py --browser firefox-src/obj-glyph/dist/bin/glyph --out accent-linux
+
+      - name: Upload accent screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: accent-linux
+          path: accent-linux/
+          retention-days: 14
+          if-no-files-found: ignore
