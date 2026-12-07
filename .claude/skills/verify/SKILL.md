@@ -133,6 +133,8 @@ zizmor) catch some of these; the rest only you can check.
   setting's name. Read that function to its first `if`. For each "because",
   "so" or explaining colon in your diff, name the line; a reason you cannot
   point to is removed (#24, #33, #38, #45).
+  This covers comments in workflows and scripts too, and a number carried
+  over from an older file: re-measure it or cite where it came from (#4, #51).
 - **A line citation points at the line that does it.** Open each `file:line`
   you cite and check it is the line doing what your sentence says: the read,
   not the constant's definition; the call, not the import (#20, #50).
