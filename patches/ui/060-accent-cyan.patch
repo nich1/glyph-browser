@@ -22,6 +22,16 @@ palette's cyan at the same step as the orange it replaces, as 050 did.
   orange-30 becomes cyan-30.
 - The AI chatbot footer promo tint (genai/chat.css:252): orange-10 and
   orange-70 become cyan-10 and cyan-70, the values 050 chose.
+- The "zap border" of onboarding screens and Spotlight dialogs
+  (about:welcome, and the modal messages Firefox shows in the browser
+  window, e.g. OnboardingMessageProvider.sys.mjs:502): a hard-coded copy of
+  the tab accent, linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%),
+  under browser.nova.enabled. #FF9565 becomes #4CC4E1 in the shipped
+  aboutwelcome.css:1886, :2715 and aboutwelcome.bundle.js:1991 (packaged by
+  browser/components/aboutwelcome/jar.mn:6-7), in their asrouter copies
+  (asrouter-newtab-multistage.css:1889, :2718, .bundle.js:5117) and in the
+  sources they are built from (content-src/styles/_multistage.scss:919,
+  :1758; content-src/components/MultiStageProtonScreen.jsx:844).
 - The theme previews: the default and Dark/Light theme card in about:addons
   (toolkit/mozapps/extensions/default-theme/preview-nova.svg:22, :39, :42,
   picked in aboutaddons-utils.mjs:749-769) and the theme picker swatch
@@ -31,6 +41,111 @@ palette's cyan at the same step as the orange it replaces, as 050 did.
 Tab group colours, container colours and the Nova "Spark" theme's own
 orange are not the accent and are unchanged.
 ---
+diff --git a/browser/components/aboutwelcome/content/aboutwelcome.bundle.js b/browser/components/aboutwelcome/content/aboutwelcome.bundle.js
+index d9834c8..31161d4 100644
+--- a/browser/components/aboutwelcome/content/aboutwelcome.bundle.js
++++ b/browser/components/aboutwelcome/content/aboutwelcome.bundle.js
+@@ -1988,7 +1988,7 @@ class ProtonScreen extends (react__WEBPACK_IMPORTED_MODULE_0___default().PureCom
+   }
+   getEffectiveBackground(content) {
+     if (!["split", "card-stack"].includes(content.position)) {
+-      const gradient = content.zap_border_gradient || "linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%)";
++      const gradient = content.zap_border_gradient || "linear-gradient(96deg, #B89CFF 20.68%, #4CC4E1 79.34%)";
+       const combinedBackground = content.background && content.zap_border ? `${gradient} border-box border-area, image(${content.background}) padding-box` : content.background;
+       const combinedBackgroundStatic = content.background_static && content.zap_border ? `${gradient} border-box border-area, image(${content.background_static}) padding-box` : content.background_static;
+       return this.props.animationsPaused && content.background_static ? combinedBackgroundStatic : combinedBackground;
+diff --git a/browser/components/aboutwelcome/content/aboutwelcome.css b/browser/components/aboutwelcome/content/aboutwelcome.css
+index c33d803..22e30e1 100644
+--- a/browser/components/aboutwelcome/content/aboutwelcome.css
++++ b/browser/components/aboutwelcome/content/aboutwelcome.css
+@@ -1883,7 +1883,7 @@ html {
+ }
+ @media (not (prefers-contrast)) and (-moz-pref("browser.nova.enabled")) {
+   .onboardingContainer .screen[pos=center].zap-border .main-content {
+-    background: linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
++    background: linear-gradient(96deg, #B89CFF 20.68%, #4CC4E1 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
+     border: 1px solid transparent;
+   }
+   .onboardingContainer .screen[pos=center].zap-shadow .section-main::before {
+@@ -2712,7 +2712,7 @@ html {
+ }
+ @media (not (prefers-contrast)) and (-moz-pref("browser.nova.enabled")) {
+   .onboardingContainer .screen[pos=split]:where(:not([fullscreen])).zap-border::before {
+-    background: linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
++    background: linear-gradient(96deg, #B89CFF 20.68%, #4CC4E1 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
+     border: 1px solid transparent;
+   }
+   .onboardingContainer .screen[pos=split]:where(:not([fullscreen])).zap-shadow::before {
+diff --git a/browser/components/asrouter/content-src/components/MultiStageProtonScreen.jsx b/browser/components/asrouter/content-src/components/MultiStageProtonScreen.jsx
+index 8d24355..d9a14cc 100644
+--- a/browser/components/asrouter/content-src/components/MultiStageProtonScreen.jsx
++++ b/browser/components/asrouter/content-src/components/MultiStageProtonScreen.jsx
+@@ -841,7 +841,7 @@ export class ProtonScreen extends React.PureComponent {
+     if (!["split", "card-stack"].includes(content.position)) {
+       const gradient =
+         content.zap_border_gradient ||
+-        "linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%)";
++        "linear-gradient(96deg, #B89CFF 20.68%, #4CC4E1 79.34%)";
+       const combinedBackground =
+         content.background && content.zap_border
+           ? `${gradient} border-box border-area, image(${content.background}) padding-box`
+diff --git a/browser/components/asrouter/content-src/styles/_multistage.scss b/browser/components/asrouter/content-src/styles/_multistage.scss
+index a2deb2f..3b13a07 100644
+--- a/browser/components/asrouter/content-src/styles/_multistage.scss
++++ b/browser/components/asrouter/content-src/styles/_multistage.scss
+@@ -916,7 +916,7 @@ html {
+         // Nova gradient border
+         &.zap-border {
+           .main-content {
+-            background: linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
++            background: linear-gradient(96deg, #B89CFF 20.68%, #4CC4E1 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
+             border: 1px solid transparent;
+           }
+         }
+@@ -1755,7 +1755,7 @@ html {
+           // Nova gradient border for split layout
+           &.zap-border {
+             &::before {
+-              background: linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
++              background: linear-gradient(96deg, #B89CFF 20.68%, #4CC4E1 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
+               border: 1px solid transparent;
+             }
+           }
+diff --git a/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.bundle.js b/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.bundle.js
+index 69c6620..8447ade 100644
+--- a/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.bundle.js
++++ b/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.bundle.js
+@@ -5114,7 +5114,7 @@ class ProtonScreen extends (external_React_default()).PureComponent {
+   }
+   getEffectiveBackground(content) {
+     if (!["split", "card-stack"].includes(content.position)) {
+-      const gradient = content.zap_border_gradient || "linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%)";
++      const gradient = content.zap_border_gradient || "linear-gradient(96deg, #B89CFF 20.68%, #4CC4E1 79.34%)";
+       const combinedBackground = content.background && content.zap_border ? `${gradient} border-box border-area, image(${content.background}) padding-box` : content.background;
+       const combinedBackgroundStatic = content.background_static && content.zap_border ? `${gradient} border-box border-area, image(${content.background_static}) padding-box` : content.background_static;
+       return this.props.animationsPaused && content.background_static ? combinedBackgroundStatic : combinedBackground;
+diff --git a/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.css b/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.css
+index 68e9152..0502a67 100644
+--- a/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.css
++++ b/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.css
+@@ -1886,7 +1886,7 @@ html {
+ }
+ @media (not (prefers-contrast)) and (-moz-pref("browser.nova.enabled")) {
+   .onboardingContainer .screen[pos=center].zap-border .main-content {
+-    background: linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
++    background: linear-gradient(96deg, #B89CFF 20.68%, #4CC4E1 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
+     border: 1px solid transparent;
+   }
+   .onboardingContainer .screen[pos=center].zap-shadow .section-main::before {
+@@ -2715,7 +2715,7 @@ html {
+ }
+ @media (not (prefers-contrast)) and (-moz-pref("browser.nova.enabled")) {
+   .onboardingContainer .screen[pos=split]:where(:not([fullscreen])).zap-border::before {
+-    background: linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
++    background: linear-gradient(96deg, #B89CFF 20.68%, #4CC4E1 79.34%) border-box border-area, image(var(--background-color-box)) padding-box;
+     border: 1px solid transparent;
+   }
+   .onboardingContainer .screen[pos=split]:where(:not([fullscreen])).zap-shadow::before {
 diff --git a/browser/components/genai/chat.css b/browser/components/genai/chat.css
 index fdb3f59..16852e2 100644
 --- a/browser/components/genai/chat.css

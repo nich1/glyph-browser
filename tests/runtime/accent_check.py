@@ -20,11 +20,19 @@ the browser window (chrome context):
   in for them;
 - the toolbar gradient's right end (patches/ui/050-toolbar-gradient-cyan.patch)
   is cyan-70;
-- no element of the window has the old orange-30 or orange-70 in a
-  background or border image.
+- no element of the window, shadow trees included, has a violet-to-orange
+  gradient in a background or border image: one with a violet stop
+  (violet-30, or the toolbar's violet-desaturated-70) and orange-30 or
+  orange-70. Orange alone (the Forget button's flare,
+  toolbarbutton-icons.css:233, off by default) is not the accent. The scan
+  sees only stops that serialise as rgb() or rgba(): a stop mixed with
+  transparent by color-mix() serialises in oklab() (the toolbar gradient
+  does), and SVG gradient stops (the text-selection callout's) are not
+  read, so those need their own check, as the toolbar has above.
 
 Colours are the Nova palette's (toolkit/themes/shared/design-system/dist/
-tokens-shared.css:894-939). Stock Firefox 161.0.1 fails every colour check.
+tokens-shared.css:894-939). A Glyph build without patches/ui/050 and 060
+(161.0.1, built 2026-12-06) fails every colour check.
 With --out, a screenshot of the window, with the (stand-in) Firefox View
 button shown open, is saved there as accent.png.
 
@@ -45,7 +53,6 @@ ROOT = HERE.parent.parent
 CYAN_30 = "rgb(76, 196, 225)"  # #4cc4e1
 CYAN_70 = "rgb(3, 69, 84)"  # #034554
 ORANGE_30 = "rgb(255, 149, 101)"  # #ff9565
-ORANGE_70 = "rgb(112, 28, 7)"  # #701c07
 
 
 def _load_run():
@@ -56,8 +63,8 @@ def _load_run():
     return module
 
 
-READ_CHROME = """
-const [cyan30, orange30, orange70] = arguments;
+READ_CHROME = r"""
+const [cyan30] = arguments;
 const root = document.documentElement;
 const out = {
   theme: root.getAttribute("theme-effective-id"),
@@ -105,15 +112,25 @@ root.appendChild(view);
 out.separator = getComputedStyle(sep, "::before").borderImageSource;
 view.remove();
 
+// Plain stops serialise as rgb(r, g, b) or rgba(r, g, b, a); color-mix() ones
+// as oklab(), which this does not match (see the docstring).
+const ORANGE = /rgba?\((255, 149, 101|112, 28, 7)[,)]/;
+const VIOLET = /rgba?\((184, 156, 255|62, 49, 95)[,)]/;
 out.orange = [];
-for (const el of document.querySelectorAll("*")) {
-  const cs = getComputedStyle(el);
-  for (const v of [cs.backgroundImage, cs.borderImageSource]) {
-    if (v.includes(orange30) || v.includes(orange70)) {
-      out.orange.push(`${el.localName}${el.id ? "#" + el.id : ""}: ${v.slice(0, 160)}`);
+function scan(node) {
+  for (const el of node.querySelectorAll("*")) {
+    const cs = getComputedStyle(el);
+    for (const v of [cs.backgroundImage, cs.borderImageSource]) {
+      if (ORANGE.test(v) && VIOLET.test(v)) {
+        out.orange.push(`${el.localName}${el.id ? "#" + el.id : ""}: ${v.slice(0, 160)}`);
+      }
+    }
+    if (el.shadowRoot) {
+      scan(el.shadowRoot);
     }
   }
 }
+scan(document);
 out.orange = out.orange.slice(0, 10);
 return out;
 """
@@ -144,7 +161,7 @@ def main(argv=None):
             browser.stop()
             return 2
         try:
-            r = browser.script("chrome", READ_CHROME, [CYAN_30, ORANGE_30, ORANGE_70])
+            r = browser.script("chrome", READ_CHROME, [CYAN_30])
             check("the Dark theme is in effect, as an in-app theme",
                   r["theme"] == "firefox-compact-dark@mozilla.org" and r["inApp"],
                   f"{r['theme']}, theme-in-app {r['inApp']}")
@@ -156,7 +173,7 @@ def main(argv=None):
             check(fx_name, cyan_not_orange(r["fxview"]), r["fxview"])
             check("the app menu's accent separator ends in cyan", cyan_not_orange(r["separator"]), r["separator"])
             check("the toolbar gradient's right end is cyan-70", r["toolboxTrailing"] == CYAN_70, r["toolboxTrailing"])
-            check("no element of the window draws the old orange", not r["orange"], r["orange"] or "")
+            check("no element of the window draws a violet-to-orange gradient", not r["orange"], r["orange"] or "")
             if args.out:
                 out = Path(args.out)
                 out.mkdir(parents=True, exist_ok=True)
