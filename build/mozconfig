@@ -29,12 +29,13 @@ ac_add_options --disable-debug
 # with them, free runners lost contact during the libxul link.
 # Crash reports aren't symbolicated yet, so nothing uses them.
 ac_add_options --disable-debug-symbols
-# Speed: link-time optimization across C++ and Rust, as Mozilla's release
-# builds use (build/mozconfig.common, MOZ_LTO=cross with PGO). Without PGO and
-# outside Mozilla's automation, clang picks thin LTO
-# (build/moz.configure/lto-pgo.configure:318-336). Measured with
-# .github/workflows/bench.yml against the build without it.
-ac_add_options --enable-lto=cross
+# Speed: thin link-time optimization of the C++ code
+# (build/moz.configure/lto-pgo.configure:255-258). Not "cross", the Rust and C++
+# LTO Mozilla's release builds use: it needs rustc and clang on the same LLVM,
+# and the bootstrapped clang is older than rustc 1.100's LLVM 23, so the
+# libxul link failed with "Not an int attribute" (run 47724731318). Measured
+# with .github/workflows/bench.yml against the build without it.
+ac_add_options --enable-lto=thin
 ac_add_options --disable-tests
 ac_add_options --disable-crashreporter
 ac_add_options --disable-updater
