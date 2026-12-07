@@ -260,9 +260,11 @@ check_map() {
 # - pull_request and push (whichever the file has) ignore the same paths,
 #   the list in build-linux.yml (or the first file, without it);
 # - concurrency cancels only pull-request runs, so builds on main finish;
-# - every actions/checkout sets persist-credentials: false.
+# - every actions/checkout sets persist-credentials: false;
+# - MOZ_NOSPAM is set for the whole workflow, so mach sends no desktop
+#   notification (it hung a macOS build for 3.5 hours).
 check_build_workflows() {
-  local name="build workflows agree on paths-ignore, cancel-in-progress, persist-credentials"
+  local name="build workflows agree on paths-ignore, cancel-in-progress, persist-credentials, MOZ_NOSPAM"
   shopt -s nullglob
   local files=(.github/workflows/build-*.yml .github/workflows/build-*.yaml .github/workflows/preflight.y*ml)
   shopt -u nullglob
@@ -318,6 +320,9 @@ for path, doc in docs.items():
         elif ref is not None and ignore != ref:
             bad.append(f"{path}: on.{event}.paths-ignore is {ignore}, {ref_path} has {ref}")
 
+    if str((doc.get("env") or {}).get("MOZ_NOSPAM", "")) != "1":
+        bad.append(f"{path}: no workflow-level env MOZ_NOSPAM: \"1\" (mach's build notification hangs on macOS runners)")
+
     blocks = [("concurrency", doc.get("concurrency"))]
     for job_id, job in (doc.get("jobs") or {}).items():
         if isinstance(job, dict) and "concurrency" in job:
@@ -355,8 +360,9 @@ PY
 
 # Scripts are executable in the git index, so they run on a fresh checkout
 # on Linux and macOS: every scripts/**/*.sh and every tracked file that
-# starts with #!. Git on Windows does not track the bit from the disk; set
-# it with: git update-index --chmod=+x <file>
+# starts with #!, and new ones not yet staged fail too. Git on Windows does
+# not track the bit from the disk; set it with: git update-index --chmod=+x
+# <file>, or git add --chmod=+x <file> for a new file.
 check_exec_bits() {
   local name="scripts and #! files are mode 100755 in git" bad=() mode path first entry
   while IFS= read -r -d '' entry; do
@@ -370,6 +376,15 @@ check_exec_bits() {
       bad+=("$path: starts with #! but is $mode; run git update-index --chmod=+x $path")
     fi
   done < <(git ls-files -s -z)
+  # A new script that is not staged yet has no mode in git, so the loop above
+  # cannot see it; running this check before `git add` used to pass (#41,
+  # #65). Fail until it is staged with its bit.
+  while IFS= read -r -d '' path; do
+    first=""
+    if [[ "$path" == scripts/*.sh ]] || { IFS= read -r -n 2 first < "$path" 2>/dev/null && [[ "$first" == '#!' ]]; }; then
+      bad+=("$path: not staged; run git add --chmod=+x $path")
+    fi
+  done < <(git ls-files -o --exclude-standard -z)
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
@@ -499,6 +514,33 @@ run_selftest() {
 #     without Glyph's certificates, puts both into all six slots with them,
 #     and refuses each kind of bad certificate or half-done setup. Also says
 #     which way the gate stands for this checkout.
+# README.md's "Installing for all users" command, exactly as
+# test-windows.yml extracts and runs it on main. That test never runs on a
+# pull request and a README-only change starts no build, so this check is
+# what stops a pull request from changing the line's shape (#70). The
+# selftest first proves the matcher refuses a changed line.
+ALLUSERS_LINE='Start-Process .\glyph-setup.exe -ArgumentList '"'"'/InstallDirectoryPath="C:\Program Files\Glyph"'"'"
+# Counts lines equal to ALLUSERS_LINE, ignoring trailing blanks. ENVIRON, not
+# awk -v, so awk does not read the backslashes as escapes.
+allusers_line() {
+  ALLUSERS_LINE="$ALLUSERS_LINE" awk '{ sub(/[ \t\r]+$/, "") } $0 == ENVIRON["ALLUSERS_LINE"] { n++ } END { print n + 0 }'
+}
+check_allusers_readme() {
+  local name="README's all-users install command matches what test-windows.yml runs"
+  local good="$ALLUSERS_LINE"
+  local bad1='Start-Process .\glyph-setup.exe -ArgumentList /InstallDirectoryPath="C:\Program Files\Glyph"'
+  local bad2='Start-Process .\glyph-setup.exe -ArgumentList '"'"'/InstallDirectoryPath="C:\Program Files\Glyph2"'"'"
+  if [[ "$(printf '%s\n' "$good" | allusers_line)" != 1 || "$(printf '%s\n' "$bad1" | allusers_line)" != 0 || "$(printf '%s\n' "$bad2" | allusers_line)" != 0 ]]; then
+    fail "$name" "selftest: the matcher no longer tells the documented line from a changed one"
+    return
+  fi
+  local n
+  n="$(allusers_line < README.md)"
+  if [[ "$n" == 1 ]]; then pass "$name"; else
+    fail "$name" "README.md has $n copies of the line; test-windows.yml needs exactly one:" "$good"
+  fi
+}
+
 check_updater_gate() {
   local name="scripts/updater.sh selftest"
   if ! command -v openssl > /dev/null 2>&1; then
@@ -538,6 +580,7 @@ check_patch_issues
 check_unnumbered
 check_private_keys
 check_updater_gate
+check_allusers_readme
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"

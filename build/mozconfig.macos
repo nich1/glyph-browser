@@ -1,0 +1,14 @@
+# Firefox build options for Glyph on macOS (Apple Silicon).
+# Shares every option in build/mozconfig and adds only what is macOS-specific.
+# fetch.sh unpacks the source into firefox-src/, so the repository root is
+# the parent of $topsrcdir.
+
+. "$topsrcdir/../build/mozconfig"
+
+# Native build on an arm64 Mac. Stating the target keeps the output Apple
+# Silicon even if this file is ever used on an Intel host.
+ac_add_options --target=aarch64-apple-darwin
+
+# Code signing is deferred (docs/DECISIONS.md). The bootstrapped lld ad-hoc
+# signs each binary it links, which is all macOS needs to run the build on the
+# machine that made it. No signing identity or entitlements are configured.

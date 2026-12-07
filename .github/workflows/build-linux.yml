@@ -33,6 +33,13 @@ permissions:
   # runs don't fill the repository's 10 GB cache allowance with copies.
   actions: write
 
+# mach ends a build with a desktop notification; on a macOS runner
+# terminal-notifier hung for 3.5 hours after a finished build until the job
+# timed out. MOZ_NOSPAM turns the notification off
+# (python/mozbuild/mozbuild/base.py:652 at 161.0.1).
+env:
+  MOZ_NOSPAM: "1"
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -293,3 +300,18 @@ jobs:
       # (patches/fingerprinting/rfp-keep-color-scheme.patch), read in a page.
       - name: Colour scheme under resistFingerprinting
         run: python3 tests/runtime/colour_scheme_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
+      # The accent ends in cyan, not orange, in the browser window
+      # (patches/ui/050-toolbar-gradient-cyan.patch, 060-accent-cyan.patch),
+      # read from computed styles; a screenshot is kept as evidence.
+      - name: Accent colours
+        run: python3 tests/runtime/accent_check.py --browser firefox-src/obj-glyph/dist/bin/glyph --out accent-linux
+
+      - name: Upload accent screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: accent-linux
+          path: accent-linux/
+          retention-days: 14
+          if-no-files-found: ignore
