@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Check the Windows installer `./mach package` writes beside the zip.
 
-    scripts/ci/check-installer.py INSTALLER ZIP [--7z PATH]
+    scripts/ci/check-installer.py INSTALLER ZIP [--7z PATH] [--updater on|off]
 
 INSTALLER is glyph-*.win64.installer.exe and ZIP the glyph-*.win64.zip it was
-made from. On a non-Windows build host `mach package` makes the installer
-after the zip (toolkit/mozapps/installer/packager.mk, make-package; then
+made from. --updater is the build's updater gate, the updater= line of
+firefox-src/.glyph-updater (scripts/updater.sh); off by default.
+
+On a non-Windows build host `mach package` makes the installer after the zip
+(toolkit/mozapps/installer/packager.mk, make-package; then
 toolkit/mozapps/installer/windows/nsis/makensis.mk, `installer`): a 7-Zip
 self-extractor (other-licenses/7zstub/firefox/7zSD.Win32.sfx), then the
 configuration in browser/installer/windows/app.tag, then a 7z archive holding
@@ -24,9 +27,12 @@ Checks that:
     of Glyph's branding/glyph/firefox.ico, byte for byte (the same step);
   - the archive holds setup.exe, and under core/ exactly the files of the zip
     (whose top folder is the executable name, glyph);
-  - none of the programs Glyph's build turns off is in it: the updater and
-    maintenance service (--disable-updater) and the default browser agent
-    (--disable-default-browser-agent), all in build/mozconfig.
+  - none of the programs Glyph's build turns off is in it: the maintenance
+    service (build/mozconfig.win64), the default browser agent
+    (--disable-default-browser-agent, build/mozconfig) and, with the updater
+    gate off, the updater;
+  - with the updater gate on, the updater and its update-settings.ini are in
+    it (build/moz.build:116-120 installs the .ini with the updater).
 
 Lists the archive with 7-Zip (`7zz`, which `mach bootstrap` puts in
 ~/.mozbuild/7zz/, or --7z). Exits 1 on any failure.
@@ -52,11 +58,12 @@ MIN_SIZE = 40 * 1024 * 1024
 # Files the build must not contain (browser/installer/package-manifest.in
 # lists each under the option that builds it).
 FORBIDDEN = {
-    "updater.exe",
     "maintenanceservice.exe",
     "maintenanceservice_installer.exe",
     "default-browser-agent.exe",
 }
+# The updater's files: forbidden with the gate off, required with it on.
+UPDATER = {"updater.exe", "update-settings.ini"}
 TAG_START = b";!@Install@!UTF-8!"
 TAG_END = b";!@InstallEnd@!"
 SEVEN_Z_SIGNATURE = b"7z\xbc\xaf\x27\x1c"
@@ -110,6 +117,8 @@ def main():
     parser.add_argument("installer")
     parser.add_argument("zip")
     parser.add_argument("--7z", dest="sevenzip", help="7-Zip executable (default: 7zz)")
+    parser.add_argument("--updater", choices=["on", "off"], default="off",
+                        help="the build's updater gate (firefox-src/.glyph-updater)")
     args = parser.parse_args()
 
     data = Path(args.installer).read_bytes()
@@ -226,11 +235,20 @@ def main():
     else:
         ok(f"core/ holds exactly the zip's {len(in_zip)} files (top folder {top}/)")
 
-    bad = sorted(p for p in core if p.rsplit("/", 1)[-1].lower() in FORBIDDEN)
+    forbidden = FORBIDDEN | (UPDATER if args.updater == "off" else set())
+    bad = sorted(p for p in core if p.rsplit("/", 1)[-1].lower() in forbidden)
     if bad:
         fail(f"programs Glyph turns off are in the installer: {', '.join(bad)}")
-    else:
+    elif args.updater == "off":
         ok("no updater, maintenance service or default browser agent in the installer")
+    else:
+        ok("no maintenance service or default browser agent in the installer")
+    if args.updater == "on":
+        missing = sorted(UPDATER - {p.rsplit("/", 1)[-1].lower() for p in core})
+        if missing:
+            fail(f"the updater gate is on, but the installer lacks {', '.join(missing)}")
+        else:
+            ok("the updater gate is on, and the installer has updater.exe and update-settings.ini")
 
     if failures:
         print(f"check-installer FAILED: {len(failures)} check(s) failed")

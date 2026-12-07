@@ -12,6 +12,16 @@
 
 ac_add_options --target=x86_64-pc-windows-msvc
 
+# With the updater on (build/mozconfig), Firefox would also build these two;
+# configure accepts them only for Windows and macOS targets
+# (build/moz.configure/update-programs.configure:189-253). Off either way.
+# - The maintenance service runs only an updater.exe with Mozilla's Authenticode
+#   signature, and is shared with Firefox (docs/spikes/updater.md, 1.8).
+# - The update agent is a background task that needs that service, and
+#   starts Nimbus and a Glean ping (docs/spikes/updater.md, 1.7).
+ac_add_options --disable-maintenance-service
+ac_add_options --disable-update-agent
+
 # Downloads clang-cl, lld-link, wine (to run midl.exe) and the other host
 # tools into ~/.mozbuild, and assembles the Visual Studio and Windows SDK
 # sysroot from Microsoft's packages, since Mozilla's prebuilt copy is private.

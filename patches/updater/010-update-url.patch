@@ -1,0 +1,24 @@
+Point the updater at Glyph's own feed, and send only the channel and the
+build target (docs/DECISIONS.md, Security > Updates; docs/spikes/updater.md,
+sections 1.2 and 3.2).
+
+The update URL is not a preference: it is the [AppUpdate] URL in
+application.ini, made from this file (build/moz.build:95-110), and read by
+CheckerService.getUpdateURL (toolkit/mozapps/update/UpdateService.sys.mjs).
+Firefox's URL names Mozilla's server (aus5.mozilla.org, build/moz.build:95)
+and sends the product, version, build ID, locale, OS version, CPU features,
+RAM and distribution. A static feed needs only %CHANNEL% and %BUILD_TARGET%.
+
+The section only exists in builds with the updater (#if MOZ_UPDATER), so this
+patch changes nothing while build/mozconfig keeps --disable-updater.
+
+diff --git a/build/application.ini.in b/build/application.ini.in
+--- a/build/application.ini.in
++++ b/build/application.ini.in
+@@ -52,5 +52,5 @@
+ 
+ #if MOZ_UPDATER
+ [AppUpdate]
+-URL=https://@MOZ_APPUPDATE_HOST@/update/6/%PRODUCT%/%VERSION%/%BUILD_ID%/%BUILD_TARGET%/%LOCALE%/%CHANNEL%/%OS_VERSION%/%SYSTEM_CAPABILITIES%/%DISTRIBUTION%/%DISTRIBUTION_VERSION%/update.xml
++URL=https://nich1.github.io/glyph-updates/update/%CHANNEL%/%BUILD_TARGET%/update.xml
+ #endif

@@ -1,0 +1,73 @@
+Install Glyph for the current user by default, in
+%LOCALAPPDATA%\Programs\Glyph, so
+updates install without an administrator prompt (docs/DECISIONS.md,
+Security > Updates). Glyph builds without the maintenance service, so an
+install in Program Files would ask for elevation at every update.
+
+- installer.nsi: the default folder is $LOCALAPPDATA\Programs\${BrandFullName},
+  Windows' folder for per-user programs. Not $LOCALAPPDATA\${BrandFullName},
+  the folder Firefox falls back to when the user can't write to Program
+  Files (LeaveOptionsCommon, toolkit/mozapps/installer/windows/nsis/common.nsh):
+  for Glyph that is %LOCALAPPDATA%\Glyph, also the vendor folder that holds
+  each profile's local data (%LOCALAPPDATA%\Glyph\Glyph\Profiles, the cache)
+  and postSigningData (patches/branding/060-registry-keys-glyph.patch). An
+  install there gets a Glyph\ subfolder next to glyph.exe and mixes program
+  files with user data.
+- common.nsh, InstallOnInitCommon: with no install folder on the command line,
+  Firefox always calls ElevateUAC, which shows a UAC prompt to an
+  administrator. It now elevates only when $INSTDIR is not writable: an
+  earlier install found in the registry (installer.nsi, .onInit,
+  GetExistingInstallPath) that lives in Program Files keeps updating in place.
+
+The rest is Firefox's existing unelevated path: the installer tests whether it
+can write HKLM and otherwise registers under HKCU (installer.nsi, "-Application"
+section, $RegHive). /InstallDirectoryPath= and an INI file still elevate when
+their folder needs it.
+
+diff --git a/browser/installer/windows/nsis/installer.nsi b/browser/installer/windows/nsis/installer.nsi
+--- a/browser/installer/windows/nsis/installer.nsi
++++ b/browser/installer/windows/nsis/installer.nsi
+@@ -158,11 +158,12 @@
+ 
+ Name "${BrandFullName}"
+ OutFile "setup.exe"
+-!ifdef HAVE_64BIT_BUILD
+-  InstallDir "$PROGRAMFILES64\${BrandFullName}\"
+-!else
+-  InstallDir "$PROGRAMFILES32\${BrandFullName}\"
+-!endif
++; Glyph: install for the current user by default, in Windows' per-user
++; programs folder, %LOCALAPPDATA%\Programs\Glyph; %LOCALAPPDATA%\Glyph is
++; the vendor folder for profile data. Updates then install without an
++; administrator prompt. InstallOnInitCommon elevates only for a folder the
++; user cannot write to.
++InstallDir "$LOCALAPPDATA\Programs\${BrandFullName}\"
+ ShowInstDetails nevershow
+ 
+ ################################################################################
+diff --git a/toolkit/mozapps/installer/windows/nsis/common.nsh b/toolkit/mozapps/installer/windows/nsis/common.nsh
+--- a/toolkit/mozapps/installer/windows/nsis/common.nsh
++++ b/toolkit/mozapps/installer/windows/nsis/common.nsh
+@@ -5289,6 +5289,7 @@
+ !macro InstallOnInitCommon
+ 
+   !ifndef InstallOnInitCommon
++    !insertmacro CanWriteToInstallDir
+     !insertmacro ElevateUAC
+     !insertmacro GetOptions
+     !insertmacro GetParameters
+@@ -5513,7 +5514,13 @@
+         ; We'll check the user's permission level later on to determine the
+         ; default install path (which will be the real install path for /S).
+         ; If an INI file is used, we try to elevate down that path when needed.
+-        ${ElevateUAC}
++        ; Glyph: elevate only when the user cannot write to $INSTDIR (an
++        ; earlier install in Program Files). The default folder is the user's
++        ; own (InstallDir in installer.nsi), so a new install needs no prompt.
++        ${CanWriteToInstallDir} $R5
++        ${If} "$R5" == "false"
++          ${ElevateUAC}
++        ${EndIf}
+       ${EndIf}
+ 
+       Pop $R4
