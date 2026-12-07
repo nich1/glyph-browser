@@ -5,8 +5,10 @@
 
 PACKAGE is the archive `./mach package` makes on Linux (glyph-*.tar.xz) or an
 unpacked installation directory (the glyph/ folder of glyph-*.win64.zip, or an
-installed copy). NAME is the executable, glyph by default (build/mozconfig,
---with-app-name); on Windows NAME.exe.
+installed copy), or on macOS the Glyph.app bundle, whose files are read from
+Contents/Resources and whose executable is Contents/MacOS/NAME. NAME is the
+executable, glyph by default (build/mozconfig, --with-app-name); on Windows
+NAME.exe.
 
 Without --run, checks that application.ini names the vendor Glyph and the
 application Glyph (these decide the profile folder) with remoting name glyph,
@@ -107,6 +109,16 @@ def fail(msg):
     failures.append(msg)
 
 
+def bundle_dirs(path):
+    """Where an installation keeps its files: a macOS .app splits them between
+    Contents/Resources (glyph.cfg, distribution/, omni.ja) and Contents/MacOS
+    (the executables); elsewhere they share one folder."""
+    path = Path(path)
+    if path.suffix == ".app":
+        return [path / "Contents" / "Resources", path / "Contents" / "MacOS"]
+    return [path]
+
+
 class Package:
     """Read files from a tarball or an installation directory by relative path."""
 
@@ -123,8 +135,11 @@ class Package:
 
     def read(self, rel):
         if self.tar is None:
-            f = self.path / rel
-            return f.read_bytes() if f.is_file() else None
+            for d in bundle_dirs(self.path):
+                f = d / rel
+                if f.is_file():
+                    return f.read_bytes()
+            return None
         name = self.top + rel
         if name not in self.names:
             return None
@@ -511,7 +526,11 @@ def run_check(pkg_path, binary):
                 else:
                     t.extractall(work / "pkg")
             (install,) = [p for p in (work / "pkg").iterdir() if p.is_dir()]
-        exe = install / binary
+        # macOS: start Contents/MacOS/NAME by its plain path. Firefox finds
+        # libxul from CFBundleGetMainBundle (xpcom/build/BinaryPath.h:97-130);
+        # started as Contents/Resources/../MacOS/firefox it printed "Couldn't
+        # load XPCOM" and exited (runs 47552448997 and 47579532707).
+        exe = bundle_dirs(install)[-1] / binary
         if not exe.is_file() and (install / (binary + ".exe")).is_file():
             exe = install / (binary + ".exe")
         profile = work / "profile"

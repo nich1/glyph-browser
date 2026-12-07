@@ -41,7 +41,12 @@ open the build has `--enable-updater`, Firefox's release update channel and
 the MAR channel ID `glyph-release` (or `glyph-nightly` with
 `GLYPH_UPDATE_CHANNEL=nightly`); Windows also has
 `--disable-maintenance-service` and `--disable-update-agent`
-(`build/mozconfig.win64`). Some of the six without the others, slots that
+(`build/mozconfig.win64`). The gate open, it also writes the build's update
+version, Firefox's version and the commit count (`161.0.1.812`), into the
+updater and the update service, and as `update_version=` in
+`firefox-src/.glyph-updater`, for the build's MAR (`mar -V`) and the feed's
+`appVersion`; this needs the checkout's full history, and `apply.sh` stops in a
+shallow clone (`patches/updater/030-update-version.patch`). Some of the six without the others, slots that
 disagree, or a
 certificate that is not RSA-4096 in DER form, stops `apply.sh` before it
 touches the tree. `bash scripts/updater.sh state` prints which way the gate
@@ -121,16 +126,24 @@ checks both without running them (`scripts/check-package.py`,
 `scripts/ci/check-installer.py`); `test-windows.yml` runs them on Windows (see
 "Windows at runtime" below).
 
-**macOS** is not on `main` yet: pull request #4 builds natively on a
-`macos-15` Apple Silicon runner (`--target=aarch64-apple-darwin`) with
-`build/mozconfig.macos` and `.github/workflows/build-macos.yml`, producing a
-`.dmg` artifact.
+**macOS** builds on CI: `.github/workflows/build-macos.yml` builds natively
+on a `macos-15` Apple Silicon runner (3 cores, 7 GB RAM) with
+`build/mozconfig.macos`, which sources `build/mozconfig` and adds
+`--target=aarch64-apple-darwin`. The build step took 94 and 103 minutes
+(runs 47579532707 and 47552448997), with no compiler cache kept between runs.
+The job mounts the `.dmg`, runs `scripts/check-package.py --run` on the
+`Glyph.app` inside it (settings in `Contents/Resources`, the `glyph`
+executable in `Contents/MacOS`), and uploads the `.dmg` as the `glyph-macos`
+artifact. The app is unsigned apart from the
+linker's ad-hoc signature, so macOS asks for a one-time approval in System
+Settings.
 
 ## How CI builds
 
 `.github/workflows/build-linux.yml` runs on `ubuntu-24.04` with a 350-minute
 timeout, on pull requests, on pushes to `main`, and by hand
-(`workflow_dispatch`). A newer run on the same branch cancels the older one.
+(`workflow_dispatch`). A newer push to a pull request cancels its older run;
+runs on `main` always finish.
 
 **Steps**
 

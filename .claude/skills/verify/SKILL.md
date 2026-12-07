@@ -115,6 +115,11 @@ zizmor) catch some of these; the rest only you can check.
   could make it false (a second check, a platform-specific path, a separate
   permission) and name what you searched. Otherwise write what you checked,
   not an absolute (#51, #54).
+- **"Everywhere" means every spelling.** When a change replaces a name or a
+  value everywhere, search for the old one case-insensitively and in each
+  form it takes (`#ff9565`, `#FF9565`, `rgb(255, 149, 101)`, a token name),
+  in sources and in their built copies (`.scss` and `.css`, `.jsx` and the
+  bundle), and list the searches in the pull request (#34, #36, #65).
 - **Grep the docs for what you changed.** When a change settles a path, file
   name, exit code or procedure that a document already describes (a spike, a
   README, a design), `git grep` `docs/` and the READMEs for the old wording
@@ -128,6 +133,8 @@ zizmor) catch some of these; the rest only you can check.
   setting's name. Read that function to its first `if`. For each "because",
   "so" or explaining colon in your diff, name the line; a reason you cannot
   point to is removed (#24, #33, #38, #45).
+  This covers comments in workflows and scripts too, and a number carried
+  over from an older file: re-measure it or cite where it came from (#4, #51).
 - **A line citation points at the line that does it.** Open each `file:line`
   you cite and check it is the line doing what your sentence says: the read,
   not the constant's definition; the call, not the import (#20, #50).

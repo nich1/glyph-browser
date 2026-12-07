@@ -141,8 +141,23 @@ in its objdir: `./mach repackage mar --input <package> --mar <objdir>/dist/host/
 | macOS | a `.tar` of `Glyph.app` made in the job from the build's `dist/` (the `.dmg` is not accepted) | `aarch64` |
 
 `mar.py` reads the MAR's product version from the package's
-`application.ini` (`mar.py:65`), so every MAR carries Firefox's version, as
-DECISIONS.md (Versions) requires.
+`application.ini` (`mar.py:65`), which is Firefox's version (DECISIONS.md,
+Versions). The job then stamps the build's update version on the unsigned
+MAR: `<objdir>/dist/host/bin/mar -H glyph-<channel> -V <update_version> -i <name>.complete.mar`
+(`modules/libmar/tool/mar.c`, `-i`; a signed MAR can't be changed), with
+`update_version` from `firefox-src/.glyph-updater`. It is Firefox's version and
+the build number, the commit count (`161.0.1.812`, `scripts/updater.sh`), and
+the updater refuses a MAR that is not newer than its own
+(`patches/updater/030-update-version.patch`). The same string is
+compiled into the build as `GLYPH_UPDATE_VERSION`, which the browser compares
+offered updates with, so the MAR's version, the build's and the feed's
+`appVersion` are one value. The job writes it, alone on one line, to
+`update-version.txt` and uploads it beside `application.ini`; the feed job
+passes it to `scripts/release/feed.py` as `appVersion` (`--app-version`, which
+must be `<[Gecko] MaxVersion>.<n>`). `scripts/apply.sh` also logs it
+(`update version 161.0.1.812`), and `bash scripts/updater.sh state` prints it
+(`update_version=`). The build checks out the full history (`fetch-depth: 0`),
+or `apply.sh` stops.
 
 **The `sign` job** is the only job with the signing secret. It:
 
@@ -218,7 +233,11 @@ The `publish` job:
    what changed since the previous `v*` tag (first lines of the commits),
    install notes per platform (SmartScreen on Windows, the macOS approval
    above, "extract and run `glyph`" on Linux), and how to check
-   `SHA256SUMS` on each platform;
+   `SHA256SUMS` on each platform. The Windows notes carry this line, pointing
+   at the README section that `test-windows.yml` keeps honest: "Glyph
+   installs for your account only. To install it for all users, in Program
+   Files, see [Installing for all users](https://github.com/nich1/glyph-browser#installing-for-all-users);
+   every update will then ask for administrator permission.";
 3. creates the release as a **draft** with every asset, then publishes it,
    so the release page never shows half the files. It is marked pre-release
    while Glyph is in beta, as `v0.1.0-beta.1` is.
@@ -231,7 +250,7 @@ Runs in environment `feed`, after `publish`. It:
 
 1. generates one `update.xml` per target with `scripts/release/feed.py`,
    from each build's `application.ini` (`BuildID` and `[Gecko] MaxVersion`),
-   its update version (`--app-version`), the signed MAR's size, and the
+   its update version (`--app-version`, section 1.4), the signed MAR's size, and the
    release's tag (spikes/updater.md, sections 1.3 and 4.3). `appVersion` is
    the build's update version, Firefox's version and the build number
    (`161.0.1.812`), which a browser with #68's
@@ -278,15 +297,14 @@ release spreading, the owner runs the feed job's script by hand with `--empty`
 (or edits the files on GitHub) to serve `<updates></updates>`
 (spikes/updater.md, section 4.3).
 
-**A known limit, from a decided choice.** Because the in-browser version is
-Firefox's (DECISIONS.md, Versions), two Glyph releases on the same Firefox
-base differ only in build ID. The client takes any update whose version is
-higher, or equal with a different build ID, and the updater's downgrade check
-lets an equal version through (spikes/updater.md, sections 1.3 and 1.5). So
-someone who controls the feed could serve an **older** Glyph build on the same
-Firefox base, signed by Glyph. That is the "replay gap" of the spike's open
-question 1, option (b). The feed repository's protections (section 5) are
-what stand in the way.
+**Replays are refused.** The in-browser version is Firefox's (DECISIONS.md,
+Versions), but each build's MAR and feed entry carry its own update version
+(section 1.4). The browser skips an offered update that is not newer than its
+own update version, whatever the build ID, and the updater refuses such a MAR
+with error 23 (`patches/updater/030-update-version.patch`;
+`updater-proof.yml` tests both). So someone who controls the feed can withhold
+updates, but can't serve an older Glyph build, or the same one, signed by
+Glyph. Before the fix this was the "replay gap" of the spike's open question 1.
 
 ## 2. The nightly feeds the nightly channel
 

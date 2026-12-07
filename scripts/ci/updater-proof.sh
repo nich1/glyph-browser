@@ -13,6 +13,11 @@
 # repository root after `./mach build` and `./mach package`, with MOZCONFIG
 # set. Linux only. Needs certutil and pk12util (libnss3-tools) and xvfb-run.
 #
+# The build's update version U is Firefox's version and the build number,
+# 161.0.1.N (scripts/updater.sh, patches/updater/030-update-version.patch).
+# Every MAR but the replays and the downgrade carries the next build's,
+# 161.0.1.(N+1).
+#
 # Cases (the expected update.status; error codes are
 # toolkit/mozapps/update/common/updatererrors.h):
 #   good       signed with the primary key, glyph-release          succeeded
@@ -20,10 +25,18 @@
 #   unsigned   no signature                                         failed: 19
 #   wrongkey   signed with an unrelated key                         failed: 19
 #   channel    signed, but stamped firefox-mozilla-release          failed: 22
-#   downgrade  signed, but an older version (161.0.0)               failed: 23
+#   same       signed, this build's own version U: a replay         failed: 23
+#   older      signed, the previous build's 161.0.1.(N-1)           failed: 23
+#   unnumbered signed, plain 161.0.1, as builds before update
+#              versions had                                         failed: 23
+#   downgrade  signed, but an older Firefox version (161.0.0)       failed: 23
 #   mozilla    Mozilla's own signed 161.0.1 MAR (if downloadable)   failed: 19
 # A good update adds a marker file and the browser still starts; a failed one
 # leaves the install as it was.
+#
+# Then the browser's own check (tests/runtime/update_check.py) is offered
+# the same versions from a feed on 127.0.0.1: it must not choose U, N-1 or
+# the plain version, and must choose and download N+1.
 set -euo pipefail
 
 keys="${1:?usage: scripts/ci/updater-proof.sh KEYS}"
@@ -89,6 +102,34 @@ check "channel-prefs.js says release" \
 appversion="$(sed -n 's/^Version=//p' "$base/application.ini" | head -1)"
 check "application.ini's Version is $version" test "$appversion" = "$version"
 
+# The update version (scripts/updater.sh). A build without it (before
+# patches/updater/030-update-version.patch) is tested as if its update
+# version were Firefox's, which is what it compares with.
+uv="$(sed -n 's/^update_version=//p' "$src/.glyph-updater")"
+check "the gate's marker names an update version" test -n "$uv"
+[[ -n "$uv" ]] || uv="$version"
+echo "Update version under test: $uv"
+IFS=. read -r v1 v2 v3 v4 <<<"$uv"
+base3="$v1.$v2.${v3:-0}"
+n="${v4:-0}"
+next="$base3.$((n + 1))"
+if ((n > 1)); then prev="$base3.$((n - 1))"; else prev="$version"; fi
+check "the update version is $base3 and a build number" \
+  bash -c '[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[1-9][0-9]*$ ]]' _ "$uv"
+# The updater compiles the update version in (updater.cpp, GLYPH_UPDATE_VERSION),
+# and the update service in omni.ja compares offers with it.
+check "the updater has the update version compiled in" grep -aqF "$uv" "$base/updater"
+check "the updater has no placeholder left" bash -c '! grep -aqF "@GLYPH_UPDATE_VERSION@" "$1"' _ "$base/updater"
+omni_has() { # pattern
+  python3 - "$base/omni.ja" "$1" <<'EOF'
+import sys, zipfile
+src = zipfile.ZipFile(sys.argv[1]).read("modules/UpdateService.sys.mjs").decode()
+sys.exit(0 if sys.argv[2] in src else 1)
+EOF
+}
+check "omni.ja's UpdateService.sys.mjs compares with the update version" \
+  omni_has "const GLYPH_UPDATE_VERSION = \"$uv\";"
+
 # --- MARs ---------------------------------------------------------------------
 
 hostmar="$obj/dist/host/bin/mar"
@@ -108,16 +149,26 @@ mkmar() { # output channel-id
 }
 mkmar "$work/unsigned.mar" glyph-release
 mkmar "$work/channel-unsigned.mar" firefox-mozilla-release
-cp "$work/unsigned.mar" "$work/downgrade-unsigned.mar"
-# Rewrites the product information of an unsigned MAR (modules/libmar/tool/mar.c, -i).
-"$hostmar" -H glyph-release -V 161.0.0 -i "$work/downgrade-unsigned.mar"
+# Rewrites the product information of an unsigned MAR (modules/libmar/tool/mar.c,
+# -i): channel and version. mach repackage mar stamps application.ini's
+# Version, Firefox's (python/mozbuild/mozbuild/repackaging/mar.py:65).
+for v in same:"$uv" older:"$prev" unnumbered:"$version" downgrade:161.0.0; do
+  cp "$work/unsigned.mar" "$work/${v%%:*}-unsigned.mar"
+  "$hostmar" -H glyph-release -V "${v#*:}" -i "$work/${v%%:*}-unsigned.mar"
+done
+"$hostmar" -H glyph-release -V "$next" -i "$work/unsigned.mar"
+"$hostmar" -H firefox-mozilla-release -V "$next" -i "$work/channel-unsigned.mar"
 
 info="$("$hostmar" -T "$work/unsigned.mar" 2>&1 || true)"
 sed -n 1,8p <<<"$info"
 check "the MAR's channel is glyph-release" \
   grep -qF "MAR channel name: glyph-release" <<<"$info"
-check "the MAR's version is $version" \
-  grep -qxF "    - Product version: $version" <<<"$info"
+check "the MAR's version is the next build's, $next" \
+  grep -qxF "    - Product version: $next" <<<"$info"
+for c in same:"$uv" older:"$prev" unnumbered:"$version" downgrade:161.0.0; do
+  check "the ${c%%:*} MAR's version is ${c#*:}" \
+    grep -qxF "    - Product version: ${c#*:}" <<<"$("$hostmar" -T "$work/${c%%:*}-unsigned.mar" 2>&1 || true)"
+done
 # mar -T prints a signature count only when the MAR has a signature block.
 check "the unsigned MAR has no signature" \
   bash -c '! grep -qE "Signature block found with [1-9]" <<<"$1"' _ "$info"
@@ -138,7 +189,9 @@ sign primary "$work/unsigned.mar" "$work/good.mar"
 sign secondary "$work/unsigned.mar" "$work/recovery.mar"
 sign unrelated "$work/unsigned.mar" "$work/wrongkey.mar"
 sign primary "$work/channel-unsigned.mar" "$work/channel.mar"
-sign primary "$work/downgrade-unsigned.mar" "$work/downgrade.mar"
+for c in same older unnumbered downgrade; do
+  sign primary "$work/$c-unsigned.mar" "$work/$c.mar"
+done
 cp "$work/unsigned.mar" "$work/nosig.mar"
 
 check "signmar verifies the good MAR with the primary key" \
@@ -195,6 +248,9 @@ apply_case recovery succeeded
 apply_case nosig "failed: 19"
 apply_case wrongkey "failed: 19"
 apply_case channel "failed: 22"
+apply_case same "failed: 23"
+apply_case older "failed: 23"
+apply_case unnumbered "failed: 23"
 apply_case downgrade "failed: 23"
 if ((have_mozilla)); then
   apply_case mozilla "failed: 19"
@@ -204,8 +260,27 @@ fi
 check "the updated install passes check-package.py --run" \
   python3 "$root/scripts/check-package.py" "$work/case-good/glyph" --run
 
+# The browser's own check: offered this build's version, an older build's or
+# the plain Firefox version, it chooses nothing; offered the next build's, it
+# chooses it and downloads the MAR.
+cp -a "$base" "$work/client"
+echo "tests/runtime/update_check.py:"
+if python3 "$root/tests/runtime/update_check.py" --install "$work/client" \
+  --mar "$work/good.mar" --newer "$next" --older "$uv" --older "$prev" --older "$version" \
+  > "$work/client.log" 2>&1; then client_rc=0; else client_rc=$?; fi
+sed 's/^/  /' "$work/client.log"
+while IFS= read -r line; do
+  case "$line" in
+    "PASS  "*) pass "browser: ${line#PASS  }" ;;
+    "FAIL  "*) fail "browser: ${line#FAIL  }" ;;
+  esac
+done < "$work/client.log"
+check "tests/runtime/update_check.py exits 0" test "$client_rc" = 0
+
 {
   echo "## Updater proof (TEST keys)"
+  echo ""
+  echo "Update version of this build: \`$uv\` (\`update_version=\` in firefox-src/.glyph-updater)."
   echo ""
   echo "| Check | Result |"
   echo "|---|---|"

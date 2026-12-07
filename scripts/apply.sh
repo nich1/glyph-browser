@@ -141,6 +141,9 @@ fingerprint="$(
       sha256 < "$f"
     done
     printf 'GLYPH_UPDATE_CHANNEL=%s\n' "${GLYPH_UPDATE_CHANNEL:-}"
+    # With the updater on, this includes the update version, whose build
+    # number changes with every commit (scripts/updater.sh).
+    printf 'updater: %s\n' "$(bash scripts/updater.sh state 2> /dev/null || true)"
   } | sha256 | cut -d' ' -f1
 )"
 
