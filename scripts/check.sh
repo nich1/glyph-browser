@@ -11,7 +11,8 @@
 #
 # Checks have names, not numbers: documents cite a check by the name it
 # prints. A new check is a new function and one call at the end, so pull
-# requests that each add one do not renumber each other's.
+# requests that each add one do not renumber each other's. The check "checks
+# are cited by name, not number" keeps it so.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -434,6 +435,23 @@ check_bench() {
   run_selftest scripts/bench/bench.py
 }
 
+# Checks are not numbered (see the top of this file): pull requests that each
+# added "check 16" conflicted with one another. A comment that opens with a
+# number, or a document under docs/, .claude/ or AGENTS.md that cites
+# "check <n>" of this script, brings the numbers back.
+check_unnumbered() {
+  local name="checks are cited by name, not number" bad
+  bad="$( { grep -n -E '^# [0-9]+\. ' scripts/check.sh | sed 's|^|scripts/check.sh:|'
+           git grep -n -I -i -E --untracked '\bchecks? [0-9]+\b' -- docs .claude AGENTS.md || true; } )"
+  if [[ -z "$bad" ]]; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$bad"
+    fail "$name" "${lines[@]}" "name the check by the line it prints instead"
+  fi
+}
+
 # Runs SCRIPT's selftest, as check_winversion, check_winicon and check_bench do.
 run_selftest() {
   local name="$1 selftest"
@@ -466,6 +484,7 @@ check_try_checks
 check_winversion
 check_winicon
 check_bench
+check_unnumbered
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"
