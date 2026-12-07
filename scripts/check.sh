@@ -355,8 +355,9 @@ PY
 
 # Scripts are executable in the git index, so they run on a fresh checkout
 # on Linux and macOS: every scripts/**/*.sh and every tracked file that
-# starts with #!. Git on Windows does not track the bit from the disk; set
-# it with: git update-index --chmod=+x <file>
+# starts with #!, and new ones not yet staged fail too. Git on Windows does
+# not track the bit from the disk; set it with: git update-index --chmod=+x
+# <file>, or git add --chmod=+x <file> for a new file.
 check_exec_bits() {
   local name="scripts and #! files are mode 100755 in git" bad=() mode path first entry
   while IFS= read -r -d '' entry; do
@@ -370,6 +371,15 @@ check_exec_bits() {
       bad+=("$path: starts with #! but is $mode; run git update-index --chmod=+x $path")
     fi
   done < <(git ls-files -s -z)
+  # A new script that is not staged yet has no mode in git, so the loop above
+  # cannot see it; running this check before `git add` used to pass (#41,
+  # #65). Fail until it is staged with its bit.
+  while IFS= read -r -d '' path; do
+    first=""
+    if [[ "$path" == scripts/*.sh ]] || { IFS= read -r -n 2 first < "$path" 2>/dev/null && [[ "$first" == '#!' ]]; }; then
+      bad+=("$path: not staged; run git add --chmod=+x $path")
+    fi
+  done < <(git ls-files -o --exclude-standard -z)
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
