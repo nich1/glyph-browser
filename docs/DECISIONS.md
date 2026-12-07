@@ -48,3 +48,4 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Sync:** none.
 - **New tab shortcuts:** Ground News only, in every region, in place of Firefox's (in the US: Wikipedia, YouTube, AP News, Reddit). Its logo ships with Glyph, so the shortcut shows it from the first launch.
 - **Theme:** dark by default, for the browser and for websites that offer a dark version. Users can pick another theme.
+- **Bookmarks toolbar:** always shown, so starred pages are in reach on every page. Users can hide it.
