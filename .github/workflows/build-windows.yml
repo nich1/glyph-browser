@@ -190,7 +190,15 @@ jobs:
           # bootstrapped ("checking for 7z" in the configure log).
           installer="$(scripts/ci/one-file.sh "$OBJDIR/dist/glyph-*.win64.installer.exe")"
           file "$installer"
-          python3 scripts/ci/check-installer.py "$installer" "$zip" --7z "$HOME/.mozbuild/7zz/7zz"
+          # The updater gate scripts/apply.sh decided (scripts/updater.sh)
+          # decides whether updater.exe must be in the installer or not.
+          updater="$(sed -n 's/^updater=//p' firefox-src/.glyph-updater)"
+          echo "Updater gate: ${updater:?firefox-src/.glyph-updater has no updater= line}"
+          python3 scripts/ci/check-installer.py "$installer" "$zip" --7z "$HOME/.mozbuild/7zz/7zz" --updater "$updater"
+          # The installer installs for the current user by default
+          # (patches/updater/020-windows-per-user-install.patch), read back from
+          # the NSIS sources makensis compiled.
+          grep -qxF 'InstallDir "$LOCALAPPDATA\${BrandFullName}\"' <<<"$(tr -d '\r' < "$OBJDIR/browser/installer/windows/instgen/installer.nsi")"
           # The NSIS sources makensis compiled setup.exe from
           # (browser/installer/windows/Makefile.in, CONFIG_DIR = instgen).
           # setup.exe holds the compiled script, which a text search cannot

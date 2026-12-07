@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 62 preferences (28 `lockPref`, 34 `defaultPref`) and 12 top-level policies.
+Totals: 75 preferences (28 `lockPref`, 47 `defaultPref`) and 12 top-level policies.
 
 ## Summary by decision
 
@@ -19,7 +19,7 @@ Totals: 62 preferences (28 `lockPref`, 34 `defaultPref`) and 12 top-level polici
 | Foundation | Build: GitHub Actions | Not a setting | Build track |
 | Foundation | Name and licence | Not a setting | Branding track |
 | Philosophy | Works by default, stricter on demand | Preferences, plus a patch for the UI | [Philosophy](#philosophy-works-by-default-stricter-on-demand) |
-| Security | Updates: own auto-updater, key and feed | Needs a patch or later track | [Needs a patch](#needs-a-patch-or-later-track) |
+| Security | Updates: own auto-updater, key and feed; release and nightly channels; Windows per user; every 6 hours, background download, install on restart | Build options gated on Glyph's certificates, two patches, preferences | [Updates](#security-updates) |
 | Security | Safe Browsing: off; uBlock Origin's malware and phishing lists instead | Preferences; uBlock Origin's managed storage | [Safe Browsing](#security-safe-browsing-off), [uBlock Origin](#privacy-ublock-origin-bundled-and-security-its-malware-and-phishing-lists) |
 | Security | Certificate revocation: CRLite | Preferences (upstream default, pinned) | [CRLite](#security-certificate-revocation-crlite) |
 | Security | JIT: on everywhere for v1 | Upstream default, nothing set | [JIT and site isolation](#security-jit-and-site-isolation) |
@@ -50,6 +50,37 @@ The defaults below stay inside Firefox's "Standard" Enhanced Tracking Protection
 `policies.json` does not use the `Cookies` or `EnableTrackingProtection` policies, because either one forces the category to "Custom" (`ContentBlockingPrefs.sys.mjs:407`).
 
 The per-site shield and the Strict switch are new UI: see [Needs a patch](#needs-a-patch-or-later-track).
+
+## Security: Updates
+
+**Gate.** The updater is built only once `keys/update/` holds Glyph's two public certificates (`keys/update/README.md`). Until the owner commits them, `scripts/updater.sh` logs `Updater: OFF` and `build/mozconfig` keeps `--disable-updater`, so no build trusts a key that does not exist yet. The preferences and patches below are in every build, but do nothing without the updater: the `[AppUpdate]` section of `application.ini` is only written `#if MOZ_UPDATER` (`build/application.ini.in:53-56`), and no update service runs.
+
+**Build, once the gate is open** (`build/mozconfig`, `build/mozconfig.win64`):
+
+| Option | Why | Verified at |
+|---|---|---|
+| `--enable-updater` | Builds the updater, `update-settings.ini` and the `[AppUpdate]` section | `build/moz.configure/update-programs.configure:40-41`, `build/moz.build:116-120` |
+| `--enable-update-channel=release`, for release and nightly builds alike | Firefox's release defaults (`modules/libpref/init/all.js:2996`, `:4016`, `:4027`) and the `release_*.der` certificate slots | `build/moz.configure/init.configure:1183-1201`, `toolkit/mozapps/update/updater/moz.build:110-128` |
+| `MAR_CHANNEL_ID`, `ACCEPTED_MAR_CHANNEL_IDS` = `glyph-release` or `glyph-nightly` | The updater refuses a MAR stamped with another channel, Mozilla's included (error 22) | `update-programs.configure:146-160`, `toolkit/mozapps/update/updater/archivereader.cpp:119-149` |
+| `--disable-maintenance-service`, `--disable-update-agent` (Windows) | The service runs only Mozilla-signed updaters; the agent needs it and starts Nimbus and a Glean ping | `update-programs.configure:189-253` |
+
+The nightly channel differs from release only in the default of `app.update.channel`, which `scripts/updater.sh` sets to `nightly` in `browser/app/profile/channel-prefs.js` (`GLYPH_UPDATE_CHANNEL=nightly`). That pref is the update URL's `%CHANNEL%` (`toolkit/modules/UpdateUtils.sys.mjs:36-41`).
+
+**Keys.** `scripts/updater.sh` copies `primary.der` over `release_primary.der`, `nightly_aurora_level3_primary.der` and `dep1.der`, and `secondary.der` over the three secondary slots, in `toolkit/mozapps/update/updater/`, so no channel falls back to a Mozilla key (`moz.build:110-128`). It refuses a certificate that is not DER, not RSA-4096, the same key twice, or one of Firefox's own keys.
+
+**Patches.** [`patches/updater/010-update-url.patch`](../patches/updater/010-update-url.patch): the update URL is `https://nich1.github.io/glyph-updates/update/%CHANNEL%/%BUILD_TARGET%/update.xml` (`build/application.ini.in:55`), so a check's URL holds only the channel and the build target, not the version, locale, OS version, CPU or memory (Firefox still appends `force=1` to a check the user starts, `UpdateService.sys.mjs`, `getUpdateURL`). [`patches/updater/020-windows-per-user-install.patch`](../patches/updater/020-windows-per-user-install.patch): the Windows installer installs into `%LOCALAPPDATA%\Glyph` and asks for elevation only when the folder needs it (an earlier install in Program Files).
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `app.update.interval` | `defaultPref` 21600 (6 hours) | 21600 in official branding, 86400 in unofficial; 21600 when unset | `browser/branding/official/pref/firefox-branding.js:11`; fallback `toolkit/mozapps/update/nsUpdateService.manifest:1` |
+| `app.update.auto` | `defaultPref` true | true (not Windows); on Windows a per-installation file, default true, which this pref seeds | `browser/app/profile/firefox.js:156`; `toolkit/modules/UpdateUtils.sys.mjs:573-576` |
+| `app.update.staging.enabled` | `defaultPref` true | true | `browser/app/profile/firefox.js:161` |
+| `app.update.checkInstallTime.days` | `defaultPref` 63 | 63 official, 2 unofficial; read with no fallback when the updater is built | `browser/branding/official/pref/firefox-branding.js:40`; `browser/components/BrowserGlue.sys.mjs:432-456` |
+| `app.update.badgeWaitTime` | `defaultPref` 345600 (4 days) | 345600 official | `browser/branding/official/pref/firefox-branding.js:44`; used at `toolkit/mozapps/update/UpdateListener.sys.mjs:68-69` |
+| `app.update.promptWaitTime` | `defaultPref` 691200 (8 days) | 691200 official; 43200 when unset | `browser/branding/official/pref/firefox-branding.js:13`; `toolkit/mozapps/update/UpdateService.sys.mjs:2357-2360` |
+| `app.update.url.manual`, `app.update.url.details` | `defaultPref` `https://github.com/nich1/glyph-browser/releases` | mozilla.org pages | `browser/branding/official/pref/firefox-branding.js:30-31`; opened only on a click (`UpdateListener.sys.mjs:178-183`, `browser/base/content/aboutDialog-appUpdater.js:57`) |
+
+Left at upstream defaults: `app.update.BITS.enabled` (Windows downloads through BITS, `browser/app/profile/firefox.js:180`; not decided, see `docs/spikes/updater.md` open question 6) and `app.update.log` (false).
 
 ## Security: Safe Browsing off
 
@@ -256,7 +287,7 @@ Nothing is set; these are left at upstream defaults so they keep working.
 | Extension update checks | `extensions.update.enabled`, `extensions.update.autoUpdateDefault` | true, true | `browser/app/profile/firefox.js:236`, `:55` (pinned in `glyph.cfg`) |
 | Blocklists from Mozilla, uBlock Origin list updates | Remote settings and the extension's own fetches | on | Not changed; uBlock Origin itself updates from AMO through the extension update check |
 | Mozilla's site-fix lists (Remote Settings collections `webcompat-interventions` and `fingerprinting-protection-overrides`) | Remote settings, the same daily sync as the blocklists | on | Not changed; kept by the owner's decision of 2026-12-05. See [site-interventions.md](site-interventions.md) |
-| Update checks to Glyph's feed | Updater | n/a | Later track |
+| Update checks to Glyph's feed | The updater, once `keys/update/` opens the gate | every 6 hours | [Updates](#security-updates) |
 
 ## Background connections: Location
 
@@ -323,7 +354,7 @@ The Windows installer and uninstaller (`browser/installer/windows/nsis/`) are bu
 | Taskbar IDs, reinstall marker | `Software\Mozilla\Glyph` (unchanged) | `widget/windows/WinTaskbar.cpp:259-262`, `ReinstallCheck.sys.mjs` (patch 050) |
 | Profile the uninstaller offers to refresh | `%APPDATA%\Glyph\Glyph\installs.ini` | the profile root, vendor and name |
 
-Glyph builds without the updater, so without the maintenance service: the installer no longer cleans the maintenance service's logs. Only the stub installer (`stub.nsh`, `test_stub.nsi`), which Firefox builds for 32-bit Windows only, still names `Mozilla\Firefox`; `scripts/try-checks.py pings` fails if any other installer source does, or includes one of those.
+Glyph builds without the maintenance service (`build/mozconfig.win64`), with or without the updater: the installer no longer cleans the maintenance service's logs. Only the stub installer (`stub.nsh`, `test_stub.nsi`), which Firefox builds for 32-bit Windows only, still names `Mozilla\Firefox`; `scripts/try-checks.py pings` fails if any other installer source does, or includes one of those.
 
 ### Pocket
 
@@ -437,7 +468,7 @@ Sync needs a Mozilla account; `identity.fxaccounts.enabled` locked false (see [M
 |---|---|---|
 | Philosophy: per-site shield that lowers or raises protection | New UI | A patch adding the shield to the site identity panel, built on Firefox's per-site exceptions (tracking protection allow list, `privacy.fingerprintingProtection.overrides` per site). |
 | Philosophy: Strict switch that adds resistFingerprinting | New UI | A patch adding a Strict switch that sets `privacy.resistFingerprinting` (and Firefox's Strict tracking protection category). |
-| Security: updates with Glyph's own key and feed | The update URL is not a preference since Firefox 70 (`browser/app/profile/firefox.js:164`); the signing key is compiled in. The current `build/mozconfig` also has `--disable-updater`. | Build config for the update URL and channel, Glyph's MAR signing certificates in the updater, and a feed server. The `AppUpdateURL` policy exists in the 161 schema but would only redirect the feed, not change the key. |
+| Security: updates with Glyph's own key and feed | The update URL is not a preference since Firefox 70 (`browser/app/profile/firefox.js:164`); the signing key is compiled in. | Done on the build side ([Updates](#security-updates)), gated on the owner's certificates in `keys/update/`. Still to come: the `glyph-updates` feed and the release workflow that makes, signs and publishes MARs. |
 | Privacy: crash reports stay local, with a button to copy one for a GitHub issue | The crash reporter client and `about:crashes` submit to the URL compiled into `application.ini` (`build/application.ini.in:50`). | Build with an empty `MOZ_CRASHREPORTER_URL` or patch out submission in the client and in `about:crashes`, then add the copy button. Note that `build/mozconfig` currently has `--disable-crashreporter`, which stops crash dumps being written at all; that would conflict with "crash reports stay local". |
 | Privacy: DNS provider chosen at first run | First-run UI | A first-run page that sets `network.trr.uri` / `network.trr.custom_uri`. Quad9 is the default until then. |
 | Background connections: search suggestions first-run toggle | First-run UI | A first-run page that sets `browser.search.suggest.enabled`. |
@@ -462,7 +493,7 @@ Sync needs a Mozilla account; `identity.fxaccounts.enabled` locked false (see [M
 
 2. Ship `glyph.cfg` in the installation directory (the GRE directory, next to the executable; on macOS, `Contents/Resources`).
 
-Firefox reads `general.config.filename` from the default branch (`extensions/pref/autoconfig/src/nsReadConfig.cpp:158`) and clears any user value first, so a profile cannot redirect it (`nsReadConfig.cpp:131-135`, `:165-167`). It loads the file from the GRE directory (`nsReadConfig.cpp:252`). `general.config.obscure_value` defaults to 13 (`modules/libpref/init/all.js:69`), which would make Firefox subtract 13 from every byte (`nsReadConfig.cpp:297-299`), so it must be set to 0 for a plain-text file. The first line of the file is skipped (`nsReadConfig.cpp:203` passes `isEncoded` = true, used as `skipFirstLine` in `extensions/pref/autoconfig/src/nsJSConfigTriggers.cpp:96`), which is why `glyph.cfg` starts with a comment. Firefox runs the file in a sandbox that offers only the preference functions on the beta and release update channels (`nsReadConfig.cpp:152-156`); Glyph builds on the default channel, so `glyph-autoconfig.js` turns the sandbox on explicitly. `glyph.cfg` uses only `defaultPref` and `lockPref`, which the sandbox offers.
+Firefox reads `general.config.filename` from the default branch (`extensions/pref/autoconfig/src/nsReadConfig.cpp:158`) and clears any user value first, so a profile cannot redirect it (`nsReadConfig.cpp:131-135`, `:165-167`). It loads the file from the GRE directory (`nsReadConfig.cpp:252`). `general.config.obscure_value` defaults to 13 (`modules/libpref/init/all.js:69`), which would make Firefox subtract 13 from every byte (`nsReadConfig.cpp:297-299`), so it must be set to 0 for a plain-text file. The first line of the file is skipped (`nsReadConfig.cpp:203` passes `isEncoded` = true, used as `skipFirstLine` in `extensions/pref/autoconfig/src/nsJSConfigTriggers.cpp:96`), which is why `glyph.cfg` starts with a comment. Firefox runs the file in a sandbox that offers only the preference functions on the beta and release update channels (`nsReadConfig.cpp:152-156`); Glyph builds on the default channel until the updater gate opens (then release), so `glyph-autoconfig.js` turns the sandbox on explicitly either way. `glyph.cfg` uses only `defaultPref` and `lockPref`, which the sandbox offers.
 
 **Policies (`policies.json`).** Ship it as `distribution/policies.json` in the installation directory (`XREAppDist`, read at `toolkit/components/enterprisepolicies/EnterprisePoliciesParent.sys.mjs:797-799`). On Linux builds with system policies enabled, `/etc/<app>/policies/policies.json` takes precedence (`EnterprisePoliciesParent.sys.mjs:778-786`).
 

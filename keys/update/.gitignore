@@ -1,0 +1,7 @@
+# Only public certificates (*.der) and the README belong here. Private keys,
+# key stores and NSS databases never do, whatever their name.
+*
+!.gitignore
+!README.md
+!primary.der
+!secondary.der

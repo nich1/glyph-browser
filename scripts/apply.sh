@@ -11,6 +11,11 @@
 #    stops the script with its name. Then scripts/apply-fixups.py repairs
 #    what the patches leave inconsistent (cargo checksums of patched vendored
 #    crates) and makes every Glean ping obey the data-collection switch.
+#    Last, scripts/updater.sh decides whether the build has the updater: only
+#    with Glyph's certificates in keys/update/, which it then copies into the
+#    updater (keys/update/README.md). It writes firefox-src/.glyph-updater,
+#    which build/mozconfig reads, and checks the certificates and
+#    GLYPH_UPDATE_CHANNEL before anything in the tree is touched.
 #
 # 2. Copies the branding directory branding/glyph/ to browser/branding/glyph/,
 #    where build/mozconfig's --with-branding points. Two macOS files can only
@@ -124,11 +129,19 @@ fi
 sha256() {
   if command -v sha256sum > /dev/null 2>&1; then sha256sum; else shasum -a 256; fi
 }
+# The updater's certificates, if any (scripts/updater.sh).
+update_certs=()
+for f in keys/update/primary.der keys/update/secondary.der; do
+  if [[ -f "$f" ]]; then update_certs+=("$f"); fi
+done
 fingerprint="$(
-  for f in scripts/apply.sh scripts/apply-fixups.py scripts/winicon.py scripts/winversion.py scripts/fetch-extensions.py "$mozconfig"            ${patches[@]+"${patches[@]}"} ${branding[@]+"${branding[@]}"}            ${settings[@]+"${settings[@]}"} ${pins[@]+"${pins[@]}"}; do
-    printf '%s\n' "$f"
-    sha256 < "$f"
-  done | sha256 | cut -d' ' -f1
+  {
+    for f in scripts/apply.sh scripts/apply-fixups.py scripts/winicon.py scripts/winversion.py scripts/fetch-extensions.py scripts/updater.sh "$mozconfig"            ${patches[@]+"${patches[@]}"} ${branding[@]+"${branding[@]}"}            ${settings[@]+"${settings[@]}"} ${pins[@]+"${pins[@]}"} ${update_certs[@]+"${update_certs[@]}"}; do
+      printf '%s\n' "$f"
+      sha256 < "$f"
+    done
+    printf 'GLYPH_UPDATE_CHANNEL=%s\n' "${GLYPH_UPDATE_CHANNEL:-}"
+  } | sha256 | cut -d' ' -f1
 )"
 
 if [[ -f "$busy_marker" ]]; then
@@ -150,6 +163,11 @@ if ((${#extension_ids[@]})); then
   "$python" scripts/fetch-extensions.py \
     || die "could not download and verify the extensions pinned in extensions/extensions.json."
 fi
+
+# Check the updater's certificates and channel before touching the tree, so a
+# missing or bad certificate leaves firefox-src/ as it was.
+bash scripts/updater.sh state > /dev/null \
+  || die "the updater's certificates in keys/update/ or GLYPH_UPDATE_CHANNEL are not usable (see above)."
 
 touch "$busy_marker"
 
@@ -192,6 +210,12 @@ py=python3
 "$py" -c 'import sys' > /dev/null 2>&1 || py=python
 "$py" scripts/apply-fixups.py "$src" ${patches[@]+"${patches[@]}"} \
   || die "scripts/apply-fixups.py failed; firefox-src/ is partly patched.
+Run scripts/fetch.sh for a clean tree, then scripts/apply.sh again."
+
+# The updater gate: on only with Glyph's certificates in keys/update/, which it
+# copies into the updater. Writes firefox-src/.glyph-updater for build/mozconfig.
+bash scripts/updater.sh apply "$src" \
+  || die "scripts/updater.sh failed; firefox-src/ is partly patched.
 Run scripts/fetch.sh for a clean tree, then scripts/apply.sh again."
 
 # --- 2. Branding --------------------------------------------------------------

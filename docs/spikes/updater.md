@@ -2,7 +2,7 @@
 
 **Question:** can Firefox's built-in updater install updates signed with Glyph's key from a static feed, with no Mozilla update servers?
 
-**Status:** written recipe. Nothing here is built yet. The hands-on part (update 0.0.1 to 0.0.2 on Linux, then Windows) waits for S1 and follows the test plan in section 6.
+**Status:** the build side is in place behind a gate: `scripts/updater.sh` turns the updater on only when `keys/update/` holds Glyph's certificates, named `primary.der` and `secondary.der` there rather than the `keys/mar/glyph-mar-{1,2}.der` this recipe suggests (`keys/update/README.md`, `docs/BUILDING.md`, "The updater gate"). `.github/workflows/updater-proof.yml` runs section 6's signature, channel and downgrade tests on Linux with throwaway TEST keys, by applying MARs with the built updater directly. The in-browser flow (feed check, download, staging, restart; steps 8 to 11 and 14 to 17) and the Windows steps are still to do.
 
 **Short answer:** yes. The client does the version filtering itself, so a static `update.xml` per platform works. The signing key is a pair of DER files compiled into the updater, so swapping in Glyph's key means replacing those files before the build. Three things need care: the Windows maintenance service can't be used, the update URL is a build-time patch rather than a pref, and the updater accepts exactly one signature per MAR, which shapes key rotation.
 
