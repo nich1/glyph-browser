@@ -285,8 +285,9 @@ jobs:
         run: python scripts/check-package.py "$INSTALL" --run
 
       # The README's "Installing for all users": the same installer with
-      # /InstallDirectoryPath= into Program Files, as the README writes it, so
-      # the documented command can't drift. The runner's account is an
+      # /InstallDirectoryPath= into Program Files, as the README writes it.
+      # This runs only on main; on a pull request, scripts/check.sh's "README's
+      # all-users install command" check refuses a changed line. The runner's account is an
       # administrator without a UAC prompt, so the installer's elevation
       # (toolkit/mozapps/installer/windows/nsis/common.nsh, InstallOnInitCommon)
       # goes through unattended; the README's prompt is not tested here.
