@@ -469,6 +469,25 @@ check_feed() {
   run_selftest scripts/release/feed.py
 }
 
+# No script checks a whole string with .match( and a regex anchored ^...$,
+# which also accepts a trailing newline (#52, #66): it uses fullmatch. The
+# selftest first proves each form is still found.
+check_regex_guard() {
+  local name="whole-string regex checks use fullmatch (scripts/regex-guard.py)"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  local out
+  if out="$("$python" -I scripts/regex-guard.py selftest 2>&1 && "$python" -I scripts/regex-guard.py check 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 # Checks are not numbered (see the top of this file): pull requests that each
 # added "check 16" conflicted with one another. A comment that opens with a
 # number, or a document under docs/, .claude/ or AGENTS.md that cites
@@ -544,6 +563,7 @@ check_winicon
 check_bench
 check_patch_issues
 check_feed
+check_regex_guard
 check_unnumbered
 check_private_keys
 check_updater_gate

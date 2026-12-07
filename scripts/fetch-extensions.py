@@ -54,11 +54,11 @@ def load_manifest():
         die("extensions/extensions.json needs a non-empty \"extensions\" list")
     for e in entries:
         where = f"extensions/extensions.json entry {e.get('id', '?')!r}"
-        if not isinstance(e.get("id"), str) or not ID_RE.match(e["id"]):
+        if not isinstance(e.get("id"), str) or not ID_RE.fullmatch(e["id"]):
             die(f"{where}: \"id\" is not a valid add-on ID")
         if not isinstance(e.get("version"), str) or not e["version"]:
             die(f"{where}: \"version\" is missing")
-        if not isinstance(e.get("sha256"), str) or not SHA_RE.match(e["sha256"]):
+        if not isinstance(e.get("sha256"), str) or not SHA_RE.fullmatch(e["sha256"]):
             die(f"{where}: \"sha256\" must be 64 lowercase hex digits")
         if not isinstance(e.get("size"), int) or e["size"] <= 0:
             die(f"{where}: \"size\" must be a positive integer")

@@ -63,7 +63,7 @@ def fix_cargo_checksums(src, patches):
         with open(patch, encoding="utf-8") as f:
             text = f.read()
         for path in DIFF_PATH.findall(text):
-            m = CRATE_FILE.match(path)
+            m = CRATE_FILE.fullmatch(path)
             if m and m.group(2) != ".cargo-checksum.json":
                 crates.setdefault(m.group(1), set()).add(m.group(2))
 
