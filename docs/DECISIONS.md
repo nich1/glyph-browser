@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, on 2026-12-06. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -18,7 +18,13 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 
 ## Security
 
-- **Updates:** built-in auto-updater, with our own signing key and feed.
+- **Updates:** built-in auto-updater, with our own signing key and feed (chosen 2026-12-06):
+  - Feed: a separate `glyph-updates` repository on GitHub Pages (`nich1.github.io/glyph-updates`). Moving it later takes a release that points to the new address.
+  - Channels: release and nightly, each with its own update channel, so nightly installs update daily and beta installs get releases only.
+  - Windows installs per user (in the user's own folder, as Chrome does), so updates install without an administrator prompt.
+  - Complete updates only, no partial ones. Checked every 6 hours, downloaded in the background, installed on the next restart.
+  - Linux updates itself only in the plain tarball; other Linux formats, if any, update through their own channel.
+  - Keys: a signing key held as a GitHub secret, and an offline recovery key. Offline copies of both are kept in the owner's Vaultwarden only. If both keys are ever lost, users reinstall by hand.
 - **Safe Browsing:** off. The README says so plainly. uBlock Origin's malware and phishing lists are on by default instead. Revisit if users ask for it.
 - **Certificate revocation:** CRLite.
 - **JIT:** on everywhere for v1. A hardened mode that turns it off for unfamiliar sites is a candidate for v2.
@@ -30,6 +36,11 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Telemetry:** none. No telemetry, studies or crash upload. Crash reports stay local, with a button to copy one for a GitHub issue.
 - **Ad and tracker blocking:** uBlock Origin, bundled.
 - **Fingerprinting:** randomize per site (Firefox's Fingerprinting Protection) in all windows. resistFingerprinting only through the Strict switch.
+- **Strict switch** (chosen 2026-12-06; design in `docs/strict-switch.md`): Firefox's Strict tracking protection plus resistFingerprinting.
+  - It lives in Settings; the shield shows whether it is on and offers the per-site exception.
+  - Letterboxing is off under Strict, with a "Letterbox pages" checkbox to opt in.
+  - Websites keep the dark theme under Strict, accepting that dark-mode users stand out a little.
+  - A per-site exception removes that site's fingerprinting protection, and the shield says so. A fallback to Standard's protection is a later improvement.
 - **Cookies:** partitioned per site (Total Cookie Protection). Clearing on exit is off by default.
 - **DNS:** DNS over HTTPS to a provider chosen at first run (Quad9 preselected), falling back to system DNS.
 - **Default search:** DuckDuckGo.
@@ -50,3 +61,4 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Sync:** none.
 - **New tab shortcuts:** Ground News only, in every region, in place of Firefox's (in the US: Wikipedia, YouTube, AP News, Reddit). Its logo ships with Glyph, so the shortcut shows it from the first launch.
 - **Theme:** dark by default, for the browser and for websites that offer a dark version. Users can pick another theme.
+- **Bookmarks toolbar:** always shown, so starred pages are in reach on every page. Users can hide it.

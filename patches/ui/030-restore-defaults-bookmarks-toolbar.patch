@@ -1,0 +1,32 @@
+Make Customize's Restore Defaults keep Glyph's bookmarks toolbar visibility.
+
+Glyph shows the bookmarks toolbar always, with a default-branch value of
+browser.toolbars.bookmarks.visibility (settings/glyph.cfg); Firefox's
+default is "newtab" (browser/app/profile/firefox.js:3186-3190). Restore
+Defaults sets each toolbar to its area's defaultCollapsed
+(browser/components/customizableui/CustomizableUI.sys.mjs:4752-4760), and
+for the bookmarks toolbar that writes the value into this pref
+(browser/base/content/browser.js:3080-3093). The bookmarks area's
+defaultCollapsed is "newtab", written out (CustomizableUI.sys.mjs:443), so
+Restore Defaults hid the toolbar again outside the new tab page.
+
+This takes defaultCollapsed from the default branch of the pref, keeping
+"newtab" when it has no default value.
+---
+diff --git a/browser/components/customizableui/CustomizableUI.sys.mjs b/browser/components/customizableui/CustomizableUI.sys.mjs
+index 0908641..a74402f 100644
+--- a/browser/components/customizableui/CustomizableUI.sys.mjs
++++ b/browser/components/customizableui/CustomizableUI.sys.mjs
+@@ -440,7 +440,11 @@ var CustomizableUIInternal = {
+       {
+         type: CustomizableUI.TYPE_TOOLBAR,
+         defaultPlacements: ["personal-bookmarks"],
+-        defaultCollapsed: "newtab",
++        // Glyph: Restore Defaults returns the toolbar to the visibility
++        // settings/glyph.cfg makes the default, not Firefox's "newtab".
++        defaultCollapsed: Services.prefs
++          .getDefaultBranch("")
++          .getCharPref("browser.toolbars.bookmarks.visibility", "newtab"),
+       },
+       true
+     );
