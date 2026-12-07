@@ -54,6 +54,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
   - A per-site exception removes that site's fingerprinting protection, and the shield says so. A fallback to Standard's protection is a later improvement.
 - **Cookies:** partitioned per site (Total Cookie Protection). Clearing on exit is off by default.
 - **DNS:** DNS over HTTPS to a provider chosen at first run (Quad9 preselected), falling back to system DNS. The first-run screen offers Quad9, Mullvad, Cloudflare and a custom provider (chosen 2026-12-07).
+  - Encrypted DNS is on from the first launch, before the choice, except on networks that signal they filter DNS (schools, workplaces, parental controls), where Glyph uses the network's DNS, as Firefox's own rollout does. The welcome screen says so, and Settings can override it (chosen 2026-12-07). How Glyph detects those networks is still to be designed.
 - **First-run screen** (chosen 2026-12-07; design in `docs/first-run.md`): Glyph's pages inside Firefox's own welcome screen. Profiles made before the screen existed see it once, on the first launch after the update.
 - **Default search:** DuckDuckGo.
 
