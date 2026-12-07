@@ -203,13 +203,17 @@ class Browser:
         self.log = None
         self.starts = 0
 
-    def start(self, wait=120):
+    def start(self, wait=120, prefs=None):
+        """prefs: extra user prefs, {name: value}, for a test that needs them."""
         self.starts += 1
         profile = self.work / f"profile-{self.starts}"
         profile.mkdir(parents=True)
         # Port 0: Marionette picks a free port and writes it to the profile.
-        # Nothing else is set: the test runs Glyph's own settings.
-        (profile / "user.js").write_text('user_pref("marionette.port", 0);\n')
+        # Nothing else is set unless the caller asks: the test runs Glyph's
+        # own settings.
+        lines = ['user_pref("marionette.port", 0);']
+        lines += [f"user_pref({json.dumps(k)}, {json.dumps(v)});" for k, v in (prefs or {}).items()]
+        (profile / "user.js").write_text("\n".join(lines) + "\n")
         env = dict(os.environ)
         env["MOZ_HEADLESS"] = "1"
         # Lets Marionette run chrome-context scripts (reading prefs, the console)

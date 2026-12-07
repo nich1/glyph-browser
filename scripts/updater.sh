@@ -23,6 +23,17 @@
 #     110-128); replacing all six means no channel falls back to a Mozilla
 #     key. xpcshellCertificate.der feeds only the test updater, which
 #     --disable-tests doesn't build.
+#   - writes this build's update version over the @GLYPH_UPDATE_VERSION@
+#     placeholder that patches/updater/030-update-version.patch puts in the
+#     updater (updater.cpp) and the update service (UpdateService.sys.mjs).
+#     It is Firefox's version as three numbers, then the build number:
+#     161.0.1.812. The build number is the count of commits up to the
+#     checked-out one (git rev-list --count HEAD), which grows with every
+#     commit on main, so a build of a later commit has a higher update
+#     version, and the updater refuses a MAR of the same or an older one
+#     (docs/DECISIONS.md, Security > Updates). It needs the full history: in
+#     a shallow clone the count is wrong, so apply stops. With the updater
+#     off, the placeholder becomes empty, which keeps Firefox's comparison.
 #   - for the nightly channel, sets the default of app.update.channel in
 #     browser/app/profile/channel-prefs.js to "nightly". The build itself stays
 #     on Firefox's release channel (build/mozconfig), so a nightly has the
@@ -33,12 +44,15 @@
 # build/mozconfig reads:
 #   updater=on|off
 #   channel=release|nightly      (only when on)
+#   update_version=161.0.1.812   (only when on: the version to stamp on this
+#                                 build's MAR with `mar -V`, and the feed's
+#                                 appVersion for it)
 #
 # The channel is GLYPH_UPDATE_CHANNEL: release (the default) or nightly. Its
 # MAR channel ID is glyph-<channel> (build/mozconfig).
 #
-# Needs openssl when the certificates are present. Bash 3.2 and BSD tools
-# (apply.sh runs on macOS).
+# Needs openssl and git when the certificates are present. Bash 3.2 and BSD
+# tools (apply.sh runs on macOS).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -59,6 +73,9 @@ secondary_slots="release_secondary.der nightly_aurora_level3_secondary.der dep2.
 test_slot="xpcshellCertificate.der"
 updater_dir="toolkit/mozapps/update/updater"
 channel_prefs="browser/app/profile/channel-prefs.js"
+# Where patches/updater/030-update-version.patch puts the placeholder.
+version_placeholder="@GLYPH_UPDATE_VERSION@"
+version_files="toolkit/mozapps/update/updater/updater.cpp toolkit/mozapps/update/UpdateService.sys.mjs"
 channel_line='pref("app.update.channel", "@MOZ_UPDATE_CHANNEL@");'
 
 have_openssl() {
@@ -146,11 +163,53 @@ decide_channel() {
   esac
 }
 
+# Sets update_version: Firefox's version in `version` as major.minor.patch,
+# then the build number, the count of commits up to HEAD.
+decide_update_version() {
+  local v re='^([0-9]+)\.([0-9]+)(\.([0-9]+))?$' base count shallow
+  [[ -f "$root/version" ]] || die "no version file in $root."
+  v="$(tr -d '[:space:]' < "$root/version")"
+  [[ "$v" =~ $re ]] || die "version is '$v', not a Firefox release version like 161.0.1 or 162.0, which the update version needs."
+  base="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[4]:-0}"
+  command -v git > /dev/null 2>&1 || die "the update version's build number needs git, which is not installed."
+  # Plain git in $root, not git -C: MSYS_NO_PATHCONV (above) would hand Git for
+  # Windows a path it cannot read.
+  shallow="$(cd "$root" && git rev-parse --is-shallow-repository 2> /dev/null)" \
+    || die "$root is not a git checkout; the update version's build number is its commit count."
+  [[ "$shallow" == false ]] || die "$root is a shallow clone, so its commit count is not the build number.
+Fetch the full history (actions/checkout with fetch-depth: 0, or git fetch --unshallow)."
+  count="$(cd "$root" && git rev-list --count HEAD)" || die "git rev-list --count HEAD failed in $root."
+  [[ "$count" =~ ^[1-9][0-9]*$ ]] || die "git rev-list --count HEAD printed '$count'."
+  update_version="$base.$count"
+}
+
+# put_version SRC VALUE: writes VALUE over the quoted placeholder, which must
+# be in each file exactly once.
+put_version() {
+  local src="$1" value="$2" f count
+  for f in $version_files; do
+    [[ -f "$src/$f" ]] || die "$f is missing from the Firefox source."
+    count="$({ grep -oF "\"$version_placeholder\"" "$src/$f" || true; } | wc -l | tr -d ' ')"
+    [[ "$count" == 1 ]] || die "expected \"$version_placeholder\" once in $f, found it $count times.
+Is patches/updater/030-update-version.patch applied?"
+  done
+  for f in $version_files; do
+    awk -v from="\"$version_placeholder\"" -v to="\"$value\"" \
+      '{ i = index($0, from); if (i) $0 = substr($0, 1, i - 1) to substr($0, i + length(from)) } { print }' \
+      "$src/$f" > "$src/$f.glyph-tmp"
+    mv "$src/$f.glyph-tmp" "$src/$f"
+    if ! grep -qF "\"$value\"" "$src/$f" || grep -qF "$version_placeholder" "$src/$f"; then
+      die "could not write the update version into $f."
+    fi
+  done
+}
+
 cmd_state() {
   decide "$root/keys/update"
   if [[ "$gate" == on ]]; then
     decide_channel
-    echo "updater=on channel=$channel ($why)"
+    decide_update_version
+    echo "updater=on channel=$channel update_version=$update_version ($why)"
   else
     echo "updater=off ($why)"
   fi
@@ -162,11 +221,13 @@ cmd_apply() {
   decide "$root/keys/update"
   local marker="$src/.glyph-updater"
   if [[ "$gate" == off ]]; then
+    put_version "$src" ""
     printf 'updater=off\n' > "$marker"
     echo "Updater: OFF, because $why. The build keeps --disable-updater."
     return
   fi
   decide_channel
+  decide_update_version
 
   # Firefox's certificates are exactly the seven this script knows, so a new
   # or renamed slot can't be left trusting a Mozilla key.
@@ -185,6 +246,9 @@ Firefox changed its updater certificates: update the slot lists in scripts/updat
       || die "a certificate in keys/update/ has the same key as Firefox's own $f. Glyph's keys must be Glyph's."
   done
 
+  # The first change to the tree. put_version checks both files before writing either.
+  put_version "$src" "$update_version"
+
   if [[ "$channel" == nightly ]]; then
     local prefs="$src/$channel_prefs" count
     count="$(grep -cxF "$channel_line" "$prefs" || true)"
@@ -201,8 +265,9 @@ Firefox's channel-prefs.js changed: update scripts/updater.sh."
     cmp -s "$root/keys/update/$f" "$src/$updater_dir/$f" || die "copying $f failed."
   done
 
-  printf 'updater=on\nchannel=%s\n' "$channel" > "$marker"
+  printf 'updater=on\nchannel=%s\nupdate_version=%s\n' "$channel" "$update_version" > "$marker"
   echo "Updater: ON, because $why. Channel $channel (MAR channel ID glyph-$channel)."
+  echo "  update version $update_version"
   echo "  primary   SHA-256 $(fingerprint "$root/keys/update/release_primary.der")"
   echo "            $primary_slots"
   echo "  secondary SHA-256 $(fingerprint "$root/keys/update/release_secondary.der")"
@@ -238,14 +303,23 @@ cmd_selftest() {
   for i in 1 2 3 4 5 6 7; do mk "moz$i" 2048; done
   openssl x509 -inform DER -in a.der -out a.pem
 
-  # A fake Glyph checkout (just this script) and a fake Firefox tree.
+  # A fake Glyph checkout (this script and `version`, in a git repository of
+  # three commits) and a fake Firefox tree.
+  git_q() { git -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false "$@" > /dev/null; }
   fresh() { # [primary-file secondary-file]: put in keys/update/ under the six slot names
     rm -rf repo src
-    mkdir -p repo/scripts repo/keys/update "src/$updater_dir" src/browser/app/profile
+    mkdir -p repo/scripts repo/keys/update "src/$updater_dir" src/browser/app/profile src/toolkit/mozapps/update
     cp "$root/scripts/updater.sh" repo/scripts/
+    printf '161.0.1\n' > repo/version
+    git_q -C repo init -q
     local n=1 f
+    for n in 1 2 3; do git_q -C repo commit -q --allow-empty -m "commit $n"; done
+    n=1
     for f in $primary_slots $secondary_slots $test_slot; do cp "moz$n.der" "src/$updater_dir/$f"; n=$((n + 1)); done
     printf '%s\n%s\n' '// channel prefs' "$channel_line" > "src/$channel_prefs"
+    for f in $version_files; do
+      printf '%s\n%s\n' '// fake' "const V = \"$version_placeholder\";" > "src/$f"
+    done
     if [[ -n "${1:-}" ]]; then for f in $primary_slots; do cp "$1" "repo/keys/update/$f"; done; fi
     if [[ -n "${2:-}" ]]; then for f in $secondary_slots; do cp "$2" "repo/keys/update/$f"; done; fi
   }
@@ -267,6 +341,13 @@ cmd_selftest() {
     for f in $secondary_slots; do cmp -s "$2" "src/$updater_dir/$f" || return 1; done
     cmp -s moz7.der "src/$updater_dir/$test_slot"
   }
+  version_is() { # value: each placeholder file now holds "value", once
+    local f
+    for f in $version_files; do
+      grep -qF "const V = \"$1\";" "src/$f" || return 1
+      ! grep -qF '@GLYPH_UPDATE_VERSION@";' "src/$f" || return 1
+    done
+  }
   untouched() { # each slot still holds the fake Firefox certificate fresh put there
     local n=1 f
     for f in $primary_slots $secondary_slots $test_slot; do
@@ -284,12 +365,53 @@ cmd_selftest() {
   run pass "no certificates: off" "Updater: OFF" GLYPH_UPDATE_CHANNEL=
   expect_true "no certificates: marker says off" grep -qx 'updater=off' src/.glyph-updater
   expect_true "no certificates: Firefox's slots untouched" untouched
+  expect_true "no certificates: the update version is empty" version_is ""
+  expect_true "no certificates: no update_version in the marker" bash -c '! grep -q update_version src/.glyph-updater'
 
   fresh a.der b.der
   run pass "both certificates: on" "Updater: ON" GLYPH_UPDATE_CHANNEL=
   expect_true "both certificates: six slots replaced, test slot kept" slots_are a.der b.der
   expect_true "both certificates: marker says on, release" grep -qx 'channel=release' src/.glyph-updater
   expect_true "release channel: channel-prefs.js untouched" grep -qxF "$channel_line" "src/$channel_prefs"
+  expect_true "update version: 161.0.1 and 3 commits" version_is 161.0.1.3
+  expect_true "update version: in the marker" grep -qx 'update_version=161.0.1.3' src/.glyph-updater
+  expect_true "update version: state prints it" bash -c 'bash repo/scripts/updater.sh state | grep -qF "update_version=161.0.1.3"'
+
+  fresh a.der b.der
+  git_q -C repo commit -q --allow-empty -m "commit 4"
+  run pass "update version: one more commit" "update version 161.0.1.4" GLYPH_UPDATE_CHANNEL=
+  expect_true "update version: one more commit, in the files" version_is 161.0.1.4
+  fresh a.der b.der
+  printf '162.0\n' > repo/version
+  run pass "update version: a two-number Firefox version" "update version 162.0.0.3" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '162.0b3\n' > repo/version
+  run fail "update version: a beta version" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  expect_true "update version: a beta version, Firefox's slots untouched" untouched
+  fresh a.der b.der
+  printf '161.0.1.5\n' > repo/version
+  run fail "update version: four numbers" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  : > repo/version
+  run fail "update version: empty version file" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  rm -rf repo/.git
+  run fail "update version: not a git checkout" "not a git checkout" GLYPH_UPDATE_CHANNEL=
+  expect_true "update version: not a git checkout, Firefox's slots untouched" untouched
+  fresh a.der b.der
+  git_q -C repo add -A
+  git_q -C repo commit -q -m "files"
+  mv repo full
+  git_q clone -q --no-local --depth 1 full repo
+  run fail "update version: a shallow clone" "is a shallow clone" GLYPH_UPDATE_CHANNEL=
+  rm -rf full
+  fresh a.der b.der
+  printf '%s\n' '// no placeholder' > "src/toolkit/mozapps/update/UpdateService.sys.mjs"
+  run fail "update version: placeholder missing" "found it 0 times" GLYPH_UPDATE_CHANNEL=
+  expect_true "update version: placeholder missing, Firefox's slots untouched" untouched
+  fresh
+  printf '%s\n' '"@GLYPH_UPDATE_VERSION@" "@GLYPH_UPDATE_VERSION@"' > "src/toolkit/mozapps/update/updater/updater.cpp"
+  run fail "updater off: placeholder twice" "found it 2 times" GLYPH_UPDATE_CHANNEL=
 
   fresh a.der b.der
   run pass "nightly channel: on" "Channel nightly" GLYPH_UPDATE_CHANNEL=nightly
