@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 75 preferences (28 `lockPref`, 47 `defaultPref`) and 12 top-level policies.
+Totals: 76 preferences (28 `lockPref`, 48 `defaultPref`) and 12 top-level policies.
 
 ## Summary by decision
 
@@ -42,6 +42,7 @@ Totals: 75 preferences (28 `lockPref`, 47 `defaultPref`) and 12 top-level polici
 | Usability | Sync: none | Preference | [Mozilla account and Sync](#mozilla-account-and-sync) |
 | Usability | New tab shortcuts: Ground News, with its logo | Preferences and a patch | [New tab shortcuts](#usability-new-tab-shortcuts) |
 | Usability | Theme: dark | Preference | [Theme](#usability-theme) |
+| Usability | Bookmarks toolbar: always shown | Preference | [Bookmarks toolbar](#usability-bookmarks-toolbar) |
 
 ## Philosophy: works by default, stricter on demand
 
@@ -457,6 +458,16 @@ All three are `defaultPref`, not locked, so the user can still pin, edit or remo
 **Restore Defaults.** Customize's Restore Defaults enables the theme CustomizableUI holds as the default, which Firefox fixes to `default-theme@mozilla.org` (`browser/components/customizableui/CustomizableUI.sys.mjs:23`, `:330`, `:4698`). `patches/ui/020-restore-defaults-glyph-theme.patch` takes it from the default branch of this pref instead, so Restore Defaults returns to Dark, and Dark counts as the default state that leaves the button disabled (`:5159-5163`).
 
 **Websites.** `layout.css.prefers-color-scheme.content-override` stays at Firefox's default, 2 (`modules/libpref/init/StaticPrefList.yaml:11502`), which takes the color scheme pages see from the browser's theme (`layout/style/PreferenceSheet.cpp:216-222`). With Dark, sites that offer a dark version use it. Fingerprinting Protection does not change what pages see here: `CSSPrefersColorScheme` is not among its default targets (`toolkit/components/resistfingerprinting/RFPTargetsDefault.inc`); resistFingerprinting, the Strict switch, would report light.
+
+## Usability: Bookmarks toolbar
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.toolbars.bookmarks.visibility` | `defaultPref` `always` | `newtab`: shown only on the new tab page | `browser/app/profile/firefox.js:3186-3190` |
+
+**Why.** Starring a page saves it to the bookmarks toolbar (`browser.bookmarks.defaultLocation` defaults to `toolbar`, `browser/app/profile/firefox.js:1324`), so with Firefox's default a starred page is out of sight on every page but the new tab. Hiding the toolbar (Ctrl+Shift+B, or the toolbar's context menu) writes a user value that outranks this default (`browser/base/content/browser-places.js:1525-1531`).
+
+**Restore Defaults.** Customize's Restore Defaults sets each toolbar to its area's default visibility, and for the bookmarks toolbar writes it into this pref (`browser/components/customizableui/CustomizableUI.sys.mjs:4752-4760`, `browser/base/content/browser.js:3080-3093`). Firefox writes that default out as `newtab` (`CustomizableUI.sys.mjs:443`); `patches/ui/030-restore-defaults-bookmarks-toolbar.patch` takes it from the default branch of this pref instead, so Restore Defaults keeps the toolbar shown.
 
 ## Mozilla account and Sync
 

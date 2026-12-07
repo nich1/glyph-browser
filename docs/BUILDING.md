@@ -54,7 +54,7 @@ you do:
 
 - `bash`, `curl`, `gpg`, `tar` with xz support, `git` (`apply.sh` uses
   `git apply`), `python3`, and `sha256sum` or `shasum`.
-- Disk: `README.md` says about 40 GB free; that figure has not been measured
+- Disk: tens of gigabytes free; no exact figure has been measured
   here. The source, the object directory and `~/.mozbuild` all take space (the
   CI cache of `~/.mozbuild`, without its `toolchains/`, is about 1.6 GB
   compressed).
