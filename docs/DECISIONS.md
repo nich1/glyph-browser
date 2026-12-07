@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour and the cyan accents chosen on 2026-12-07. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -10,6 +10,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Build:** GitHub Actions.
 - **Name and licence:** Glyph, under MPL 2.0. No Firefox name or logo, except to say which Firefox version a release is based on.
 - **Versions:** Glyph has its own version, starting at 0.1.0 Beta, and every release names its Firefox base ("Glyph 0.1.0 Beta, based on Firefox 161.0.1"). Release tags are `v<version>-beta.<n>` while in beta. Inside the browser the version stays Firefox's (`version`), because extensions and the updater compare it.
+- **Releases** (chosen 2026-12-07; design in `docs/release.md`): each release is built from scratch at its tag, not copied from a nightly, so the download matches the tagged code. Publishing a release waits for the owner's approval; nightlies publish without it. macOS gets no updates until the owner has tested a real update on a Mac.
 - **Channels:** beta releases, and a nightly: the newest build of main that passed the Windows runtime test, published daily as the `nightly` pre-release for testers (started 2026-12-07).
 
 ## Philosophy
@@ -24,6 +25,9 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
   - Windows installs per user (in the user's own folder, as Chrome does), so updates install without an administrator prompt.
   - Complete updates only, no partial ones. Checked every 6 hours, downloaded in the background, installed on the next restart.
   - Linux updates itself only in the plain tarball; other Linux formats, if any, update through their own channel.
+  - Each build's update carries its own build number, so an older update with the same version cannot be offered again (fixed before the first signed release).
+  - Updates download over a plain connection, not Windows' background download service (BITS), which is simpler to audit.
+  - "Download manually" points to the GitHub Releases page.
   - Keys: a signing key held as a GitHub secret, and an offline recovery key. Offline copies of both are kept in the owner's Vaultwarden only. If both keys are ever lost, users reinstall by hand.
 - **Safe Browsing:** off. The README says so plainly. uBlock Origin's malware and phishing lists are on by default instead. Revisit if users ask for it.
 - **Certificate revocation:** CRLite.
@@ -38,6 +42,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Fingerprinting:** randomize per site (Firefox's Fingerprinting Protection) in all windows. resistFingerprinting only through the Strict switch.
 - **Strict switch** (chosen 2026-12-06; design in `docs/strict-switch.md`): Firefox's Strict tracking protection plus resistFingerprinting.
   - It lives in Settings; the shield shows whether it is on and offers the per-site exception.
+  - Turning Strict off undoes only the settings Strict itself changed; settings the user changed by hand stay.
   - Letterboxing is off under Strict, with a "Letterbox pages" checkbox to opt in.
   - Websites keep the dark theme under Strict, accepting that dark-mode users stand out a little.
   - A per-site exception removes that site's fingerprinting protection, and the shield says so. A fallback to Standard's protection is a later improvement.
@@ -60,5 +65,5 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Extensions:** on, anything from addons.mozilla.org.
 - **Sync:** none.
 - **New tab shortcuts:** Ground News only, in every region, in place of Firefox's (in the US: Wikipedia, YouTube, AP News, Reddit). Its logo ships with Glyph, so the shortcut shows it from the first launch.
-- **Theme:** dark by default, for the browser and for websites that offer a dark version. Users can pick another theme.
+- **Theme:** dark by default, for the browser and for websites that offer a dark version. Users can pick another theme. Glyph's accent ends in cyan: the toolbar gradient, the selected tab's border, the Firefox View button and menu lines.
 - **Bookmarks toolbar:** always shown, so starred pages are in reach on every page. Users can hide it.
