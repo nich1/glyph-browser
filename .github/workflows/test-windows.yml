@@ -273,6 +273,13 @@ jobs:
           INSTALL: ${{ steps.install.outputs.install }}
         run: python scripts/check-package.py "$INSTALL" --run
 
+      # Websites keep a dark colour scheme under resistFingerprinting
+      # (patches/fingerprinting/rfp-keep-color-scheme.patch), read in a page.
+      - name: Colour scheme under resistFingerprinting
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: python tests/runtime/colour_scheme_check.py --browser "$EXE"
+
       - name: Compatibility smoke test (information only)
         if: always() && steps.unpack.outcome == 'success'
         continue-on-error: true
