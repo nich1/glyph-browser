@@ -99,9 +99,9 @@ export LD_LIBRARY_PATH="$obj/dist/bin"
 mkdir -p "$work/new"
 cp -a "$base" "$work/new/glyph"
 echo "Glyph updater proof: this file arrived in an update." > "$work/new/glyph/glyph-update-proof.txt"
-(cd "$work/new" && tar -cJf "$work/new.tar.xz" glyph)
+(cd "$work/new" && tar -cf "$work/new.tar" glyph)
 mkmar() { # output channel-id
-  (cd "$src" && ./mach repackage mar --input "$work/new.tar.xz" --mar "$hostmar" --arch x86_64 \
+  (cd "$src" && ./mach repackage mar --input "$work/new.tar" --mar "$hostmar" --arch x86_64 \
     --mar-channel-id "$2" --output "$1") > "$work/repackage-$(basename "$1").log" 2>&1 \
     || { tail -40 "$work/repackage-$(basename "$1").log"; return 1; }
 }
@@ -111,14 +111,15 @@ cp "$work/unsigned.mar" "$work/downgrade-unsigned.mar"
 # Rewrites the product information of an unsigned MAR (modules/libmar/tool/mar.c, -i).
 "$hostmar" -H glyph-release -V 161.0.0 -i "$work/downgrade-unsigned.mar"
 
-info="$("$hostmar" -T "$work/unsigned.mar" 2>&1 | head -20)"
-echo "$info"
+info="$("$hostmar" -T "$work/unsigned.mar" 2>&1 || true)"
+sed -n 1,8p <<<"$info"
 check "the MAR's channel is glyph-release" \
   grep -qF "MAR channel name: glyph-release" <<<"$info"
 check "the MAR's version is $version" \
   grep -qxF "    - Product version: $version" <<<"$info"
+# mar -T prints a signature count only when the MAR has a signature block.
 check "the unsigned MAR has no signature" \
-  grep -qi "signature block found with 0 signature" <<<"$info"
+  bash -c '! grep -qE "Signature block found with [1-9]" <<<"$1"' _ "$info"
 
 # NSS database with the three TEST keys (docs/spikes/updater.md, 2.4).
 db="$work/nssdb"
@@ -143,7 +144,7 @@ check "signmar verifies the good MAR with the primary key" \
   "$signmar" -d "$db" -n glyph-TEST-primary -v "$work/good.mar"
 check "signmar rejects the good MAR with the secondary key" \
   bash -c '! "$1" -d "$2" -n glyph-TEST-secondary -v "$3"' _ "$signmar" "$db" "$work/good.mar"
-info="$("$hostmar" -T "$work/good.mar" 2>&1 | head -20)"
+info="$("$hostmar" -T "$work/good.mar" 2>&1 || true)"
 check "the signed MAR has exactly one signature" \
   grep -qi "signature block found with 1 signature" <<<"$info"
 
