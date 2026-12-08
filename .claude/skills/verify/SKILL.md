@@ -138,6 +138,16 @@ zizmor) catch some of these; the rest only you can check.
 - **A line citation points at the line that does it.** Open each `file:line`
   you cite and check it is the line doing what your sentence says: the read,
   not the constant's definition; the call, not the import (#20, #50).
+- **Every guard in a script is shown to matter.** For a script with a
+  selftest, delete or weaken each line that refuses, checks or cleans up, one
+  at a time, and run the selftest after each. List in the pull request every
+  line whose removal the selftest did not catch, with why it is untested;
+  "the selftest passes" alone is not evidence (#66, #71, #76, #79).
+- **A changed value is checked at every reader.** When a change alters what a
+  value looks like or means (a version's form, a channel, a pref's type),
+  search for every place that reads it, in Glyph and in Firefox, on every
+  platform, and say in the pull request what each reader does with the new
+  form (#68, #79).
 - **A test fails on stock Firefox.** A check that cannot fail proves nothing:
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test
