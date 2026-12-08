@@ -104,8 +104,9 @@ built**. #57 sets `MAR_CHANNEL_ID` and `ACCEPTED_MAR_CHANNEL_IDS` in the
 mozconfig (configure options, `build/moz.configure/update-programs.configure:146-160`).
 The update URL's `%CHANNEL%` is the `app.update.channel` pref: a release
 build gets it from `--enable-update-channel=release`, and for a nightly #57's
-`scripts/updater.sh` rewrites `channel-prefs.js` to `nightly` before the
-build (only for the nightly channel). A release build and a nightly build of
+`scripts/updater.sh` makes `browser/app/generate_channel_prefs.py` write
+`nightly` into `channel-prefs.js` (only for the nightly channel; editing the
+template itself stopped the build, run 47977302087). A release build and a nightly build of
 the same commit are therefore different builds. Main's builds can be one
 channel or the other, not both.
 
@@ -205,7 +206,8 @@ are `signmar` and `mar` from this same run's Linux build, `certutil` and
   (spikes/updater.md, open question 10), and the channel files, which macOS
   packages differently: `update-settings.ini` and `channel-prefs.js` are not
   installed as files there (`browser/installer/package-manifest.in:167-171`
-  and `:276-283`), while #57's nightly switch edits `channel-prefs.js`. Until
+  and `:276-283`), while #57's nightly switch works through the generator of `channel-prefs.js`,
+which the macOS build does not run (`browser/app/moz.build:37-43`). Until
   a macOS updater proof passes, the release still makes and signs the macOS
   MAR and attaches it, but the feed serves the macOS targets an empty
   `<updates></updates>`. macOS users install a new release from the `.dmg`.
