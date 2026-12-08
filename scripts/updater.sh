@@ -164,11 +164,19 @@ decide_channel() {
 }
 
 # Sets update_version: Firefox's version in `version` as major.minor.patch,
-# then the build number, the count of commits up to HEAD.
+# then the build number, the count of commits up to HEAD. Each part is 0 or
+# has no leading zero, the form of DISPLAY_RE in scripts/release/feed.py.
+# Only the file's last line ending (LF, CRLF or CR) is removed: any other
+# space or line in it is refused, never joined into a version.
 decide_update_version() {
-  local v re='^([0-9]+)\.([0-9]+)(\.([0-9]+))?$' base count shallow
+  local v part='(0|[1-9][0-9]*)' re base count shallow
+  re="^$part\.$part(\.$part)?\$"
   [[ -f "$root/version" ]] || die "no version file in $root."
-  v="$(tr -d '[:space:]' < "$root/version")"
+  # The x keeps $( ) from removing trailing newlines itself.
+  v="$(cat "$root/version" && printf x)" || die "could not read $root/version."
+  v="${v%x}"
+  v="${v%$'\n'}"
+  v="${v%$'\r'}"
   [[ "$v" =~ $re ]] || die "version is '$v', not a Firefox release version like 161.0.1 or 162.0, which the update version needs."
   base="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[4]:-0}"
   command -v git > /dev/null 2>&1 || die "the update version's build number needs git, which is not installed."
@@ -394,6 +402,44 @@ cmd_selftest() {
   fresh a.der b.der
   : > repo/version
   run fail "update version: empty version file" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '0161.00.01\n' > repo/version
+  run fail "update version: leading zeros" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  expect_true "update version: leading zeros, Firefox's slots untouched" untouched
+  fresh a.der b.der
+  printf '0161.0.1\n' > repo/version
+  run fail "update version: leading zero, major" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '161.00.1\n' > repo/version
+  run fail "update version: leading zero, minor" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '161.0.01\n' > repo/version
+  run fail "update version: leading zero, patch" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '16 1.0.1\n' > repo/version
+  run fail "update version: a space inside" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  expect_true "update version: a space inside, Firefox's slots untouched" untouched
+  fresh a.der b.der
+  printf ' 161.0.1\n' > repo/version
+  run fail "update version: a leading space" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '161.0.1 \n' > repo/version
+  run fail "update version: a trailing space" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '161.0.1\n\n' > repo/version
+  run fail "update version: a blank second line" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '161.0.1\n162.0\n' > repo/version
+  run fail "update version: two lines" "not a Firefox release version" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '161.0.1\r\n' > repo/version
+  run pass "update version: a CRLF line ending" "update version 161.0.1.3" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '161.0.1' > repo/version
+  run pass "update version: no line ending" "update version 161.0.1.3" GLYPH_UPDATE_CHANNEL=
+  fresh a.der b.der
+  printf '161.0.0\n' > repo/version
+  run pass "update version: zero parts" "update version 161.0.0.3" GLYPH_UPDATE_CHANNEL=
   fresh a.der b.der
   rm -rf repo/.git
   run fail "update version: not a git checkout" "not a git checkout" GLYPH_UPDATE_CHANNEL=
