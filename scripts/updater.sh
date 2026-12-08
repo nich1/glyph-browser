@@ -34,11 +34,20 @@
 #     (docs/DECISIONS.md, Security > Updates). It needs the full history: in
 #     a shallow clone the count is wrong, so apply stops. With the updater
 #     off, the placeholder becomes empty, which keeps Firefox's comparison.
-#   - for the nightly channel, sets the default of app.update.channel in
-#     browser/app/profile/channel-prefs.js to "nightly". The build itself stays
-#     on Firefox's release channel (build/mozconfig), so a nightly has the
-#     same Firefox defaults as a release; only its feed differs. The update
-#     URL's %CHANNEL% is that pref (toolkit/modules/UpdateUtils.sys.mjs:36-41).
+#   - for the nightly channel, makes the default of app.update.channel
+#     "nightly". The build itself stays on Firefox's release channel
+#     (build/mozconfig), so a nightly has the same Firefox defaults as a
+#     release; only its feed differs. The update URL's %CHANNEL% is that pref
+#     (toolkit/modules/UpdateUtils.sys.mjs:36-41). Outside macOS the build
+#     writes the pref from the template browser/app/profile/channel-prefs.js
+#     with browser/app/generate_channel_prefs.py (browser/app/moz.build:37-43),
+#     which substitutes @MOZ_UPDATE_CHANNEL@ with MOZ_UPDATE_CHANNEL
+#     (generate_channel_prefs.py:35). apply changes that one line of the
+#     generator to "nightly" and leaves the template alone: a template without
+#     the placeholder has nothing to substitute, and Firefox's preprocessor
+#     then stops the build with "no preprocessor directives found"
+#     (python/mozbuild/mozbuild/preprocessor.py:358-374, :485-487). macOS
+#     builds the pref differently and keeps "release" (docs/release.md, 1.5).
 #
 # Either way, apply writes the decision to SRC/.glyph-updater, which
 # build/mozconfig reads:
@@ -73,6 +82,9 @@ secondary_slots="release_secondary.der nightly_aurora_level3_secondary.der dep2.
 test_slot="xpcshellCertificate.der"
 updater_dir="toolkit/mozapps/update/updater"
 channel_prefs="browser/app/profile/channel-prefs.js"
+channel_gen="browser/app/generate_channel_prefs.py"
+channel_gen_line='    pp.context["MOZ_UPDATE_CHANNEL"] = buildconfig.substs["MOZ_UPDATE_CHANNEL"]'
+channel_gen_nightly='    pp.context["MOZ_UPDATE_CHANNEL"] = "nightly"'
 # Where patches/updater/030-update-version.patch puts the placeholder.
 version_placeholder="@GLYPH_UPDATE_VERSION@"
 version_files="toolkit/mozapps/update/updater/updater.cpp toolkit/mozapps/update/UpdateService.sys.mjs"
@@ -250,14 +262,17 @@ Firefox changed its updater certificates: update the slot lists in scripts/updat
   put_version "$src" "$update_version"
 
   if [[ "$channel" == nightly ]]; then
-    local prefs="$src/$channel_prefs" count
+    local prefs="$src/$channel_prefs" gen="$src/$channel_gen" count
     count="$(grep -cxF "$channel_line" "$prefs" || true)"
     [[ "$count" == 1 ]] || die "expected the line '$channel_line' once in $channel_prefs, found it $count times.
 Firefox's channel-prefs.js changed: update scripts/updater.sh."
-    awk -v line="$channel_line" '$0 == line { sub(/@MOZ_UPDATE_CHANNEL@/, "nightly") } { print }' \
-      "$prefs" > "$prefs.glyph-tmp"
-    mv "$prefs.glyph-tmp" "$prefs"
-    grep -qxF 'pref("app.update.channel", "nightly");' "$prefs" || die "could not set the nightly channel in $channel_prefs."
+    count="$(grep -cxF "$channel_gen_line" "$gen" || true)"
+    [[ "$count" == 1 ]] || die "expected the line '$channel_gen_line' once in $channel_gen, found it $count times.
+Firefox's generate_channel_prefs.py changed: update scripts/updater.sh."
+    awk -v line="$channel_gen_line" -v to="$channel_gen_nightly" '$0 == line { $0 = to } { print }' \
+      "$gen" > "$gen.glyph-tmp"
+    mv "$gen.glyph-tmp" "$gen"
+    grep -qxF "$channel_gen_nightly" "$gen" || die "could not set the nightly channel in $channel_gen."
   fi
 
   for f in $primary_slots $secondary_slots; do
@@ -317,6 +332,7 @@ cmd_selftest() {
     n=1
     for f in $primary_slots $secondary_slots $test_slot; do cp "moz$n.der" "src/$updater_dir/$f"; n=$((n + 1)); done
     printf '%s\n%s\n' '// channel prefs' "$channel_line" > "src/$channel_prefs"
+    printf '%s\n%s\n%s\n' 'def main(output, input_path):' "$channel_gen_line" '    pp.processFile(fh, result)' > "src/$channel_gen"
     for f in $version_files; do
       printf '%s\n%s\n' '// fake' "const V = \"$version_placeholder\";" > "src/$f"
     done
@@ -373,6 +389,7 @@ cmd_selftest() {
   expect_true "both certificates: six slots replaced, test slot kept" slots_are a.der b.der
   expect_true "both certificates: marker says on, release" grep -qx 'channel=release' src/.glyph-updater
   expect_true "release channel: channel-prefs.js untouched" grep -qxF "$channel_line" "src/$channel_prefs"
+  expect_true "release channel: generate_channel_prefs.py untouched" grep -qxF "$channel_gen_line" "src/$channel_gen"
   expect_true "update version: 161.0.1 and 3 commits" version_is 161.0.1.3
   expect_true "update version: in the marker" grep -qx 'update_version=161.0.1.3' src/.glyph-updater
   expect_true "update version: state prints it" bash -c 'bash repo/scripts/updater.sh state | grep -qF "update_version=161.0.1.3"'
@@ -416,7 +433,11 @@ cmd_selftest() {
   fresh a.der b.der
   run pass "nightly channel: on" "Channel nightly" GLYPH_UPDATE_CHANNEL=nightly
   expect_true "nightly channel: marker" grep -qx 'channel=nightly' src/.glyph-updater
-  expect_true "nightly channel: channel-prefs.js" grep -qxF 'pref("app.update.channel", "nightly");' "src/$channel_prefs"
+  expect_true "nightly channel: generate_channel_prefs.py substitutes nightly" grep -qxF "$channel_gen_nightly" "src/$channel_gen"
+  expect_true "nightly channel: generate_channel_prefs.py's other lines kept" grep -qxF '    pp.processFile(fh, result)' "src/$channel_gen"
+  # The template keeps its placeholder: without it the build's preprocessor
+  # finds nothing to do and stops (run 47977302087).
+  expect_true "nightly channel: channel-prefs.js keeps its placeholder" grep -qxF "$channel_line" "src/$channel_prefs"
 
   fresh a.der b.der
   run fail "unknown channel" "must be release or nightly" GLYPH_UPDATE_CHANNEL=beta
@@ -471,6 +492,9 @@ cmd_selftest() {
   fresh a.der b.der
   printf '%s\n' 'pref("app.update.channel",  "@MOZ_UPDATE_CHANNEL@");' > "src/$channel_prefs"
   run fail "channel-prefs.js changed" "Firefox's channel-prefs.js changed" GLYPH_UPDATE_CHANNEL=nightly
+  fresh a.der b.der
+  printf '%s\n' '    pp.context["MOZ_UPDATE_CHANNEL"] = buildconfig.substs.get("MOZ_UPDATE_CHANNEL")' > "src/$channel_gen"
+  run fail "generate_channel_prefs.py changed" "Firefox's generate_channel_prefs.py changed" GLYPH_UPDATE_CHANNEL=nightly
 
   if ((failures)); then
     echo "updater.sh selftest FAILED: $failures"
