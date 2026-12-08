@@ -53,6 +53,12 @@ signmar -d nssdb -n glyph-mar-1 -s unsigned.mar signed.mar
 signmar -d nssdb -n glyph-mar-1 -v signed.mar
 ```
 
+`scripts/release/sign-mars.sh` does exactly this, in a private temporary
+folder it deletes on every exit, and verifies each signature against
+`keys/update/release_primary.der` rather than the key's own copy. It refuses
+a MAR that already has a signature. The updater proof
+(`.github/workflows/updater-proof.yml`) runs it with a TEST key.
+
 Only that job reads the secrets. The updater workflows may move them into a
 `release` environment that needs the owner's approval
 ([spikes/updater.md](spikes/updater.md), section 5).
