@@ -296,9 +296,12 @@ registration lines in a patch:
   either changed while the browser was closed), Strict turns off at once or
   at the next start. When the category is no longer the one Strict wrote, the
   level is the user's choice: only the resistFingerprinting prefs are put
-  back. A policy that locks tracking protection without a category makes
-  Firefox pick Custom (`matchCBCategory`, `:399-410`), so it turns Strict off
-  the same way.
+  back. Any `EnableTrackingProtection` policy without a `Category`, and any
+  `Cookies` policy, locked or not, makes Firefox pick Custom whenever it
+  matches the category (`matchCBCategory`, `ContentBlockingPrefs.sys.mjs:402-410`),
+  so it turns Strict off the same way. Policies are applied at startup, so
+  with an unlocked `Cookies` policy Strict turns itself off at the next
+  start, as Firefox's own Strict radio does under the same policy.
 - **Without a record, the module writes nothing:** prefs the user sets by
   hand while Strict is off (letterboxing in `about:config`, say) stay as they
   are, across restarts.
@@ -311,8 +314,13 @@ registration lines in a patch:
 - **Locks:** `GlyphStrict.available` is false while the category or
   resistFingerprinting is locked, and `enable()` then refuses. Once on,
   Strict can be turned off unless resistFingerprinting is locked
-  (`canTurnOff`); a locked pref's hidden user value is put back too, so
-  nothing Strict set is left for when the lock goes.
+  (`canTurnOff`). libpref has no call that reads a locked pref's user value
+  (a locked pref reads its default, `Preferences.cpp:1290-1295`), so the
+  module unlocks the pref, reads it and locks it again, with
+  ContentBlockingPrefs and its own observer told to ignore the change. A
+  locked pref's hidden user value is compared and put back like any other,
+  so a category locked to "standard" while Strict is on still has Strict's
+  "strict" removed, and nothing Strict set is left for when the lock goes.
 
 What "clean" means here: after Strict is turned off, every pref Strict
 changed has the user value it had before, or none, as it had before. One
@@ -350,7 +358,14 @@ as off; turning it on and off again leaves the prefs as they were.
   `Locked`, or with `Cookies` locked, disables Firefox's category controls
   (`config/privacy.mjs:302-309`). Glyph's `policies.json` uses none of them
   (`docs/DEFAULTS.md`, Philosophy). If an administrator does, the Strict
-  switch is disabled the same way, through the same helper.
+  switch cannot turn Strict on, through the same helper; while Strict is on
+  it can still turn it off unless resistFingerprinting is locked, and its
+  description says which.
+- Separately from the controls, any `EnableTrackingProtection` policy without
+  a `Category`, or any `Cookies` policy, locked or not, sets the category to
+  Custom (`ContentBlockingPrefs.sys.mjs:402-410`), which turns Strict off.
+  With an unlocked policy the switch stays usable but Strict does not
+  survive the next start, the same as Firefox's own Strict radio.
 
 ## 3. Where the UI lives
 

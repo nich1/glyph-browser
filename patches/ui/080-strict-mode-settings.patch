@@ -25,7 +25,8 @@ the privacy pane's group list, browser/components/preferences/preferences.js:
   and a message with a "View policies" button (about:policies, through
   openTrustedLinkIn, browser/base/content/utilityOverlay.js:118) gives
   keyboard users a stop beside the reason. While Strict is on, the switch
-  stays usable to turn it off whenever GlyphStrict.canTurnOff. The checkbox
+  stays usable to turn it off whenever GlyphStrict.canTurnOff, and its
+  description says so (or that a lock keeps it on). The checkbox
   is disabled too, and when privacy.resistFingerprinting.letterboxing is
   locked.
 
@@ -34,7 +35,7 @@ browser/**/*.ftl rule (browser/locales/jar.mn:16) and linked from
 preferences.xhtml next to preferences.ftl (:48).
 ---
 diff --git a/browser/components/preferences/config/privacy.mjs b/browser/components/preferences/config/privacy.mjs
-index bdcbd11..dfdab94 100644
+index bdcbd11..aa5429f 100644
 --- a/browser/components/preferences/config/privacy.mjs
 +++ b/browser/components/preferences/config/privacy.mjs
 @@ -25,6 +25,8 @@ const lazy = XPCOMUtils.declareLazy({
@@ -111,7 +112,7 @@ index bdcbd11..dfdab94 100644
    etpBanner: {
      inProgress: true,
      card: "never",
-@@ -4016,6 +4069,104 @@ Preferences.addSetting({
+@@ -4016,6 +4069,111 @@ Preferences.addSetting({
    },
  });
  
@@ -162,12 +163,19 @@ index bdcbd11..dfdab94 100644
 +      : glyphStrictUnavailable.value;
 +  },
 +  // When it cannot be turned on, the switch's own description gives the
-+  // reason, so assistive technology reads it with the switch.
++  // reason, so assistive technology reads it with the switch; while Strict
++  // is on, it says the switch can still turn it off.
 +  getControlConfig(config, { glyphStrictUnavailable }) {
 +    if (!glyphStrictUnavailable.value) {
 +      return config;
 +    }
-+    return { ...config, l10nId: "glyph-strict-toggle-managed" };
++    let l10nId = "glyph-strict-toggle-managed";
++    if (lazy.GlyphStrict.enabled) {
++      l10nId = lazy.GlyphStrict.canTurnOff
++        ? "glyph-strict-toggle-managed-on"
++        : "glyph-strict-toggle-managed-locked-on";
++    }
++    return { ...config, l10nId };
 +  },
 +  onUserChange() {
 +    PrivacySettingHelpers.maybeNotifyUserToReload();
@@ -242,10 +250,10 @@ index a91a2b0..ef471f3 100644
    <link rel="localization" href="toolkit/global/mozPageHeader.ftl"/>
 diff --git a/browser/locales/en-US/browser/glyph/strict.ftl b/browser/locales/en-US/browser/glyph/strict.ftl
 new file mode 100644
-index 0000000..8247ba9
+index 0000000..153a3ec
 --- /dev/null
 +++ b/browser/locales/en-US/browser/glyph/strict.ftl
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,40 @@
 +# This Source Code Form is subject to the terms of the Mozilla Public
 +# License, v. 2.0. If a copy of the MPL was not distributed with this
 +# file, You can obtain one at http://mozilla.org/MPL/2.0/.
@@ -270,6 +278,17 @@ index 0000000..8247ba9
 +glyph-strict-toggle-managed =
 +    .label = Use Strict mode
 +    .description = Some of its settings are managed by your organization, so it can’t be turned on here.
++
++# Replaces glyph-strict-toggle while Strict mode is on and the switch can
++# still turn it off.
++glyph-strict-toggle-managed-on =
++    .label = Use Strict mode
++    .description = Some of its settings are managed by your organization. You can turn it off, but not back on here.
++
++# Replaces glyph-strict-toggle while Strict mode is on and cannot be turned off.
++glyph-strict-toggle-managed-locked-on =
++    .label = Use Strict mode
++    .description = Your organization has locked part of Strict mode on, so it can’t be turned off here.
 +
 +glyph-strict-locked =
 +    .message = Your organization manages tracking protection or fingerprinting settings in this browser.

@@ -48,6 +48,14 @@ Turning Strict off undoes only what Strict set (Glyph's decision of
   (modules/libpref/Preferences.cpp:928-958, :1290), so Strict would be half
   on without a word. canTurnOff: false only while resistFingerprinting is
   locked. Putting values back also writes the user value kept behind a lock.
+  A locked pref reads its default (Preferences.cpp:1290-1295) and libpref
+  has no call that reads the user value behind it, so readUser() unlocks the
+  pref, reads it and locks it again (Lock and Unlock notify observers,
+  Preferences.cpp:6471-6499). These reads, and every write the module makes
+  to tracking protection prefs, run with ContentBlockingPrefs.
+  switchingCategory and the module's own reconciling flag set, so neither
+  reacts. A policy locking the category to "standard" while Strict is on
+  thus still gets Strict's hidden "strict" removed.
 
 glyph.strict.* are Glyph's own prefs; the module's fallbacks are their
 defaults.
@@ -66,10 +74,10 @@ index 010e84a..a96b576 100644
  category browser-first-window-ready moz-src:///browser/components/customizableui/SearchWidgetTracker.sys.mjs SearchWidgetTracker.init
 diff --git a/browser/components/protections/GlyphStrict.sys.mjs b/browser/components/protections/GlyphStrict.sys.mjs
 new file mode 100644
-index 0000000..59cfbab
+index 0000000..c6f44a8
 --- /dev/null
 +++ b/browser/components/protections/GlyphStrict.sys.mjs
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,409 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -135,6 +143,14 @@ index 0000000..59cfbab
 +/**
 + * A pref's user value as {type, value}, or null when it has none.
 + *
++ * Libpref reads a locked pref's default value, whatever user value it keeps
++ * behind the lock (modules/libpref/Preferences.cpp:1290), and nsIPrefBranch
++ * has no call that reads that user value. For a locked pref the lock is
++ * lifted for the read and put back at once. Lifting and putting it back each
++ * notify the pref's observers (Preferences.cpp:6471-6499), so the caller runs
++ * this inside quietly(), which keeps ContentBlockingPrefs and this module from
++ * acting on those notifications.
++ *
 + * @param {string} name
 + * @returns {{type: string, value: any}|null}
 + */
@@ -143,20 +159,45 @@ index 0000000..59cfbab
 +  if (!prefs.prefHasUserValue(name)) {
 +    return null;
 +  }
-+  try {
-+    switch (prefs.getPrefType(name)) {
-+      case prefs.PREF_BOOL:
-+        return { type: "bool", value: prefs.getBoolPref(name) };
-+      case prefs.PREF_INT:
-+        return { type: "int", value: prefs.getIntPref(name) };
-+      case prefs.PREF_STRING:
-+        return { type: "string", value: prefs.getStringPref(name) };
++  if (prefs.prefIsLocked(name)) {
++    prefs.unlockPref(name);
++    try {
++      return readUser(name);
++    } finally {
++      prefs.lockPref(name);
 +    }
-+  } catch (e) {
-+    // A locked pref with no default value cannot be read; it matches nothing.
-+    return { type: "unreadable", value: null };
++  }
++  switch (prefs.getPrefType(name)) {
++    case prefs.PREF_BOOL:
++      return { type: "bool", value: prefs.getBoolPref(name) };
++    case prefs.PREF_INT:
++      return { type: "int", value: prefs.getIntPref(name) };
++    case prefs.PREF_STRING:
++      return { type: "string", value: prefs.getStringPref(name) };
 +  }
 +  return null;
++}
++
++/**
++ * Runs fn with ContentBlockingPrefs.switchingCategory set, as Firefox does
++ * for its own category switches, so ContentBlockingPrefs neither re-derives
++ * nor re-applies a category for the prefs fn writes or unlocks for a read
++ * (matchCBCategory and updateCBCategory return early while it is set,
++ * browser/components/protections/ContentBlockingPrefs.sys.mjs:384-387,
++ * :413-418), and with this module's own observer held off.
++ */
++function quietly(fn) {
++  let cbp = lazy.ContentBlockingPrefs;
++  let wasSwitching = cbp.switchingCategory;
++  let wasReconciling = GlyphStrict._reconciling;
++  cbp.switchingCategory = true;
++  GlyphStrict._reconciling = true;
++  try {
++    return fn();
++  } finally {
++    cbp.switchingCategory = wasSwitching;
++    GlyphStrict._reconciling = wasReconciling;
++  }
 +}
 +
 +/**
@@ -166,9 +207,6 @@ index 0000000..59cfbab
 + */
 +function writeUser(name, state) {
 +  let prefs = Services.prefs;
-+  if (state?.type == "unreadable") {
-+    return;
-+  }
 +  if (!state) {
 +    prefs.clearUserPref(name);
 +  } else if (state.type == "bool") {
@@ -312,30 +350,30 @@ index 0000000..59cfbab
 +      // A record left without Strict being on: put it back first.
 +      this._restore(saved);
 +    }
++    let names = this._etpPrefs();
++    let readAll = list =>
++      quietly(() => Object.fromEntries(list.map(name => [name, readUser(name)])));
++    let before = readAll(names);
++    let owned = readAll(OWNED_PREFS);
 +    this._reconciling = true;
 +    try {
-+      let names = this._etpPrefs();
-+      let before = {};
-+      for (let name of names) {
-+        before[name] = readUser(name);
-+      }
-+      let owned = {};
-+      for (let name of OWNED_PREFS) {
-+        owned[name] = readUser(name);
-+      }
++      // ContentBlockingPrefs applies the strict list here, so it is not held
++      // off.
 +      Services.prefs.setStringPref(PREF_CATEGORY, "strict");
 +      Services.prefs.setBoolPref(PREF_RFP, true);
-+      let etp = {};
-+      for (let name of names) {
-+        let after = readUser(name);
-+        if (!sameUser(before[name], after)) {
-+          etp[name] = [before[name], after];
-+        }
-+      }
-+      Services.prefs.setStringPref(PREF_SAVED, JSON.stringify({ etp, owned }));
 +    } finally {
 +      this._reconciling = false;
 +    }
++    let afterAll = readAll(names);
++    let etp = {};
++    for (let name of names) {
++      if (!sameUser(before[name], afterAll[name])) {
++        etp[name] = [before[name], afterAll[name]];
++      }
++    }
++    quietly(() =>
++      Services.prefs.setStringPref(PREF_SAVED, JSON.stringify({ etp, owned }))
++    );
 +    this._reconcile();
 +    return this.enabled;
 +  },
@@ -364,19 +402,12 @@ index 0000000..59cfbab
 +   * Puts back what enable() recorded, then drops the record.
 +   */
 +  _restore(saved) {
-+    let cbp = lazy.ContentBlockingPrefs;
-+    let wasSwitching = cbp.switchingCategory;
-+    this._reconciling = true;
-+    try {
-+      // The tracking protection half, only while the category is still the
-+      // one Strict wrote: otherwise the user picked a level by hand, and the
-+      // level's prefs are theirs. switchingCategory stops ContentBlockingPrefs
-+      // from re-deriving or re-applying a category for each pref written
-+      // (matchCBCategory and updateCBCategory return early while it is set),
-+      // as it does for its own category switches.
++    quietly(() => {
++      // The tracking protection half, only while the category, read behind
++      // any lock, is still the one Strict wrote: otherwise the user picked a
++      // level by hand, and the level's prefs are theirs.
 +      let category = saved.etp[PREF_CATEGORY];
 +      if (!category || sameUser(readUser(PREF_CATEGORY), category[1])) {
-+        cbp.switchingCategory = true;
 +        for (let [name, [before, after]] of Object.entries(saved.etp)) {
 +          if (sameUser(readUser(name), after)) {
 +            writeUser(name, before);
@@ -387,11 +418,9 @@ index 0000000..59cfbab
 +        writeUser(name, before);
 +      }
 +      Services.prefs.clearUserPref(PREF_SAVED);
-+    } finally {
-+      cbp.switchingCategory = wasSwitching;
-+      this._reconciling = false;
-+    }
++    });
 +  },
++
 +
 +  /**
 +   * The value privacy.resistFingerprinting.exemptedDomains has while Strict

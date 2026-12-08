@@ -248,7 +248,20 @@ for (const locked of [CAT, RFP]) {
   P.lockPref(locked);
   try {
     check(`${locked} locked: not available`, !GlyphStrict.available);
-    check(`${locked} locked: enable() returns false`, GlyphStrict.enable() === false);
+    // Not even for a moment: a refused enable() changes no pref, so neither
+    // Firefox's strict list nor resistFingerprinting reaches pages half on.
+    const changed = [];
+    const watcher = { observe(s, t, name) { changed.push(name); } };
+    P.addObserver("", watcher);
+    let returned;
+    try {
+      returned = GlyphStrict.enable();
+    } finally {
+      P.removeObserver("", watcher);
+    }
+    check(`${locked} locked: enable() returns false`, returned === false);
+    check(`${locked} locked: no pref changed, even for a moment`,
+          changed.length == 0, changed.join(", "));
     check(`${locked} locked: nothing written`,
           !P.prefHasUserValue(RFP) && !P.prefHasUserValue(TP) && !P.prefHasUserValue(SAVED));
   } finally {
@@ -290,6 +303,25 @@ try {
   GlyphStrict.disable();
 }
 check("... and off once unlocked", !GlyphStrict.enabled && !P.prefHasUserValue(RFP));
+// The category locked to "standard" while Strict is on, as a policy
+// EnableTrackingProtection {Category: "standard", Locked: true} does
+// (Policies.sys.mjs:1620-1638): Strict turns off, and the user value
+// "strict" that Strict wrote behind the lock is put back too, so the user
+// is not back in ETP Strict once the policy goes.
+P.setStringPref(CAT, "standard");
+D.setStringPref(CAT, "standard");
+GlyphStrict.enable();
+check("before the category lock: Strict on", GlyphStrict.enabled);
+P.lockPref(CAT);
+try {
+  check("category locked to standard while on: Strict off", !GlyphStrict.enabled);
+  check("... and nothing Strict owns is left",
+        !P.prefHasUserValue(RFP) && !P.prefHasUserValue(SAVED));
+} finally {
+  P.unlockPref(CAT);
+}
+check("... and once the lock goes, the category is not Strict's 'strict'",
+      str(CAT) == "standard", str(CAT));
 return results;
 """
 

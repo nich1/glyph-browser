@@ -23,8 +23,9 @@ GlyphStrict's state (patches/ui/040-strict-mode-module.patch) and the prefs:
 - with resistFingerprinting locked, the switch cannot turn Strict on, its
   description gives the reason, a focusable button sits by the message, and
   GlyphStrict.enable() refuses;
-- with the category locked after Strict was turned on, the switch can still
-  turn it off, then not on again;
+- with the category locked after Strict was turned on, the switch's
+  description says it can turn Strict off, and it can, then not turn it on
+  again;
 - with a policy that locks tracking protection, written to the build's
   distribution/policies.json for the run and put back afterwards, Strict
   turns off and the card is disabled with its reason.
@@ -302,6 +303,9 @@ try {
   check("category locked while on: message shown",
         inGroup("glyphStrictLocked")?.hidden === false);
   check("category locked while on: the switch can turn Strict off", !toggle.disabled);
+  const onDesc = await accessible(toggle.buttonEl);
+  check("category locked while on: the description says it can be turned off",
+        /turn it off/.test(onDesc.description || ""), onDesc.description);
   toggle.click();
   await until(() => !GlyphStrict.enabled);
   await settle();

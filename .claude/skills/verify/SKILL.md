@@ -137,7 +137,11 @@ zizmor) catch some of these; the rest only you can check.
   has turned it on. Test each with the lock or the policy really in place
   (a runtime test can lock a pref, or rewrite `distribution/policies.json`
   and send `EnterprisePolicies:Restart`), and delete the guard to see the
-  test fail (#78).
+  test fail (#78). A locked pref reads its default, not its user value
+  (`Preferences.cpp:1290`): code that compares or restores user values must
+  read behind the lock, and the test must lock the pref at a value other
+  than the one the code wrote. Read the control's text in each of those
+  states too (#78).
 - **New UI is checked as assistive technology and the keyboard reach it.**
   A runtime test reads each new control's accessible name and description
   through `nsIAccessibilityService`, not the element's `.label`, and reaches
@@ -152,7 +156,9 @@ zizmor) catch some of these; the rest only you can check.
   where that condition decides it, in the function that decides, not the
   setting's name. Read that function to its first `if`. For each "because",
   "so" or explaining colon in your diff, name the line; a reason you cannot
-  point to is removed (#24, #33, #38, #45).
+  point to is removed (#24, #33, #38, #45). When the deciding `if` has
+  several branches (`A && !B || C`), the sentence covers every branch, not
+  the one the change met first (#78).
   This covers comments in workflows and scripts too, and a number carried
   over from an older file: re-measure it or cite where it came from (#4, #51).
 - **A line citation points at the line that does it.** Open each `file:line`
