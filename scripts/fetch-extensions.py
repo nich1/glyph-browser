@@ -50,7 +50,8 @@ def load_manifest(manifest=MANIFEST):
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        die(f"cannot read {manifest.name}: {e}")
+        shown = manifest.relative_to(ROOT) if manifest.is_relative_to(ROOT) else manifest
+        die(f"cannot read {shown}: {e}")
     entries = data.get("extensions")
     if not isinstance(entries, list) or not entries:
         die("extensions/extensions.json needs a non-empty \"extensions\" list")
