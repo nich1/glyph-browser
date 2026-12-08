@@ -233,6 +233,13 @@ jobs:
           EXE: ${{ steps.unpack.outputs.exe }}
         run: python tests/runtime/strict_check.py --browser "$EXE"
 
+      # The first-run choices module applies and clears the screens' input
+      # prefs in the zip's build (tests/runtime/firstrun.md).
+      - name: First-run choices runtime check
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: python tests/runtime/firstrun_check.py --browser "$EXE"
+
       # The full installer, silent (/S). It installs for the current user, into
       # %LOCALAPPDATA%\Programs\Glyph, even for an administrator (the runner's
       # account): InstallDir is $LOCALAPPDATA\Programs\${BrandFullName}
