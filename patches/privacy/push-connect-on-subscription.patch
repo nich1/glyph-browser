@@ -11,41 +11,58 @@ dom.push.connection.enabled (all.js:3202) false turns push off, and with it
 every site's subscriptions (PushService.sys.mjs:1106-1111 refuses them).
 
 docs/DECISIONS.md ("Background connections", owner's answer of 2026-12-08):
-no connection to Mozilla's push server at startup; connect only once a site
-the user allowed uses push. A page can subscribe only with notification
+no connection to Mozilla's push server at startup until a site the user
+allowed uses push. A page can subscribe only with notification
 permission, and never from a third-party (partitioned) context
 (dom/push/PushManager.cpp:241-257). Firefox's own push user, Firefox
 accounts, is off in Glyph (identity.fxaccounts.enabled, glyph.cfg).
 
 With this patch the service still starts, opens its database and runs, but
 does not connect while the database holds no unexpired subscription. The
-first subscription request connects (in _sendRequest, before
-register), and from then on each startup connects as before, while one
-exists. A broadcast subscription (Remote Settings) made while not connected
-is kept in the broadcast listener file (dom/push/PushBroadcastService.sys.mjs:
-147-165) and sent with the first connection's hello; until then Remote
-Settings relies on its own poll (services.settings.poll_interval, 24 hours,
-all.js:1730), so a blocklist or CRLite change reaches the browser at the next
-poll instead of within minutes.
+first request to the server (a subscription, or the removal of an old one)
+connects first, with the broadcast listeners, in _sendRequest, which every
+register and unregister passes; the service's other messages wait for a
+connection (reportDeliveryError, PushService.sys.mjs:1021; broadcast
+subscriptions, :1256-1265). From then on each startup connects as before,
+while a subscription exists. Once connected, the connection stays open until
+the browser quits, even after the last subscription is removed. If the
+database cannot be read at startup, the service connects as upstream does,
+rather than shutting push down for the session (:114-121).
+
+A broadcast subscription (Remote Settings) made while not connected is kept
+in the broadcast listener file (dom/push/PushBroadcastService.sys.mjs:
+147-165) and sent with the first connection's hello. Remote Settings' poll at
+startup comes from that hello (services/settings/remote-settings.sys.mjs:
+775-790); until a connection exists, Remote Settings relies on its own timer
+(services.settings.poll_interval, 24 hours, all.js:1730; toolkit/components/
+timermanager/UpdateTimerManager.sys.mjs:393-406), so a blocklist or CRLite
+change reaches the browser at the next poll instead of within minutes.
 ---
 diff --git a/dom/push/PushService.sys.mjs b/dom/push/PushService.sys.mjs
-index 3d99079..0d91b3f 100644
+index 3d99079..2a4b8ff 100644
 --- a/dom/push/PushService.sys.mjs
 +++ b/dom/push/PushService.sys.mjs
-@@ -259,6 +259,12 @@ export var PushService = {
+@@ -259,6 +259,19 @@ export var PushService = {
        this._service.disconnect();
      }
  
 +    // Glyph: connect only once a site has a push subscription. Until then
-+    // the connection waits for the first subscription (_sendRequest), and
++    // the connection waits for the first request (_sendRequest), and
 +    // broadcasts (Remote Settings) wait with it, so Remote Settings keeps to
 +    // its regular poll.
-+    let hasSubscriptions = !!(await this._db.getAllUnexpired()).length;
++    // A database error connects, as upstream always does, rather than
++    // shutting push down for the session.
++    let hasSubscriptions = true;
++    try {
++      hasSubscriptions = !!(await this._db.getAllUnexpired()).length;
++    } catch (e) {
++      lazy.console.error("changeStateOfflineEvent: reading subscriptions", e);
++    }
 +
      let broadcastListeners = await lazy.pushBroadcastService.getListeners();
  
      // In principle, a listener could be added to the
-@@ -271,9 +277,26 @@ export var PushService = {
+@@ -271,9 +284,26 @@ export var PushService = {
      // getListeners.
      this._setState(PUSH_SERVICE_RUNNING);
  
@@ -72,7 +89,7 @@ index 3d99079..0d91b3f 100644
    _changeStateConnectionEnabledEvent(enabled) {
      lazy.console.debug("changeStateConnectionEnabledEvent()", enabled);
  
-@@ -1113,9 +1136,10 @@ export var PushService = {
+@@ -1113,11 +1143,13 @@ export var PushService = {
      // Ensure the backend is ready. `getByPageRecord` already checks this, but
      // we need to check again here in case the service was restarted in the
      // meantime.
@@ -83,8 +100,11 @@ index 3d99079..0d91b3f 100644
 +          await this._glyphConnectIfDeferred();
            return this._service.register(...params);
          case "unregister":
++          await this._glyphConnectIfDeferred();
            return this._service.unregister(...params);
-@@ -1254,7 +1278,7 @@ export var PushService = {
+       }
+       return Promise.reject(new Error("Unknown request type: " + action));
+@@ -1254,7 +1286,7 @@ export var PushService = {
     * subscription. Don't call this directly. Go through PushBroadcastService.
     */
    async subscribeBroadcast(broadcastId, version) {

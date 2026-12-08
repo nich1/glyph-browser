@@ -65,7 +65,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 
 - **Keep:** update checks to Glyph's feed, CRLite and blocklists from Mozilla (including its two site-fix lists, WebCompat interventions and Fingerprinting Protection overrides), extension update checks, uBlock Origin list updates, the captive portal check.
 - **On, with a first-run toggle:** search suggestions to DuckDuckGo.
-- **Only when needed:** the OpenH264 codec downloads when a site first needs it, never at startup (chosen 2026-12-08). Push notifications connect only once a site has permission: no connection to Mozilla's push server at startup, only once a site the user allowed uses push (chosen 2026-12-08). Widevine updates and downloads only after the user turns DRM on (chosen 2026-12-08).
+- **Only when needed:** the OpenH264 codec downloads when a site first needs it, with no download at startup until then (chosen 2026-12-08). Push notifications connect only once a site has permission: no connection to Mozilla's push server at startup until a site the user allowed uses push (chosen 2026-12-08). Widevine updates and downloads only after the user turns DRM on (chosen 2026-12-08).
 - **Location:** use the operating system's location services, only after a site is given permission.
 - **Off:** link prefetch and speculative connections; the region lookup (chosen 2026-12-08).
 - **To remove:** Mozilla's Remote Settings collections `doh-config` and `doh-providers` (DNS over HTTPS configuration and provider list) and `ms-action-allowlists` (loaded by the welcome screen). Each gets an issue, what it fetches is confirmed on the wire, then it is patched out (chosen 2026-12-07).

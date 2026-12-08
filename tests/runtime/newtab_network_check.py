@@ -14,8 +14,11 @@ Marionette by tests/compat/run.py's Browser. It runs twice:
 2. The startup run. A second fresh profile with no home region, so Firefox
    looks its region up as it does on a real first start, waits --wait
    seconds, then does what a user may do later, one step at a time, and
-   watches what each step reaches (AFTER_STEPS): turns DRM on, opens a page
-   that starts a WebRTC connection, and lets a page subscribe to push.
+   watches what each step reaches (AFTER_STEPS): opens a page that starts a
+   WebRTC connection with OpenH264 disabled, then with it enabled, then
+   with its updates turned off by the user; turns DRM on; lets a page
+   subscribe to push; and restarts the browser on the same profile with a
+   push subscription stored.
 
 Every connection the browser tries is recorded two ways:
 
@@ -58,10 +61,14 @@ The check fails if, in either run before the AFTER_STEPS:
   panel offers a widget that loads from the network (NETWORK_WIDGETS), or a
   weather widget is drawn.
 
-And if an AFTER_STEPS step does not reach what it needs: turning DRM on must
-start the Widevine download, and not OpenH264's; the first WebRTC connection
-must start the OpenH264 download; a push subscription from a page with
-notification permission must connect to the push server.
+And if an AFTER_STEPS step does not do what it must: with OpenH264
+disabled, or its updates turned off by the user after the first download, a
+WebRTC connection must run no plugin check; the first WebRTC connection, with
+DRM off, must start the OpenH264 download and reach nothing of Widevine's;
+turning DRM on must start the Widevine download, and not OpenH264's; a push
+subscription from a page with notification permission must connect to the
+push server, with the broadcast listeners; after a restart, a profile with a
+push subscription must connect to the push server.
 
 The profile's test prefs: remote.prefs.recommended false, so Marionette does
 not apply its recommended prefs. Those turn off the new tab's feeds
@@ -414,6 +421,34 @@ const svc = PushService._service;
 return {deferred: PushService._glyphDeferred, broadcasts: svc ? svc._broadcastListeners : null};
 """
 
+SET_BOOL = r"""
+Services.prefs.setBoolPref(arguments[0], arguments[1]);
+return true;
+"""
+
+# Stores a push subscription for the page's origin in the push database, as
+# a successful register would (dom/push/PushServiceWebSocket.sys.mjs,
+# _handleRegisterReply; PushDB.sys.mjs put). Returns how many unexpired
+# records the database then holds.
+STORE_SUBSCRIPTION = r"""
+return (async () => {
+const { PushService } = ChromeUtils.importESModule("moz-src:///dom/push/PushService.sys.mjs");
+await PushService._db.put({
+  channelID: "6c0c6ea6-0000-4000-8000-000000000001",
+  pushEndpoint: "https://updates.push.services.mozilla.com/wpush/v1/glyph-test",
+  scope: arguments[0],
+  originAttributes: "",
+  version: null,
+  pushCount: 0,
+  lastPush: 0,
+  quota: 16,
+  ctime: Date.now(),
+  systemRecord: false,
+});
+return (await PushService._db.getAllUnexpired()).length;
+})();
+"""
+
 READ_PREF = r"""
 const n = arguments[0];
 const t = Services.prefs.getPrefType(n);
@@ -470,27 +505,90 @@ class Recorder:
 
 
 # What a user may do after startup, in this order, and what each must reach.
-# DRM first: the WebRTC step turns OpenH264's updates on, after which a
-# plugin check would fetch it whatever started the check.
-AFTER_STEPS = ["drm", "webrtc", "push"]
+# WebRTC first, with DRM still off: its plugin check must not ask Google about
+# Widevine. Then the user turns OpenH264's updates off, so the DRM step can
+# show that turning DRM on fetches Widevine and not OpenH264. The restart
+# comes last (run_restart).
+AFTER_STEPS = ["webrtc-openh264-disabled", "webrtc", "webrtc-updates-off-by-user", "drm", "push",
+               "restart-with-subscription"]
 # Where Widevine itself downloads from. The proxy refuses the plugin update
 # service, so Firefox falls back to its built-in list
 # (toolkit/modules/GMPInstallManager.sys.mjs:322-329;
 # toolkit/content/gmp-sources/widevinecdm.json).
 WIDEVINE_DOWNLOAD = {"redirector.gvt1.com", "edgedl.me.gvt1.com"}
+# Everything that asks about or fetches Widevine: Google's update service
+# (GMPInstallManager.sys.mjs:391-430) and the downloads.
+WIDEVINE_ANY = {"update.googleapis.com", "gvt1.com"}
+# Everything a plugin check or download reaches.
+GMP_ANY = {"aus5.mozilla.org", "ciscobinary.openh264.org"} | WIDEVINE_ANY
 # Seconds to keep watching after a step reached its service, so a step's
 # check is finished before the next step starts.
 SETTLE = 5
+# Seconds to watch a step that must reach nothing.
+QUIET = 15
 
 
 def run_after_steps(rec, check, origin, timeout):
     b = rec.browser
 
-    def downloads_widevine(hosts, chans):
-        return sorted({h for h in hosts if matches(h, WIDEVINE_DOWNLOAD)}
+    def widevine_in(hosts, chans):
+        return sorted({h for h in hosts if matches(h, WIDEVINE_ANY)}
                       | {r["url"][:80] for r in chans if r["url"].startswith(WIDEVINE_URL_PREFIXES)})
 
-    # Turning DRM on, as Firefox's "Enable DRM" button does
+    def openh264_updates():
+        return b.script("chrome", READ_PREF, ["media.gmp-gmpopenh264.autoupdate"])
+
+    def user_value(name):
+        return b.script("chrome", "return Services.prefs.prefHasUserValue(arguments[0]);", [name])
+
+    # 1. OpenH264 disabled in Add-ons and themes > Plugins
+    # (media.gmp-gmpopenh264.enabled false): a WebRTC connection must not turn
+    # its updates on or fetch it.
+    b.script("chrome", SET_BOOL, ["media.gmp-gmpopenh264.enabled", False])
+    mark = rec.mark()
+    b.script("chrome", OPEN_URL, [origin + "/rtc.html"])
+    time.sleep(QUIET)
+    hosts, chans = rec.hosts_since(mark)
+    print(f"After a WebRTC connection with OpenH264 disabled ({QUIET}s): {', '.join(sorted(hosts)) or 'nothing'}")
+    hit = sorted(h for h in hosts if matches(h, GMP_ANY))
+    check("with OpenH264 disabled, a WebRTC connection runs no plugin check", not hit, ", ".join(hit))
+    auto = openh264_updates()
+    check("... and leaves OpenH264's updates off", auto is False and not user_value(
+        "media.gmp-gmpopenh264.autoupdate"), json.dumps(auto))
+    b.script("chrome", "Services.prefs.clearUserPref(arguments[0]); return true;",
+             ["media.gmp-gmpopenh264.enabled"])
+
+    # 2. The first WebRTC connection a site starts, with DRM still off.
+    mark = rec.mark()
+    b.script("chrome", OPEN_URL, [origin + "/rtc.html"])
+    hosts, chans, took = rec.wait_for(mark, {"ciscobinary.openh264.org"}, timeout)
+    time.sleep(SETTLE)
+    hosts, chans = rec.hosts_since(mark)
+    print(f"After a page started a WebRTC connection ({took}s, then {SETTLE}s): "
+          f"{', '.join(sorted(hosts)) or 'nothing'}")
+    check("the first WebRTC connection starts the OpenH264 download",
+          any(matches(h, {"ciscobinary.openh264.org"}) for h in hosts))
+    auto = openh264_updates()
+    check("... and turns OpenH264's updates on", auto is True, json.dumps(auto))
+    widevine = widevine_in(hosts, chans)
+    check("... and, with DRM off, asks Google about Widevine nothing", not widevine, ", ".join(widevine))
+
+    # 3. The user turns OpenH264's updates off (about:config, or Plugins >
+    # Update automatically). A later WebRTC connection must leave that alone.
+    b.script("chrome", SET_BOOL, ["media.gmp-gmpopenh264.autoupdate", False])
+    mark = rec.mark()
+    b.script("chrome", OPEN_URL, [origin + "/rtc.html"])
+    time.sleep(QUIET)
+    hosts, chans = rec.hosts_since(mark)
+    print(f"After a WebRTC connection with OpenH264's updates off by the user ({QUIET}s): "
+          f"{', '.join(sorted(hosts)) or 'nothing'}")
+    hit = sorted(h for h in hosts if matches(h, GMP_ANY))
+    check("with OpenH264's updates turned off by the user, a WebRTC connection runs no plugin check",
+          not hit, ", ".join(hit))
+    auto = openh264_updates()
+    check("... and keeps the user's choice", auto is False, json.dumps(auto))
+
+    # 4. Turning DRM on, as Firefox's "Enable DRM" button does
     # (browser/actors/EncryptedMediaParent.sys.mjs:16-27). Firefox checks for
     # Widevine 10 seconds later (GMPProvider.sys.mjs:29, :544, :557-574).
     mark = rec.mark()
@@ -499,23 +597,13 @@ def run_after_steps(rec, check, origin, timeout):
     time.sleep(SETTLE)
     hosts, chans = rec.hosts_since(mark)
     print(f"After turning DRM on ({took}s, then {SETTLE}s): {', '.join(sorted(hosts)) or 'nothing'}")
-    widevine = downloads_widevine(hosts, chans)
+    widevine = sorted({h for h in hosts if matches(h, WIDEVINE_DOWNLOAD)}
+                      | {r["url"][:80] for r in chans if r["url"].startswith(WIDEVINE_URL_PREFIXES)})
     check("turning DRM on starts the Widevine download", widevine, ", ".join(widevine))
-    check("turning DRM on does not download OpenH264",
+    check("turning DRM on does not download OpenH264 while its updates are off",
           not any(matches(h, {"ciscobinary.openh264.org"}) for h in hosts))
 
-    # The first WebRTC connection a site starts.
-    mark = rec.mark()
-    b.script("chrome", OPEN_URL, [origin + "/rtc.html"])
-    hosts, chans, took = rec.wait_for(mark, {"ciscobinary.openh264.org"}, timeout)
-    print(f"After a page started a WebRTC connection ({took}s): {', '.join(sorted(hosts)) or 'nothing'}")
-    check("the first WebRTC connection starts the OpenH264 download",
-          any(matches(h, {"ciscobinary.openh264.org"}) for h in hosts))
-    auto = b.script("chrome", READ_PREF, ["media.gmp-gmpopenh264.autoupdate"])
-    check("... and turns OpenH264's updates on", auto is True, json.dumps(auto))
-    time.sleep(SETTLE)
-
-    # A push subscription from a page the user allowed to notify.
+    # 5. A push subscription from a page the user allowed to notify.
     mark = rec.mark()
     perm = b.script("chrome", GRANT_NOTIFICATIONS, [origin])
     b.script("chrome", OPEN_URL, [origin + "/push.html"])
@@ -531,6 +619,30 @@ def run_after_steps(rec, check, origin, timeout):
     push = b.script("chrome", READ_PUSH)
     check("... with the broadcast listeners, and no longer deferred",
           push.get("deferred") is False and isinstance(push.get("broadcasts"), dict), json.dumps(push))
+
+
+def run_restart(rec, check, origin, wait):
+    """6. A profile with a push subscription connects at its next startup.
+
+    The proxy refuses the push server, so the subscription the push step asked
+    for was never stored; this stores one as the push service would, then
+    restarts the browser on the same profile."""
+    b = rec.browser
+    stored = b.script("chrome", STORE_SUBSCRIPTION, [origin + "/"])
+    check("a push subscription was stored for the restart", stored == 1, json.dumps(stored))
+    profile = b.profile
+    b.stop()
+    p0 = len(rec.proxy.seen)
+    b.start(prefs=rec.prefs, profile=profile)
+    start = time.time()
+    while time.time() - start < wait:
+        if any(matches(h, {"push.services.mozilla.com"}) for _, _, h, _ in rec.proxy.seen[p0:] if h):
+            break
+        time.sleep(1)
+    took = round(time.time() - start, 1)
+    hit = any(matches(h, {"push.services.mozilla.com"}) for _, _, h, _ in rec.proxy.seen[p0:] if h)
+    print(f"After a restart with a push subscription ({took}s): push server {'reached' if hit else 'not reached'}")
+    check("after a restart, a profile with a push subscription connects to the push server", hit)
 
 
 def judge_startup(tag, proxy_seen, channels, check):
@@ -608,7 +720,9 @@ def session(run, args, work, name, extra_prefs, body):
         return None
     try:
         browser.script("chrome", WATCH)
-        return proxy, body(Recorder(browser, proxy))
+        rec = Recorder(browser, proxy)
+        rec.prefs = prefs
+        return proxy, body(rec)
     finally:
         browser.stop()
         proxy.shutdown()
@@ -664,6 +778,7 @@ def main(argv=None):
         try:
             run_after_steps(rec, check, origin, args.step_wait)
             after = rec.channels()[c0:]
+            run_restart(rec, check, origin, args.wait)
         finally:
             server.shutdown()
         return {"startup_proxy": list(rec.proxy.seen[:p0]), "startup_channels": channels[:c0],
