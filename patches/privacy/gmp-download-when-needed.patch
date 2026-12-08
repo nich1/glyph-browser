@@ -1,0 +1,131 @@
+Glyph: download OpenH264 and Widevine only when they are needed.
+
+Firefox runs a plugin check at every startup's first idle moment
+(browser/components/BrowserGlue.sys.mjs:1218-1226): it asks Mozilla's plugin
+service (media.gmp-manager.url, aus5.mozilla.org, modules/libpref/init/
+all.js:3460) and, for Widevine, Google's update service
+(media.gmp-manager.chromium-update-url, browser/app/profile/firefox.js:2630;
+toolkit/modules/GMPInstallManager.sys.mjs:391-430, before it looks at whether
+Widevine is wanted), then downloads OpenH264 from Cisco
+(ciscobinary.openh264.org). Widevine itself is not downloaded while EME is
+off (toolkit/modules/GMPUtils.sys.mjs:27-41).
+
+docs/DECISIONS.md ("Background connections", owner's answers of
+2026-12-08): no OpenH264 download at startup, only when a site first needs
+it; Widevine updates and downloads only after the user turns DRM on.
+
+Glyph's glyph.cfg sets media.gmp-gmpopenh264.autoupdate false, which
+GMPInstallManager's own check honours (GMPInstallManager.sys.mjs:534-541,
+:626-637). Three changes make the rest follow:
+
+1. BrowserGlue.sys.mjs: the startup check runs only when DRM is on or
+   OpenH264's updates are on. Otherwise it would contact both update
+   services at every startup to install nothing.
+2. GMPProvider.sys.mjs: the add-on manager's periodic update check
+   (toolkit/mozapps/extensions/AddonManager.sys.mjs:1390-1423) asks each
+   plugin's applyBackgroundUpdates, which counted only a user value of the
+   autoupdate pref (media.{0}.autoupdate, GMPUtils.sys.mjs:171; isSet,
+   :289-291) and otherwise followed
+   extensions.update.autoUpdateDefault (AddonManager.sys.mjs:4595-4615), so
+   it would download OpenH264 a day after the last check. A default value
+   set by autoconfig now counts too.
+3. WebRTCParent.sys.mjs: Firefox has no download on demand for OpenH264;
+   WebRTC offers H.264 only if the plugin or a hardware codec is already
+   there (dom/media/webrtc/jsapi/DefaultCodecPreferences.cpp:23-42). The
+   first WebRTC connection a site starts (the rtcpeer:Request that
+   createOffer and createAnswer send, dom/media/PeerConnection.sys.mjs:
+   916-941) now turns OpenH264's updates on and runs the check at once, as
+   GMPProvider does for Widevine (GMPProvider.sys.mjs:557-574). That first
+   connection was negotiated before the codec arrived, so it goes without
+   H.264 from OpenH264; later ones have it. From then on Firefox keeps
+   OpenH264 updated, the startup check included.
+
+Turning DRM on still starts Widevine's download 10 seconds later
+(GMPProvider.sys.mjs:515-548, :557-574), and a site's request for Widevine
+while it is missing starts it at once (:636-637). That check skips OpenH264
+until a site has needed it.
+---
+diff --git a/browser/components/BrowserGlue.sys.mjs b/browser/components/BrowserGlue.sys.mjs
+index ea26e8e..40bbdd6 100644
+--- a/browser/components/BrowserGlue.sys.mjs
++++ b/browser/components/BrowserGlue.sys.mjs
+@@ -1217,6 +1217,17 @@ BrowserGlue.prototype = {
+   _scheduleBestEffortUserIdleTasks() {
+     const idleTasks = [
+       function GMPInstallManagerSimpleCheckAndInstall() {
++        // Glyph: check for plugins only once one is wanted: Widevine after
++        // the user turns DRM on, OpenH264 after a site first needed it (its
++        // updates are off until then, see WebRTCParent.sys.mjs). Otherwise
++        // the check would ask Mozilla's plugin service, and Google's for
++        // Widevine, at every startup.
++        if (
++          !Services.prefs.getBoolPref("media.eme.enabled", false) &&
++          !Services.prefs.getBoolPref("media.gmp-gmpopenh264.autoupdate", true)
++        ) {
++          return;
++        }
+         let { GMPInstallManager } = ChromeUtils.importESModule(
+           "resource://gre/modules/GMPInstallManager.sys.mjs"
+         );
+diff --git a/toolkit/mozapps/extensions/internal/GMPProvider.sys.mjs b/toolkit/mozapps/extensions/internal/GMPProvider.sys.mjs
+index e0844ce..a36a591 100644
+--- a/toolkit/mozapps/extensions/internal/GMPProvider.sys.mjs
++++ b/toolkit/mozapps/extensions/internal/GMPProvider.sys.mjs
+@@ -345,7 +345,14 @@ GMPWrapper.prototype = {
+   },
+ 
+   get applyBackgroundUpdates() {
+-    if (!GMPPrefs.isSet(GMPPrefs.KEY_PLUGIN_AUTOUPDATE, this._plugin.id)) {
++    // Glyph: a default set by autoconfig counts too, not only a user value,
++    // so OpenH264's default of false (glyph.cfg) keeps the add-on manager's
++    // periodic update check from downloading it.
++    if (
++      Services.prefs.getPrefType(
++        GMPPrefs.getPrefKey(GMPPrefs.KEY_PLUGIN_AUTOUPDATE, this._plugin.id)
++      ) == Services.prefs.PREF_INVALID
++    ) {
+       return lazy.AddonManager.AUTOUPDATE_DEFAULT;
+     }
+ 
+diff --git a/browser/actors/WebRTCParent.sys.mjs b/browser/actors/WebRTCParent.sys.mjs
+index 7ad0e33..4cd7702 100644
+--- a/browser/actors/WebRTCParent.sys.mjs
++++ b/browser/actors/WebRTCParent.sys.mjs
+@@ -19,6 +19,29 @@ XPCOMUtils.defineLazyServiceGetter(
+   Ci.nsIOSPermissionRequest
+ );
+ 
++// Glyph: OpenH264, the H.264 codec WebRTC uses when the system offers none,
++// downloads when a site first needs it, not at startup. Its updates are off
++// by default (media.gmp-gmpopenh264.autoupdate, glyph.cfg); the first WebRTC
++// connection a site starts turns them on and installs it now. From then on
++// Firefox keeps it updated as it does by default. That connection was set up
++// before the codec arrived, so it goes without H.264; later ones have it.
++function glyphInstallOpenH264() {
++  const autoupdate = "media.gmp-gmpopenh264.autoupdate";
++  if (
++    Services.prefs.getBoolPref(autoupdate, true) ||
++    !Services.prefs.getBoolPref("media.gmp-gmpopenh264.enabled", true)
++  ) {
++    return;
++  }
++  Services.prefs.setBoolPref(autoupdate, true);
++  // As GMPProvider's checkForUpdates does: check now, not a day after the last.
++  Services.prefs.clearUserPref("media.gmp-manager.lastCheck");
++  let { GMPInstallManager } = ChromeUtils.importESModule(
++    "resource://gre/modules/GMPInstallManager.sys.mjs"
++  );
++  new GMPInstallManager().simpleCheckAndInstall().catch(() => {});
++}
++
+ export class WebRTCParent extends JSWindowActorParent {
+   didDestroy() {
+     // Media stream tracks end on unload, so call stopRecording() on them early
+@@ -64,6 +87,7 @@ export class WebRTCParent extends JSWindowActorParent {
+         })().then(decision => {
+           let message;
+           if (decision) {
++            glyphInstallOpenH264();
+             lazy.webrtcUI.emitter.emit("peer-request-allowed", params);
+             message = "rtcpeer:Allow";
+           } else {

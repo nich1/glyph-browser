@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
-"""Runtime check: the new tab and home pages reach no feed on the network.
+"""Runtime check: what a fresh profile reaches on the network.
 
     tests/runtime/newtab_network_check.py --browser PATH [--wait S]
         [--region XX] [--out FILE] [--screenshot FILE]
 
 PATH is the browser executable of a build (glyph, or glyph.exe). The browser
 starts headless with a fresh profile and Glyph's own settings, driven over
-Marionette by tests/compat/run.py's Browser, opens about:newtab and
-about:home, and waits --wait seconds (default 45). Every connection the
-browser tries is recorded two ways:
+Marionette by tests/compat/run.py's Browser. It runs twice:
+
+1. The new tab run. Opens about:newtab and about:home, in a profile whose
+   home region is --region (default US), and waits --wait seconds (default
+   45).
+2. The startup run. A second fresh profile with no home region, so Firefox
+   looks its region up as it does on a real first start, waits --wait
+   seconds, then does what a user may do later, one step at a time, and
+   watches what each step reaches (AFTER_STEPS): turns DRM on, opens a page
+   that starts a WebRTC connection, and lets a page subscribe to push.
+
+Every connection the browser tries is recorded two ways:
 
 - a proxy on 127.0.0.1, set in the profile for HTTP and HTTPS, from the first
   moment the browser runs. It records the host of each request (and of each
@@ -18,10 +27,16 @@ browser tries is recorded two ways:
   from the moment Marionette is connected. It records the full address of
   every HTTP channel and who started it (the system, a page, an add-on).
 
-It also reads Glyph's new tab prefs in the chrome context and, in the
-about:newtab page, whether a weather widget is drawn.
+The pages the startup run opens come from a server on localhost, which
+Firefox never sends through a proxy (network.proxy.allow_hijacking_localhost,
+false, modules/libpref/init/StaticPrefList.yaml:15552).
 
-The check fails if:
+It also reads Glyph's new tab prefs in the chrome context, which widgets the
+new tab's widget panel offers (from Activity Stream's own state, judged by its
+own WidgetsRegistry.mjs), and, in the about:newtab page, whether a weather
+widget is drawn.
+
+The check fails if, in either run before the AFTER_STEPS:
 
 - any request goes to a host one of the new tab's network feeds uses
   (FEED_HOSTS): Mozilla's Merino service, which the weather widget asks for
@@ -29,25 +44,34 @@ The check fails if:
   computer's IP address (browser/extensions/newtab/lib/WeatherFeed.sys.mjs:365,
   :398; browser/components/urlbar/private/GeolocationUtils.sys.mjs:84-88),
   and the stories, ads and sponsored-shortcut services;
+- any request goes to a STARTUP_HOSTS service: Mozilla's push server, the
+  plugin update service, the OpenH264 or Widevine downloads, the region
+  lookup. docs/DECISIONS.md ("Background connections") allows these only
+  once they are needed, or not at all;
 - about:newtab or about:home itself requests anything from the network (it
   loaded wallpaper images from Mozilla's Remote Settings attachments);
 - a host is outside ALLOWED_HOSTS, the connections docs/DECISIONS.md
-  ("Background connections") allows, and is not one of NOT_NEW_TAB, the
-  connections outside the new tab page this check reports but does not
-  judge;
+  ("Background connections") allows, and is not one of NOT_JUDGED, the
+  connections this check reports but does not judge;
 - a channel the observer saw did not go through the proxy;
-- a new tab pref Glyph sets (NEWTAB_PREFS) does not read false, or a weather
-  widget is drawn.
+- a new tab pref Glyph sets (NEWTAB_PREFS) does not read false, the widget
+  panel offers a widget that loads from the network (NETWORK_WIDGETS), or a
+  weather widget is drawn.
+
+And if an AFTER_STEPS step does not reach what it needs: turning DRM on must
+start the Widevine download, and not OpenH264's; the first WebRTC connection
+must start the OpenH264 download; a push subscription from a page with
+notification permission must connect to the push server.
 
 The profile's test prefs: remote.prefs.recommended false, so Marionette does
 not apply its recommended prefs. Those turn off the new tab's feeds
 (browser.newtabpage.activity-stream.testing.shouldInitializeFeeds,
 widgets.enabled) and blank Merino's address and the region lookup
 (remote/shared/RecommendedPreferences.sys.mjs:144, :150, :160, :218), so
-with them the check could not fail. browser.search.region (--region,
-default US; toolkit/modules/Region.sys.mjs:90, :172), because the proxy
-refuses the region lookup, and the weather widget is only offered in
-regions on Firefox's list (browser/app/profile/firefox.js:2027). Then the
+with them the check could not fail. In the new tab run, browser.search.region
+(--region; toolkit/modules/Region.sys.mjs:90, :172), because the weather
+widget is only offered in regions on Firefox's list
+(browser/app/profile/firefox.js:2027); the startup run sets none. Then the
 proxy prefs (modules/libpref/init/all.js:1414-1422,
 StaticPrefList.yaml:16274) and network.proxy.failover_direct false, so a
 request the proxy refuses is not retried without it
@@ -55,7 +79,10 @@ request the proxy refuses is not retried without it
 
 A Glyph build of 161.0.1 with the settings of main before the new tab prefs
 (built 2026-12-06) fails: it asks Merino for the weather, draws the weather
-widget and loads four wallpaper images.
+widget and loads four wallpaper images. The same build with the settings of
+main before the startup prefs and patches fails too: it connects to the push
+server, asks aus5.mozilla.org and update.googleapis.com for plugins,
+downloads OpenH264 and looks up its region.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
 start.
@@ -63,6 +90,8 @@ start.
 
 import argparse
 import base64
+import functools
+import http.server
 import importlib.util
 import json
 import socket
@@ -147,26 +176,46 @@ UBLOCK_HOSTS = {
     "secure.fanboy.co.nz",
 }
 
-# Connections outside the new tab page, seen in a fresh profile, that
-# docs/DECISIONS.md does not list under Keep. Not this check's subject:
-# reported, not judged. Each needs its own change.
-NOT_NEW_TAB = {
-    "location.services.mozilla.com":
-        "region lookup (browser.region.network.url, all.js:3087)",
+# Services docs/DECISIONS.md ("Background connections") allows only once
+# they are needed, or not at all. Firefox reached each of them in a fresh
+# profile before Glyph turned it off. Any request to one before the
+# AFTER_STEPS fails the check.
+STARTUP_HOSTS = {
     "push.services.mozilla.com":
-        "push service, at startup (dom.push.serverURL, all.js:3185); "
-        "DECISIONS: only once a site has permission",
+        "push server (dom.push.serverURL, modules/libpref/init/all.js:3185); "
+        "only once a site has a push subscription "
+        "(patches/privacy/push-connect-on-subscription.patch)",
     "aus5.mozilla.org":
-        "plugin (GMP) update check, at startup (media.gmp-manager.url, all.js:3460)",
+        "plugin update service, for OpenH264 and Widevine (media.gmp-manager.url, "
+        "all.js:3460); only once a plugin is wanted "
+        "(patches/privacy/gmp-download-when-needed.patch)",
     "ciscobinary.openh264.org":
-        "OpenH264 download, at startup; DECISIONS: only when a site needs it",
+        "OpenH264 download; only when a site first needs it "
+        "(media.gmp-gmpopenh264.autoupdate, glyph.cfg)",
     "update.googleapis.com":
-        "Widevine component update (browser/app/profile/firefox.js)",
-    "redirector.gvt1.com":
-        "Widevine download",
+        "Widevine update service (media.gmp-manager.chromium-update-url, "
+        "browser/app/profile/firefox.js:2630); only after DRM is turned on",
+    "redirector.gvt1.com": "Widevine download; only after DRM is turned on",
+    "edgedl.me.gvt1.com":
+        "Widevine download (toolkit/content/gmp-sources/widevinecdm.json); "
+        "only after DRM is turned on",
+    "location.services.mozilla.com":
+        "region lookup (browser.region.network.url, all.js:3087); off",
+}
+# Widevine's download also has mirrors on www.google.com, a host this check
+# does not otherwise judge, so it is matched by address.
+WIDEVINE_URL_PREFIXES = ("https://www.google.com/dl/release2/chrome_component/",)
+
+# Connections seen in a fresh profile that docs/DECISIONS.md does not list
+# under Keep and that are not this check's subject: reported, not judged.
+# Each needs its own change.
+NOT_JUDGED = {
     "services.addons.mozilla.org":
         "add-on metadata for installed add-ons (AddonRepository)",
 }
+
+# Hosts of the pages the startup run serves itself.
+LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 
 AS = "browser.newtabpage.activity-stream."
 # Each must read false (settings/glyph.cfg).
@@ -174,8 +223,20 @@ NEWTAB_PREFS = [
     AS + "feeds.weatherfeed",
     AS + "system.showWeather",
     AS + "widgets.system.weather.enabled",
+    AS + "widgets.system.pictureOfTheDay.enabled",
+    AS + "widgets.system.crossword.enabled",
     AS + "newtabWallpapers.enabled",
 ]
+
+# New tab widgets whose content comes from the network: Merino, a page framed
+# from Merino's widget list (`framed: true` in
+# browser/extensions/newtab/common/WidgetsRegistry.mjs), or, for recent
+# searches, its trending tab (content-src/components/Widgets/RecentSearches/
+# RecentSearches.jsx:24-27). The owner decided on 2026-12-08 that these are
+# hidden: neither drawn nor offered in the widget panel. Lists, focus timer,
+# clocks and privacy keep their data in the profile.
+NETWORK_WIDGETS = ["weather", "pictureOfTheDay", "crossword", "stocks", "recentSearches",
+                   "horoscopes", "travel", "solitaire", "wrexhamAFC"]
 
 
 def _load_run():
@@ -272,6 +333,25 @@ for (const n of arguments[0]) {
 return {prefs, requests: window.__glyphNet || []};
 """
 
+# Which widgets the new tab's widget panel offers, as the panel decides it
+# (WidgetsManagementPanel.jsx:37-41: isWidgetToggleVisible, and
+# isWeatherAvailable for Weather), from Activity Stream's own pref state.
+READ_WIDGETS = r"""
+const { AboutNewTab } = ChromeUtils.importESModule("resource:///modules/AboutNewTab.sys.mjs");
+const R = ChromeUtils.importESModule("resource://newtab/common/WidgetsRegistry.mjs");
+const store = AboutNewTab.activityStream && AboutNewTab.activityStream.store;
+if (!store) return {error: "Activity Stream has no store"};
+const prefs = store.getState().Prefs.values;
+const out = {};
+for (const w of R.WIDGET_REGISTRY) {
+  out[w.id] = {
+    toggle: R.isWidgetToggleVisible(w, prefs) && (w.id != "weather" || R.isWeatherAvailable(prefs)),
+    addable: R.isWidgetAddable(w, prefs),
+  };
+}
+return {widgets: out, region: prefs.region || null};
+"""
+
 # In the about:newtab page: is a weather widget drawn? The Nova widget is
 # .weather-widget (content-src/components/Widgets/Weather/Weather.jsx), the
 # older one .weather (content-src/components/Weather/Weather.jsx).
@@ -290,22 +370,211 @@ def matches(host, hosts):
     return any(host == h or host.endswith("." + h) for h in hosts)
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--browser", required=True, help="browser executable")
-    ap.add_argument("--wait", type=float, default=45, help="seconds to watch after opening the pages")
-    ap.add_argument("--region", default="US", help="home region of the profile (default US)")
-    ap.add_argument("--out", help="write everything recorded here, as JSON")
-    ap.add_argument("--screenshot", help="save a screenshot of about:newtab here (PNG)")
-    args = ap.parse_args(argv)
+AFTER_PAGES = {
+    # A WebRTC connection: createOffer asks the browser for permission
+    # (dom/media/PeerConnection.sys.mjs:916-941), which is where Glyph starts
+    # the OpenH264 download (WebRTCParent.sys.mjs, rtcpeer:Request).
+    "rtc.html": """<!doctype html><title>rtc</title><script>
+const pc = new RTCPeerConnection();
+pc.addTransceiver("video");
+pc.createOffer().then(o => { document.title = "offer h264=" + /H264/i.test(o.sdp); },
+                      e => { document.title = "offer failed " + e.name; });
+</script>""",
+    # A push subscription, from a page whose origin has notification
+    # permission (granted by the test, as a user would).
+    "push.html": """<!doctype html><title>push</title><script>
+(async () => {
+  try {
+    const reg = await navigator.serviceWorker.register("sw.js");
+    await navigator.serviceWorker.ready;
+    await reg.pushManager.subscribe({userVisibleOnly: true});
+    document.title = "subscribed";
+  } catch (e) { document.title = "subscribe failed " + e.name; }
+})();
+</script>""",
+    "sw.js": "self.addEventListener('push', () => {});\n",
+}
 
-    run = _load_run()
+OPEN_URL = r"""
+const sys = Services.scriptSecurityManager.getSystemPrincipal();
+gBrowser.selectedTab = gBrowser.addTab(arguments[0], {triggeringPrincipal: sys});
+return true;
+"""
+
+GRANT_NOTIFICATIONS = r"""
+const p = Services.scriptSecurityManager.createContentPrincipalFromOrigin(arguments[0]);
+Services.perms.addFromPrincipal(p, "desktop-notification", Services.perms.ALLOW_ACTION);
+return Services.perms.testPermissionFromPrincipal(p, "desktop-notification");
+"""
+
+READ_PREF = r"""
+const n = arguments[0];
+const t = Services.prefs.getPrefType(n);
+return t == Services.prefs.PREF_BOOL ? Services.prefs.getBoolPref(n) : null;
+"""
+
+
+def serve_pages(work):
+    """Serve AFTER_PAGES from a folder on localhost; returns (server, origin)."""
+    root = Path(work) / "pages"
+    root.mkdir()
+    for name, body in AFTER_PAGES.items():
+        (root / name).write_text(body)
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+    server = socketserver.ThreadingTCPServer(
+        ("127.0.0.1", 0), functools.partial(Quiet, directory=str(root)))
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://localhost:{server.server_address[1]}"
+
+
+class Recorder:
+    """The proxy and the chrome observer of one browser session."""
+
+    def __init__(self, browser, proxy):
+        self.browser = browser
+        self.proxy = proxy
+
+    def mark(self):
+        return len(self.proxy.seen), len(self.channels())
+
+    def channels(self):
+        return self.browser.script("chrome", "return window.__glyphNet || [];")
+
+    def hosts_since(self, mark):
+        p0, c0 = mark
+        hosts = {h for _, _, h, _ in self.proxy.seen[p0:] if h}
+        chans = self.channels()[c0:]
+        hosts |= {urlsplit(r["url"]).hostname or "" for r in chans} - {""}
+        return hosts, chans
+
+    def wait_for(self, mark, want, timeout):
+        """Wait until a host in `want` is reached; returns (hosts, channels, seconds)."""
+        start = time.time()
+        while True:
+            hosts, chans = self.hosts_since(mark)
+            if any(matches(h, want) for h in hosts) or time.time() - start > timeout:
+                return hosts, chans, round(time.time() - start, 1)
+            time.sleep(1)
+
+
+# What a user may do after startup, in this order, and what each must reach.
+# DRM first: the WebRTC step turns OpenH264's updates on, after which a
+# plugin check would fetch it whatever started the check.
+AFTER_STEPS = ["drm", "webrtc", "push"]
+# Where Widevine itself downloads from. The proxy refuses the plugin update
+# service, so Firefox falls back to its built-in list
+# (toolkit/modules/GMPInstallManager.sys.mjs:322-329;
+# toolkit/content/gmp-sources/widevinecdm.json).
+WIDEVINE_DOWNLOAD = {"redirector.gvt1.com", "edgedl.me.gvt1.com"}
+# Seconds to keep watching after a step reached its service, so a step's
+# check is finished before the next step starts.
+SETTLE = 5
+
+
+def run_after_steps(rec, check, origin, timeout):
+    b = rec.browser
+
+    def downloads_widevine(hosts, chans):
+        return sorted({h for h in hosts if matches(h, WIDEVINE_DOWNLOAD)}
+                      | {r["url"][:80] for r in chans if r["url"].startswith(WIDEVINE_URL_PREFIXES)})
+
+    # Turning DRM on, as Firefox's "Enable DRM" button does
+    # (browser/actors/EncryptedMediaParent.sys.mjs:16-27). Firefox checks for
+    # Widevine 10 seconds later (GMPProvider.sys.mjs:29, :544, :557-574).
+    mark = rec.mark()
+    b.script("chrome", 'Services.prefs.setBoolPref("media.eme.enabled", true); return true;')
+    hosts, chans, took = rec.wait_for(mark, WIDEVINE_DOWNLOAD, timeout)
+    time.sleep(SETTLE)
+    hosts, chans = rec.hosts_since(mark)
+    print(f"After turning DRM on ({took}s, then {SETTLE}s): {', '.join(sorted(hosts)) or 'nothing'}")
+    widevine = downloads_widevine(hosts, chans)
+    check("turning DRM on starts the Widevine download", widevine, ", ".join(widevine))
+    check("turning DRM on does not download OpenH264",
+          not any(matches(h, {"ciscobinary.openh264.org"}) for h in hosts))
+
+    # The first WebRTC connection a site starts.
+    mark = rec.mark()
+    b.script("chrome", OPEN_URL, [origin + "/rtc.html"])
+    hosts, chans, took = rec.wait_for(mark, {"ciscobinary.openh264.org"}, timeout)
+    print(f"After a page started a WebRTC connection ({took}s): {', '.join(sorted(hosts)) or 'nothing'}")
+    check("the first WebRTC connection starts the OpenH264 download",
+          any(matches(h, {"ciscobinary.openh264.org"}) for h in hosts))
+    auto = b.script("chrome", READ_PREF, ["media.gmp-gmpopenh264.autoupdate"])
+    check("... and turns OpenH264's updates on", auto is True, json.dumps(auto))
+    time.sleep(SETTLE)
+
+    # A push subscription from a page the user allowed to notify.
+    mark = rec.mark()
+    perm = b.script("chrome", GRANT_NOTIFICATIONS, [origin])
+    b.script("chrome", OPEN_URL, [origin + "/push.html"])
+    hosts, chans, took = rec.wait_for(mark, {"push.services.mozilla.com"}, timeout)
+    print(f"After a page with notification permission ({perm}) subscribed to push "
+          f"({took}s): {', '.join(sorted(hosts)) or 'nothing'}")
+    check("a push subscription connects to the push server",
+          any(matches(h, {"push.services.mozilla.com"}) for h in hosts))
+
+
+def judge_startup(tag, proxy_seen, channels, check):
+    """The checks on what a fresh profile reached on its own."""
+    proxied = {h for _, _, h, _ in proxy_seen if h}
+    observed = {urlsplit(r["url"]).hostname or "" for r in channels} - {""}
+    reached = proxied | observed
+
+    feed = sorted(h for h in reached if matches(h, FEED_HOSTS))
+    check(f"{tag}: no request to a new tab feed service (Merino, stories, ads)", not feed, ", ".join(feed))
+
+    from_page = sorted({r["url"] for r in channels if r["origin"].startswith(NEWTAB_PAGES)})
+    check(f"{tag}: about:newtab and about:home request nothing from the network", not from_page,
+          ", ".join(u[:120] for u in from_page))
+
+    for host, what in STARTUP_HOSTS.items():
+        hit = sorted(h for h in reached if matches(h, {host}))
+        check(f"{tag}: nothing reaches {host} at startup: {what}", not hit, ", ".join(hit))
+    widevine = sorted({r["url"][:120] for r in channels if r["url"].startswith(WIDEVINE_URL_PREFIXES)})
+    check(f"{tag}: no Widevine download from www.google.com at startup", not widevine, ", ".join(widevine))
+
+    not_ublock = {urlsplit(r["url"]).hostname for r in channels if r["addon"] != UBLOCK_ID}
+    outside, elsewhere = [], []
+    for h in sorted(reached):
+        if matches(h, FEED_HOSTS) or matches(h, ALLOWED_HOSTS) or h in STARTUP_HOSTS or h in LOCAL_HOSTS:
+            continue
+        if matches(h, UBLOCK_HOSTS) and h not in not_ublock:
+            continue
+        if h in NOT_JUDGED:
+            elsewhere.append(h)
+            continue
+        outside.append(h)
+    check(f"{tag}: no other host outside docs/DECISIONS.md's allowed connections", not outside,
+          ", ".join(outside))
+
+    bypassed = sorted(observed - proxied - LOCAL_HOSTS)
+    check(f"{tag}: every channel the observer saw went through the proxy", not bypassed, ", ".join(bypassed))
+    return elsewhere
+
+
+def print_traffic(tag, proxy_seen, channels):
+    print(f"[{tag}] Through the proxy, {len(proxy_seen)} requests:")
+    for t, method, host, target in proxy_seen:
+        print(f"  {t:6.1f}s {method:7} {target}")
+    print(f"[{tag}] Seen by the observer, {len(channels)} channels:")
+    for r in channels:
+        print(f"  {r['url'][:150]}  (from {r['addon'] or r['origin']})")
+
+
+def session(run, args, work, name, extra_prefs, body):
+    """Start a fresh profile behind a new refusing proxy, run body(recorder),
+    stop. Returns (proxy, body's result), or None if the browser did not start."""
     proxy = RefusingProxy()
     port = proxy.server_address[1]
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     prefs = {
         "remote.prefs.recommended": False,
-        "browser.search.region": args.region,
+        **extra_prefs,
         "network.proxy.type": 1,
         "network.proxy.http": "127.0.0.1",
         "network.proxy.http_port": port,
@@ -314,95 +583,124 @@ def main(argv=None):
         "network.proxy.no_proxies_on": "",
         "network.proxy.failover_direct": False,
     }
+    browser = run.Browser(args.browser, Path(work) / name)
+    try:
+        browser.start(prefs=prefs)
+    except run.BrowserDied as e:
+        print(f"The browser did not start: {e}", file=sys.stderr)
+        print(browser.log_tail(), file=sys.stderr)
+        browser.stop()
+        proxy.shutdown()
+        return None
+    try:
+        browser.script("chrome", WATCH)
+        return proxy, body(Recorder(browser, proxy))
+    finally:
+        browser.stop()
+        proxy.shutdown()
 
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--browser", required=True, help="browser executable")
+    ap.add_argument("--wait", type=float, default=45, help="seconds to watch after startup in each run")
+    ap.add_argument("--step-wait", type=float, default=45,
+                    help="most seconds to wait for each step after startup to reach its service")
+    ap.add_argument("--region", default="US", help="home region of the new tab run's profile (default US)")
+    ap.add_argument("--out", help="write everything recorded here, as JSON")
+    ap.add_argument("--screenshot", help="save a screenshot of about:newtab here (PNG)")
+    args = ap.parse_args(argv)
+
+    run = _load_run()
     results = []
 
     def check(name, ok, detail=""):
         results.append((name, bool(ok), detail))
 
-    with tempfile.TemporaryDirectory(prefix="glyph-newtab-") as work:
-        browser = run.Browser(args.browser, Path(work) / "browser")
+    def newtab_body(rec):
+        browser = rec.browser
+        browser.script("chrome", OPEN_TABS)
+        time.sleep(args.wait)
+        state = browser.script("chrome", READ_STATE, [NEWTAB_PREFS])
+        widgets = browser.script("chrome", READ_WIDGETS)
+        page = None
         try:
-            browser.start(prefs=prefs)
-        except run.BrowserDied as e:
-            print(f"The browser did not start: {e}", file=sys.stderr)
-            print(browser.log_tail(), file=sys.stderr)
-            browser.stop()
-            proxy.shutdown()
-            return 2
+            browser.send("Marionette:SetContext", {"value": "content"})
+            handles = browser.send("WebDriver:GetWindowHandles")
+            handles = handles["value"] if isinstance(handles, dict) else handles
+            for handle in handles:
+                browser.send("WebDriver:SwitchToWindow", {"handle": handle})
+                r = browser.send("WebDriver:ExecuteScript", {"script": READ_PAGE, "args": []})["value"]
+                if r["url"] == "about:newtab":
+                    page = r
+                    break
+            if page and args.screenshot:
+                png = browser.send("WebDriver:TakeScreenshot", {"full": False})["value"]
+                Path(args.screenshot).write_bytes(base64.b64decode(png))
+                print(f"Screenshot: {args.screenshot}")
+        except RuntimeError as e:
+            page = {"error": str(e)}
+        return {"state": state, "widgets": widgets, "page": page}
+
+    def startup_body(rec):
+        time.sleep(args.wait)
+        p0, c0 = rec.mark()
+        channels = rec.channels()
+        server, origin = serve_pages(rec.work)
         try:
-            browser.script("chrome", WATCH)
-            browser.script("chrome", OPEN_TABS)
-            time.sleep(args.wait)
-            state = browser.script("chrome", READ_STATE, [NEWTAB_PREFS])
-            page = None
-            try:
-                browser.send("Marionette:SetContext", {"value": "content"})
-                handles = browser.send("WebDriver:GetWindowHandles")
-                handles = handles["value"] if isinstance(handles, dict) else handles
-                for handle in handles:
-                    browser.send("WebDriver:SwitchToWindow", {"handle": handle})
-                    r = browser.send("WebDriver:ExecuteScript", {"script": READ_PAGE, "args": []})["value"]
-                    if r["url"] == "about:newtab":
-                        page = r
-                        break
-                if page and args.screenshot:
-                    png = browser.send("WebDriver:TakeScreenshot", {"full": False})["value"]
-                    Path(args.screenshot).write_bytes(base64.b64decode(png))
-                    print(f"Screenshot: {args.screenshot}")
-            except RuntimeError as e:
-                page = {"error": str(e)}
+            run_after_steps(rec, check, origin, args.step_wait)
+            after = rec.channels()[c0:]
         finally:
-            browser.stop()
-            proxy.shutdown()
+            server.shutdown()
+        return {"startup_proxy": list(rec.proxy.seen[:p0]), "startup_channels": channels[:c0],
+                "after_proxy": list(rec.proxy.seen[p0:]), "after_channels": after}
 
-    channels = state["requests"]
-    proxied = {h for _, _, h, _ in proxy.seen if h}
-    observed = {urlsplit(r["url"]).hostname or "" for r in channels} - {""}
+    with tempfile.TemporaryDirectory(prefix="glyph-newtab-") as work:
+        r1 = session(run, args, work, "newtab", {"browser.search.region": args.region}, newtab_body)
+        if r1 is None:
+            return 2
+        proxy1, got1 = r1
 
-    print(f"Through the proxy, {len(proxy.seen)} requests:")
-    for t, method, host, target in proxy.seen:
-        print(f"  {t:6.1f}s {method:7} {target}")
-    print(f"Seen by the observer, {len(channels)} channels:")
-    for r in channels:
-        print(f"  {r['url'][:150]}  (from {r['addon'] or r['origin']})")
+        def startup_with_work(rec):
+            rec.work = work
+            return startup_body(rec)
 
-    feed = sorted(h for h in proxied | observed if matches(h, FEED_HOSTS))
-    check("no request to a new tab feed service (Merino, stories, ads)", not feed, ", ".join(feed))
+        r2 = session(run, args, work, "startup", {}, startup_with_work)
+        if r2 is None:
+            return 2
+        _, got2 = r2
 
-    from_page = sorted({r["url"] for r in channels if r["origin"].startswith(NEWTAB_PAGES)})
-    check("about:newtab and about:home request nothing from the network", not from_page,
-          ", ".join(u[:120] for u in from_page))
+    channels1 = got1["state"]["requests"]
+    print_traffic("new tab run", proxy1.seen, channels1)
+    print_traffic("startup run, before the steps", got2["startup_proxy"], got2["startup_channels"])
+    print_traffic("startup run, the steps", got2["after_proxy"], got2["after_channels"])
 
-    not_ublock = {urlsplit(r["url"]).hostname for r in channels if r["addon"] != UBLOCK_ID}
-    outside, elsewhere = [], []
-    for h in sorted(proxied | observed):
-        if matches(h, FEED_HOSTS) or matches(h, ALLOWED_HOSTS):
-            continue
-        if matches(h, UBLOCK_HOSTS) and h not in not_ublock:
-            continue
-        if h in NOT_NEW_TAB:
-            elsewhere.append(h)
-            continue
-        outside.append(h)
-    check("no other host outside docs/DECISIONS.md's allowed connections", not outside, ", ".join(outside))
+    elsewhere = judge_startup("new tab run", proxy1.seen, channels1, check)
+    elsewhere += judge_startup("startup run", got2["startup_proxy"], got2["startup_channels"], check)
 
-    bypassed = sorted(observed - proxied - {"localhost", "127.0.0.1"})
-    check("every channel the observer saw went through the proxy", not bypassed, ", ".join(bypassed))
-
-    for name, p in state["prefs"].items():
+    for name, p in got1["state"]["prefs"].items():
         check(f"{name} is false", p["value"] is False, json.dumps(p))
+    widgets = got1["widgets"]
+    check("the widget panel's state was read", widgets and "widgets" in widgets, json.dumps(widgets))
+    if widgets and "widgets" in widgets:
+        for wid in NETWORK_WIDGETS:
+            w = widgets["widgets"].get(wid)
+            check(f"the {wid} widget, which loads from the network, is neither offered nor addable",
+                  w is not None and not w["toggle"] and not w["addable"], json.dumps(w))
+    page = got1["page"]
     check("about:newtab was read", page and "weather" in page, json.dumps(page))
     if page and "weather" in page:
         check("about:newtab draws no weather widget", not page["weather"], ", ".join(page["weather"]))
 
     if args.out:
         Path(args.out).write_text(json.dumps({
-            "proxy": proxy.seen, "channels": channels, "prefs": state["prefs"], "page": page,
+            "newtab": {"proxy": proxy1.seen, "channels": channels1, "prefs": got1["state"]["prefs"],
+                       "widgets": widgets, "page": page},
+            "startup": got2,
         }, indent=2))
 
-    for h in elsewhere:
-        print(f"NOTE: {h}: {NOT_NEW_TAB[h]}. Not the new tab page; not judged here.")
+    for h in sorted(set(elsewhere)):
+        print(f"NOTE: {h}: {NOT_JUDGED[h]}. Not judged here.")
     failed = 0
     for name, ok, detail in results:
         print(f"{'PASS' if ok else 'FAIL'}: {name}" + (f" ({detail})" if detail else ""))

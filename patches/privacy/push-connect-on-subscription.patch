@@ -1,0 +1,95 @@
+Glyph: connect to the push server only once a site has a push subscription.
+
+Firefox opens its WebSocket to the push server (dom.push.serverURL,
+wss://push.services.mozilla.com/, modules/libpref/init/all.js:3185) at every
+startup: BrowserGlue's late idle task starts the push service
+(browser/components/BrowserGlue.sys.mjs:957-970), which connects as soon as
+it is running and online (dom/push/PushService.sys.mjs:236-275), with or
+without a subscription, partly to receive Remote Settings' broadcasts
+(services/settings/remote-settings.sys.mjs:763-767). No preference defers it:
+dom.push.connection.enabled (all.js:3202) false turns push off, and with it
+every site's subscriptions (PushService.sys.mjs:1106-1111 refuses them).
+
+docs/DECISIONS.md ("Background connections", owner's answer of 2026-12-08):
+no connection to Mozilla's push server at startup; connect only once a site
+the user allowed uses push. A page can subscribe only with notification
+permission, and never from a third-party (partitioned) context
+(dom/push/PushManager.cpp:241-257). Firefox's own push user, Firefox
+accounts, is off in Glyph (identity.fxaccounts.enabled, glyph.cfg).
+
+With this patch the service still starts, opens its database and runs, but
+does not connect while the database holds no unexpired subscription. The
+first subscription request connects (in _sendRequest, before
+register), and from then on each startup connects as before, while one
+exists. A broadcast subscription (Remote Settings) made while not connected
+is kept in the broadcast listener file (dom/push/PushBroadcastService.sys.mjs:
+147-165) and sent with the first connection's hello; until then Remote
+Settings relies on its own poll (services.settings.poll_interval, 24 hours,
+all.js:1730), so a blocklist or CRLite change reaches the browser at the next
+poll instead of within minutes.
+---
+diff --git a/dom/push/PushService.sys.mjs b/dom/push/PushService.sys.mjs
+index 3d99079..0d91b3f 100644
+--- a/dom/push/PushService.sys.mjs
++++ b/dom/push/PushService.sys.mjs
+@@ -259,6 +259,12 @@ export var PushService = {
+       this._service.disconnect();
+     }
+ 
++    // Glyph: connect only once a site has a push subscription. Until then
++    // the connection waits for the first subscription (_sendRequest), and
++    // broadcasts (Remote Settings) wait with it, so Remote Settings keeps to
++    // its regular poll.
++    let hasSubscriptions = !!(await this._db.getAllUnexpired()).length;
++
+     let broadcastListeners = await lazy.pushBroadcastService.getListeners();
+ 
+     // In principle, a listener could be added to the
+@@ -271,9 +277,26 @@ export var PushService = {
+     // getListeners.
+     this._setState(PUSH_SERVICE_RUNNING);
+ 
++    this._glyphDeferred = !hasSubscriptions;
++    if (this._glyphDeferred) {
++      lazy.console.debug("changeStateOfflineEvent: no subscription, not connecting");
++      return;
++    }
+     this._service.connect(broadcastListeners);
+   },
+ 
++  // Glyph: true while running without a connection because no site has a
++  // push subscription.
++  _glyphDeferred: false,
++
++  async _glyphConnectIfDeferred() {
++    if (!this._glyphDeferred || this._state != PUSH_SERVICE_RUNNING) {
++      return;
++    }
++    this._glyphDeferred = false;
++    this._service.connect(await lazy.pushBroadcastService.getListeners());
++  },
++
+   _changeStateConnectionEnabledEvent(enabled) {
+     lazy.console.debug("changeStateConnectionEnabledEvent()", enabled);
+ 
+@@ -1113,9 +1136,10 @@ export var PushService = {
+     // Ensure the backend is ready. `getByPageRecord` already checks this, but
+     // we need to check again here in case the service was restarted in the
+     // meantime.
+-    return this._checkActivated().then(_ => {
++    return this._checkActivated().then(async _ => {
+       switch (action) {
+         case "register":
++          await this._glyphConnectIfDeferred();
+           return this._service.register(...params);
+         case "unregister":
+           return this._service.unregister(...params);
+@@ -1254,7 +1278,7 @@ export var PushService = {
+    * subscription. Don't call this directly. Go through PushBroadcastService.
+    */
+   async subscribeBroadcast(broadcastId, version) {
+-    if (this._state != PUSH_SERVICE_RUNNING) {
++    if (this._state != PUSH_SERVICE_RUNNING || this._glyphDeferred) {
+       // Ignore any request to subscribe before we send a hello.
+       // We'll send all the broadcast listeners as part of the hello
+       // anyhow.
