@@ -525,6 +525,23 @@ check_sign_mars() {
   fi
 }
 
+# scripts/release/push-feed.sh, which publishes a channel's update.xml files
+# to the feed repository with its deploy key, replaces only that channel,
+# commits as the given author, refuses a feed folder missing a target or
+# holding more, a repository that is not the seeded feed, a missing key or
+# author, and fails when the served files never match what it pushed. Its
+# selftest uses a local repository and file:// in place of GitHub and Pages.
+check_push_feed() {
+  local name="scripts/release/push-feed.sh selftest" out
+  if out="$(bash scripts/release/push-feed.sh selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 # No script checks a whole string with .match( and a regex anchored ^...$,
 # which also accepts a trailing newline (#52, #66): it uses fullmatch. The
 # selftest first proves each form is still found.
@@ -661,6 +678,7 @@ check_bench
 check_patch_issues
 check_feed
 check_sign_mars
+check_push_feed
 check_regex_guard
 check_unnumbered
 check_private_keys

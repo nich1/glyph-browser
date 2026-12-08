@@ -1,12 +1,41 @@
-# Publishes the newest tested build of main as the "nightly" pre-release:
-# https://github.com/<repo>/releases/tag/nightly
+# Publishes the newest tested build of main as the "nightly" pre-release,
+# https://github.com/<repo>/releases/tag/nightly, and feeds the nightly update
+# channel, so an installed nightly updates itself to the next one
+# (docs/release.md, section 2; docs/DECISIONS.md, Channels and Updates).
 #
 # Once a day it takes the latest successful Build (Windows x64) run of main,
 # and only if the Windows runtime test (test-windows.yml) passed for that same
-# build. It then replaces the nightly release with that build's installer
-# and a SHA256SUMS file. When main has not changed since the last nightly, it
-# does nothing. The nightly tag moves with each release; versioned releases
-# (v0.1.0-beta.1 and later) are never touched.
+# build, with the Linux and macOS builds of the same commit when they
+# succeeded. When main has not changed since the last nightly, it does
+# nothing. The nightly tag moves with each release; versioned releases are
+# never touched.
+#
+#   pick ─► stage ─► sign ─► feed-files ─► feed-empty ─► publish ─► feed
+#                   [nightly env,          [feed env,               [feed env,
+#                    signing secrets]       deploy key]              deploy key]
+#
+# - stage gathers the builds' unsigned MARs, packages and the Linux build's
+#   mar-tools. No secrets.
+# - sign, the only job with the signing secrets, signs the MARs with
+#   scripts/release/sign-mars.sh and checks them against the nightly's
+#   certificate, keys/update/nightly_aurora_level3_primary.der.
+# - feed-files writes update/nightly/<target>/update.xml with
+#   scripts/release/feed.py: Windows and Linux offer their MAR, a platform
+#   without one offers nothing, macOS always offers nothing (DECISIONS,
+#   Releases). No secrets.
+# - feed-empty, publish, feed: the old nightly's MARs go when its release is
+#   replaced, so the feed offers nothing first, then the release is replaced,
+#   then every MAR address is checked and the new feed is pushed to
+#   nich1/glyph-updates (scripts/release/push-feed.sh), the only jobs with
+#   its deploy key.
+#
+# On a pull request that changes this pipeline, the same pick, stage and
+# feed-files run as a dry run: sign-test signs with a TEST key made on the
+# runner instead of the secrets, nothing is published or pushed, and proof
+# installs the current nightly with its own installer on Windows and lets
+# that installed browser check the feed feed-files wrote (from 127.0.0.1,
+# tests/runtime/update_check.py --feed): it must ask for its channel's and
+# target's file, choose the newer build's MAR and download it.
 name: Nightly
 
 on:
@@ -19,31 +48,47 @@ on:
         description: "Publish even if main has not changed since the last nightly."
         type: boolean
         default: false
+  pull_request:
+    paths:
+      - ".github/workflows/nightly.yml"
+      - "scripts/release/**"
+      - "scripts/ci/make-mar.sh"
+      - "tests/runtime/update_check.py"
 
 concurrency:
-  group: nightly
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('nightly-dry-run-{0}', github.ref) || 'nightly' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-permissions:
-  # Create and delete the nightly release and its tag.
-  contents: write
-  # Find the build and test runs and download the build's artifact.
-  actions: read
+permissions: {}
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  publish:
+  pick:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
+    permissions:
+      # Find the build and test runs.
+      actions: read
+      contents: read
+    outputs:
+      publish: ${{ steps.pick.outputs.publish }}
+      sha: ${{ steps.pick.outputs.sha }}
+      windows: ${{ steps.pick.outputs.windows }}
+      linux: ${{ steps.pick.outputs.linux }}
+      macos: ${{ steps.pick.outputs.macos }}
+      prev: ${{ steps.pick.outputs.prev }}
+      stem: ${{ steps.stem.outputs.stem }}
+      author: ${{ steps.stem.outputs.author }}
     steps:
       - name: Pick the newest tested build of main
         id: pick
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           read -r run sha < <(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
@@ -61,69 +106,358 @@ jobs:
             --jq "[.[] | select(.displayTitle == \"Windows runtime test of build $run\")] | length")"
           if [ "$tested" = "0" ]; then
             echo "::notice::Build run $run ($sha) has no passing Windows runtime test yet; no nightly today."
+            [ "$EVENT" != pull_request ] || { echo "The dry run needs a tested build of main." >&2; exit 1; }
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           prev="$(gh release view nightly --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)"
-          if [ "$prev" = "$sha" ] && [ "$FORCE" != "true" ]; then
+          if [ "$EVENT" = pull_request ]; then
+            # The dry run proves the installed nightly updates to a newer
+            # build, so it needs one.
+            if [ "$prev" = "$sha" ]; then
+              echo "The nightly is already $sha, the newest tested build of main; the dry run needs a newer one. Re-run it once main's next build has passed the Windows runtime test." >&2
+              exit 1
+            fi
+          elif [ "$prev" = "$sha" ] && [ "$FORCE" != "true" ]; then
             echo "::notice::The nightly is already $sha; nothing new on main."
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # The Linux and macOS builds of the same commit, if they succeeded.
+          same() { # workflow
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --branch main --event push \
+              --status success --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+          }
+          linux="$(same build-linux.yml)"
+          macos="$(same build-macos.yml)"
+          echo "Windows build $run, Linux build ${linux:-none}, macOS build ${macos:-none}, of $sha; the nightly was ${prev:-none}."
           {
             echo "publish=true"
-            echo "run=$run"
+            echo "windows=$run"
+            echo "linux=$linux"
+            echo "macos=$macos"
             echo "sha=$sha"
             echo "prev=$prev"
           } >> "$GITHUB_OUTPUT"
 
-      # Full history, for the commit's date (scripts/ci/make-mar.sh nightly-stem).
+      # Full history, for the commit's date and author.
       - uses: actions/checkout@v7
         if: steps.pick.outputs.publish == 'true'
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Download the installer
+      - name: Name the nightly
+        id: stem
         if: steps.pick.outputs.publish == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-          RUN: ${{ steps.pick.outputs.run }}
           SHA: ${{ steps.pick.outputs.sha }}
         run: |
           set -euo pipefail
-          mkdir dl out
-          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n glyph-windows-x64-installer -D dl
-          shopt -s nullglob
-          found=(dl/glyph-*.win64.installer.exe)
-          if [ "${#found[@]}" -ne 1 ]; then
-            echo "Expected one installer in the artifact, found ${#found[@]}: ${found[*]:-none}" >&2
-            exit 1
-          fi
+          # A pull request's checkout may predate main's newest commit.
+          git fetch -q --no-tags origin main
           # The stem the build gave this commit's MARs: its UTC commit date
           # and short hash (scripts/ci/make-mar.sh nightly-stem), so every
           # asset of the nightly shares it (docs/release.md, section 2).
-          name="glyph-$(bash scripts/ci/make-mar.sh nightly-stem "$SHA")-win64-setup.exe"
-          mv "${found[0]}" "out/$name"
-          (cd out && sha256sum "$name" > SHA256SUMS && cat SHA256SUMS)
-          echo "NAME=$name" >> "$GITHUB_ENV"
+          stem="$(bash scripts/ci/make-mar.sh nightly-stem "$SHA")"
+          # The feed's commits are the owner's, like the commit they publish.
+          author="$(git log -1 --format='%an <%ae>' "$SHA")"
+          echo "stem=$stem" >> "$GITHUB_OUTPUT"
+          echo "author=$author" >> "$GITHUB_OUTPUT"
+          echo "Nightly $stem, feed commits by $author"
 
-      - name: Write the release notes
-        if: steps.pick.outputs.publish == 'true'
+  # The builds' files, renamed to the nightly's stem: the packages in assets/,
+  # each platform's unsigned MAR, application.ini and update-version.txt in
+  # mars/<platform>/, and the Linux build's MAR tools in mar-tools/.
+  stage:
+    needs: pick
+    if: needs.pick.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Download and stage the builds
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ steps.pick.outputs.run }}
-          SHA: ${{ steps.pick.outputs.sha }}
-          PREV: ${{ steps.pick.outputs.prev }}
+          WINDOWS: ${{ needs.pick.outputs.windows }}
+          LINUX: ${{ needs.pick.outputs.linux }}
+          MACOS: ${{ needs.pick.outputs.macos }}
+          STEM: ${{ needs.pick.outputs.stem }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          [[ "$STEM" =~ ^nightly-[0-9]{8}-[0-9a-f]{7}$ ]] || { echo "Bad stem '$STEM'." >&2; exit 1; }
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage/assets" "$stage/mars" dl
+          one() { # glob description
+            local found=($1)
+            if [ "${#found[@]}" -ne 1 ]; then
+              echo "Expected one $2, found ${#found[@]}: ${found[*]:-none}" >&2
+              return 1
+            fi
+            printf '%s\n' "${found[0]}"
+          }
+          get() { # run artifact folder
+            gh run download "$1" --repo "$GITHUB_REPOSITORY" -n "$2" -D "dl/$3"
+          }
+          # mars/<platform>: the MAR this build named for this commit, so a MAR
+          # of another commit cannot slip in.
+          mar() { # run artifact platform
+            get "$1" "$2" "$3-update"
+            local m
+            m="$(one "dl/$3-update/glyph-$STEM-$3.complete.mar" "glyph-$STEM-$3.complete.mar in $2 of run $1")"
+            mkdir -p "$stage/mars/$3"
+            mv "$m" dl/"$3"-update/application.ini dl/"$3"-update/update-version.txt "$stage/mars/$3/"
+          }
+
+          get "$WINDOWS" glyph-windows-x64-installer win64
+          mv "$(one "dl/win64/glyph-*.win64.installer.exe" "Windows installer")" "$stage/assets/glyph-$STEM-win64-setup.exe"
+          mar "$WINDOWS" glyph-windows-x64-update win64
+
+          if [ -n "$LINUX" ]; then
+            get "$LINUX" glyph-linux-x64 linux
+            mv "$(one "dl/linux/glyph-*.tar.xz" "Linux tarball")" "$stage/assets/glyph-$STEM-linux-x86_64.tar.xz"
+            mar "$LINUX" glyph-linux-x64-update linux-x86_64
+            get "$LINUX" glyph-linux-x64-mar-tools mar-tools
+            mv dl/mar-tools "$stage/mar-tools"
+          else
+            echo "::warning::No successful Linux build of this commit: no Linux tarball, and no MAR tools, so no MAR is signed and the feed offers nothing tonight."
+          fi
+          if [ -n "$MACOS" ]; then
+            get "$MACOS" glyph-macos macos
+            mv "$(one "dl/macos/*.dmg" "macOS disk image")" "$stage/assets/glyph-$STEM-macos-arm64.dmg"
+            mar "$MACOS" glyph-macos-update macos-arm64
+          fi
+          find "$stage" -type f -printf '%10s  %P\n' | sort -k2
+
+      - name: Upload the staged files
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-staged
+          path: ${{ runner.temp }}/stage/
+          retention-days: 3
+          if-no-files-found: error
+
+  # The only job with the signing secrets: environment nightly (main only, no
+  # approval, docs/release.md, section 4). Runs Glyph's own mar-tools and
+  # Ubuntu's NSS tools; restores no cache.
+  sign:
+    needs: [pick, stage]
+    if: github.event_name != 'pull_request' && needs.pick.outputs.linux != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: nightly
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: nightly-staged
+          path: ${{ runner.temp }}/stage
+      - name: Install the NSS tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3-tools > /dev/null
+      - name: Sign the MARs
+        env:
+          GLYPH_MAR_SIGNING_P12: ${{ secrets.GLYPH_MAR_SIGNING_P12 }}
+          GLYPH_MAR_SIGNING_P12_PASSWORD: ${{ secrets.GLYPH_MAR_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          chmod +x "$stage"/mar-tools/signmar "$stage"/mar-tools/mar
+          export SIGNMAR="$stage/mar-tools/signmar" LD_LIBRARY_PATH="$stage/mar-tools"
+          bash scripts/release/sign-mars.sh --cert keys/update/nightly_aurora_level3_primary.der \
+            --out "$RUNNER_TEMP/signed" "$stage"/mars/*/*.complete.mar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightly-signed
+          path: ${{ runner.temp }}/signed/
+          retention-days: 3
+          if-no-files-found: error
+
+  # The dry run's signing: the same script and tools, a TEST key made here.
+  # It never sees the secrets, and its MARs are never published.
+  sign-test:
+    needs: [pick, stage]
+    if: github.event_name == 'pull_request' && needs.pick.outputs.linux != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: nightly-staged
+          path: ${{ runner.temp }}/stage
+      - name: Install the NSS tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3-tools > /dev/null
+      - name: Sign the MARs with a TEST key
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          keys="$RUNNER_TEMP/test-key"
+          mkdir -p "$keys"
+          chmod +x "$stage"/mar-tools/signmar "$stage"/mar-tools/mar
+          openssl req -x509 -newkey rsa:4096 -nodes -days 1 \
+            -subj "/CN=Glyph TEST nightly key, not for release" \
+            -keyout "$keys/key.pem" -out "$keys/cert.pem" 2> /dev/null
+          openssl x509 -in "$keys/cert.pem" -outform DER -out "$keys/cert.der"
+          P12_PASS="$(openssl rand -hex 16)"
+          export P12_PASS
+          openssl pkcs12 -export -inkey "$keys/key.pem" -in "$keys/cert.pem" -name glyph-mar-1 \
+            -passout env:P12_PASS -out "$keys/key.p12"
+          export SIGNMAR="$stage/mar-tools/signmar" LD_LIBRARY_PATH="$stage/mar-tools"
+          GLYPH_MAR_SIGNING_P12="$(base64 -w0 "$keys/key.p12")" GLYPH_MAR_SIGNING_P12_PASSWORD="$P12_PASS" \
+            bash scripts/release/sign-mars.sh --cert "$keys/cert.der" \
+            --out "$RUNNER_TEMP/signed" "$stage"/mars/*/*.complete.mar
+          rm -rf "$keys"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightly-signed
+          path: ${{ runner.temp }}/signed/
+          retention-days: 1
+          if-no-files-found: error
+
+  # update/nightly/<target>/update.xml for every target, from the signed MARs.
+  feed-files:
+    needs: [pick, stage, sign, sign-test]
+    if: >-
+      always() && needs.pick.outputs.publish == 'true' && needs.stage.result == 'success' &&
+      (needs.sign.result == 'success' || needs.sign-test.result == 'success' || needs.pick.outputs.linux == '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: nightly-staged
+          path: ${{ runner.temp }}/stage
+      - uses: actions/download-artifact@v7
+        if: needs.pick.outputs.linux != ''
+        with:
+          name: nightly-signed
+          path: ${{ runner.temp }}/signed
+      - name: Write the nightly feed
+        env:
+          STEM: ${{ needs.pick.outputs.stem }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          signed="$RUNNER_TEMP/signed"
+          feed="$RUNNER_TEMP/feed"
+          mkdir -p "$feed"
+          for platform in win64 linux-x86_64 macos-arm64; do
+            name="glyph-$STEM-$platform.complete.mar"
+            if [ "$platform" = macos-arm64 ] || [ ! -f "$signed/$name" ]; then
+              # macOS offers nothing until the owner has tested a real update
+              # on a Mac (docs/DECISIONS.md, Releases); feed.py refuses it.
+              echo "$platform: offers nothing tonight."
+              python3 -I scripts/release/feed.py --channel nightly --out "$feed" --empty --platform "$platform"
+              continue
+            fi
+            uv="$(tr -d '[:space:]' < "$stage/mars/$platform/update-version.txt")"
+            # The signed MAR is still this build's: channel glyph-nightly,
+            # its update version, one signature.
+            chmod +x "$stage/mar-tools/mar"
+            info="$("$stage/mar-tools/mar" -T "$signed/$name")"
+            echo "$info" | sed -n 1,4p
+            grep -qx 'Signature block found with 1 signature' <<<"$info"
+            grep -qxF '    - MAR channel name: glyph-nightly' <<<"$info"
+            grep -qxF "    - Product version: $uv" <<<"$info"
+            python3 -I scripts/release/feed.py --channel nightly --out "$feed" --platform "$platform" \
+              --application-ini "$stage/mars/$platform/application.ini" --app-version "$uv" \
+              --mar "$signed/$name" --tag nightly
+          done
+          (cd "$feed" && find . -type f | sort)
+          cat "$feed/update/nightly/WINNT_x86_64-msvc-x64/update.xml"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightly-feed
+          path: ${{ runner.temp }}/feed/
+          retention-days: 3
+          if-no-files-found: error
+
+  # The release is about to lose the old nightly's MARs: offer nothing first.
+  feed-empty:
+    needs: [pick, feed-files]
+    if: always() && github.event_name != 'pull_request' && needs.feed-files.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: feed
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Empty the nightly feed
+        env:
+          GLYPH_FEED_DEPLOY_KEY: ${{ secrets.GLYPH_FEED_DEPLOY_KEY }}
+          GLYPH_FEED_AUTHOR: ${{ needs.pick.outputs.author }}
+          STEM: ${{ needs.pick.outputs.stem }}
+        run: |
+          bash scripts/release/push-feed.sh --channel nightly --empty --message "nightly: offer nothing while $STEM is published"
+
+  publish:
+    needs: [pick, feed-files, feed-empty]
+    if: always() && github.event_name != 'pull_request' && needs.feed-empty.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # Create and delete the nightly release and its tag.
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: nightly-staged
+          path: ${{ runner.temp }}/stage
+      - uses: actions/download-artifact@v7
+        if: needs.pick.outputs.linux != ''
+        with:
+          name: nightly-signed
+          path: ${{ runner.temp }}/signed
+      - name: Gather the assets
+        run: |
+          set -euo pipefail
+          mkdir out
+          mv "$RUNNER_TEMP"/stage/assets/* out/
+          if [ -d "$RUNNER_TEMP/signed" ]; then mv "$RUNNER_TEMP"/signed/*.complete.mar out/; fi
+          (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ needs.pick.outputs.windows }}
+          SHA: ${{ needs.pick.outputs.sha }}
+          PREV: ${{ needs.pick.outputs.prev }}
+          STEM: ${{ needs.pick.outputs.stem }}
         run: |
           set -euo pipefail
           base="$(gh api "repos/$GITHUB_REPOSITORY/contents/version?ref=$SHA" --jq .content | base64 -d | tr -d '[:space:]')"
+          exe="glyph-$STEM-win64-setup.exe"
           {
-            echo "Nightly build of Glyph from \`main\` at $SHA, based on Firefox $base. Windows 10 and 11, 64-bit."
+            echo "Nightly build of Glyph from \`main\` at $SHA, based on Firefox $base."
             echo
-            echo "**For testing, not everyday use.** It installs over a beta or an earlier nightly and keeps your profile. Builds aren't code-signed: if SmartScreen warns, choose More info, then Run anyway. Report what breaks in Issues, with the file name below."
+            echo "**For testing, not everyday use.** The Windows installer (\`$exe\`, Windows 10 and 11, 64-bit) installs over a beta or an earlier nightly and keeps your profile. Builds aren't code-signed: if SmartScreen warns, choose More info, then Run anyway. Report what breaks in Issues, with the file name below."
             echo
-            echo "**Verify the download** (PowerShell): \`Get-FileHash .\\$NAME\` should match \`SHA256SUMS\`."
+            echo "**Updates.** An installed nightly checks for the next nightly every 6 hours, downloads it in the background and installs it when you restart Glyph. The \`.complete.mar\` files are those updates, signed with Glyph's key. The Linux tarball updates itself too; macOS doesn't yet."
+            echo
+            echo "**Verify the download** (PowerShell): \`Get-FileHash .\\$exe\` should match \`SHA256SUMS\`."
             echo
             if [ -n "$PREV" ] && [ "$PREV" != "$SHA" ]; then
               echo "**Changes since the previous nightly**"
@@ -136,15 +470,133 @@ jobs:
           cat notes.md
 
       - name: Replace the nightly release
-        if: steps.pick.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.pick.outputs.sha }}
+          SHA: ${{ needs.pick.outputs.sha }}
+          STEM: ${{ needs.pick.outputs.stem }}
         run: |
           set -euo pipefail
+          day="${STEM#nightly-}"
+          day="${day%%-*}"
           gh release delete nightly --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
           gh release create nightly --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --prerelease --latest=false \
-            --title "Glyph Nightly $(TZ=UTC git log -1 --date=format-local:%Y-%m-%d --format=%cd "$SHA") (${SHA:0:7})" \
-            --notes-file notes.md "out/$NAME" out/SHA256SUMS
+            --title "Glyph Nightly ${day:0:4}-${day:4:2}-${day:6:2} (${SHA:0:7})" \
+            --notes-file notes.md out/*
           echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/nightly" >> "$GITHUB_STEP_SUMMARY"
+
+  feed:
+    needs: [pick, publish]
+    if: always() && github.event_name != 'pull_request' && needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: feed
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: nightly-feed
+          path: ${{ runner.temp }}/feed
+      - name: Check that every MAR the feed names is published
+        run: |
+          set -euo pipefail
+          # Each patch's URL must answer with a file of the patch's size, so
+          # the feed never points at a missing file (docs/release.md, 1.7).
+          grep -rhoE '<patch [^>]*>' "$RUNNER_TEMP/feed" | sort -u | while read -r patch; do
+            url="$(sed -nE 's/.* URL="([^"]+)".*/\1/p' <<<"$patch")"
+            size="$(sed -nE 's/.* size="([0-9]+)".*/\1/p' <<<"$patch")"
+            got="$(curl -sSIL --max-time 60 "$url" | tr -d '\r' | awk 'tolower($1) == "content-length:" {n = $2} END {print n}')"
+            if [ "$got" != "$size" ]; then
+              echo "$url answers with ${got:-no} bytes, the feed says $size." >&2
+              exit 1
+            fi
+            echo "$url: $size bytes"
+          done
+      - name: Publish the nightly feed
+        env:
+          GLYPH_FEED_DEPLOY_KEY: ${{ secrets.GLYPH_FEED_DEPLOY_KEY }}
+          GLYPH_FEED_AUTHOR: ${{ needs.pick.outputs.author }}
+          STEM: ${{ needs.pick.outputs.stem }}
+        run: |
+          bash scripts/release/push-feed.sh --channel nightly --from "$RUNNER_TEMP/feed" --message "nightly: $STEM"
+
+  # The dry run's proof, on Windows: the nightly testers have now (the release
+  # asset, installed with its own installer) checks the feed feed-files wrote,
+  # served from 127.0.0.1, and must choose and download the newer build.
+  proof:
+    needs: [pick, feed-files]
+    if: always() && github.event_name == 'pull_request' && needs.feed-files.result == 'success'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: nightly-feed
+          path: ${{ runner.temp }}/feed
+      - uses: actions/download-artifact@v7
+        with:
+          name: nightly-signed
+          path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@v7
+        with:
+          name: nightly-staged
+          path: ${{ runner.temp }}/stage
+      - name: Download the published nightly's installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREV: ${{ needs.pick.outputs.prev }}
+        run: |
+          set -euo pipefail
+          now="$(gh release view nightly --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)"
+          [ "$now" = "$PREV" ] || { echo "The nightly moved from $PREV to $now during the run." >&2; exit 1; }
+          gh release download nightly --repo "$GITHUB_REPOSITORY" --pattern '*-win64-setup.exe' --dir "$RUNNER_TEMP/installer"
+          ls -l "$RUNNER_TEMP/installer"
+
+      # As test-windows.yml: silent, for the current user, into
+      # %LOCALAPPDATA%\Programs\Glyph.
+      - name: Install the published nightly
+        shell: pwsh
+        run: |
+          $found = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'installer') -Filter '*-win64-setup.exe')
+          if ($found.Count -ne 1) { throw "Expected one installer, found $($found.Count)." }
+          Write-Output "Installing $($found[0].Name)"
+          $p = Start-Process -FilePath $found[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer exited with $($p.ExitCode)." }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Glyph\glyph.exe'
+          if (-not (Test-Path $exe)) { throw "No $exe after the installer finished." }
+
+      - name: The installed nightly checks, chooses and downloads the next one
+        env:
+          STEM: ${{ needs.pick.outputs.stem }}
+        run: |
+          set -euo pipefail
+          install="$(cygpath -u "$LOCALAPPDATA")/Programs/Glyph"
+          temp="$(cygpath -u "$RUNNER_TEMP")"
+          # The installed build's update version (patches/updater/030-update-version.patch
+          # writes it into UpdateService.sys.mjs) and the MAR channels its
+          # updater accepts (update-settings.ini, build/mozconfig).
+          installed="$(python -I - "$(cygpath -w "$install/omni.ja")" <<'EOF'
+          import re, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names = [n for n in z.namelist() if n.endswith("/UpdateService.sys.mjs")]
+              text = z.read(names[0]).decode()
+          print(re.search(r'const GLYPH_UPDATE_VERSION = "([0-9.]+)";', text).group(1))
+          EOF
+          )"
+          accepted="$(tr -d '\r' < "$install/update-settings.ini" | sed -n 's/^ACCEPTED_MAR_CHANNEL_IDS=//p')"
+          newer="$(tr -d '[:space:]' < "$temp/stage/mars/win64/update-version.txt")"
+          echo "Installed nightly: update version $installed, accepts MAR channel $accepted. Offered: $STEM, update version $newer."
+          [ "$accepted" = glyph-nightly ] || { echo "The installed nightly accepts '$accepted', not glyph-nightly." >&2; exit 1; }
+          python tests/runtime/update_check.py --install "$(cygpath -w "$install")" \
+            --feed "$(cygpath -w "$temp/feed")" --channel nightly --target WINNT_x86_64-msvc-x64 \
+            --mar "$(cygpath -w "$temp/signed/glyph-$STEM-win64.complete.mar")" \
+            --newer "$newer" --older "$installed" --plain-download

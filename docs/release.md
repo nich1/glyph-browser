@@ -344,6 +344,28 @@ built, not of the build or the publishing, so the build's MARs and
 `nightly.yml`'s installer get the same stem from
 `scripts/ci/make-mar.sh nightly-stem`.
 
+**As built** (pull request 7 of section 7): `.github/workflows/nightly.yml`
+runs `pick`, `stage` (no secrets), `sign` (environment `nightly`, the two
+signing secrets, `scripts/release/sign-mars.sh --cert
+keys/update/nightly_aurora_level3_primary.der`), `feed-files`
+(`scripts/release/feed.py`, no secrets), `feed-empty`, `publish` and `feed`
+(environment `feed`, `GLYPH_FEED_DEPLOY_KEY`, `scripts/release/push-feed.sh`).
+The `feed` job first checks that every MAR address answers with the size the
+feed states. The MAR tools come from the Linux build of the same commit, so
+a night without one signs nothing and its feed offers nothing. Until the
+owner steps of section 5 are done (the feed repository, Pages, the deploy
+key and the environments), `feed-empty` fails, and so nothing is published:
+the workflow must not reach main before them.
+
+On a pull request that changes the pipeline, the workflow runs as a dry
+run: `sign-test` signs with a TEST key made on the runner, nothing is
+published or pushed, and `proof` installs the current nightly from its own
+installer on a Windows runner and lets it check the feed `feed-files` wrote,
+served from 127.0.0.1 (`tests/runtime/update_check.py --feed`): it must ask
+for `update/nightly/WINNT_x86_64-msvc-x64/update.xml`, choose the newer
+build and download its MAR, and must not choose its own update version. The
+dry run needs a tested build of main newer than the nightly.
+
 ## 3. What M5 needs from it
 
 Today, `upstream-watch.yml` opens a "Firefox <new> is out" issue and calls
@@ -564,7 +586,7 @@ touch builds prove themselves on a CI run.
 | 4 | `test-windows.yml` callable on the calling run's artifacts | `.github/workflows/test-windows.yml` | 3 |
 | 5 | `scripts/release/sign-mars.sh`, and `updater-proof.yml` signs through it so the proof covers it | `scripts/release/sign-mars.sh`, `.github/workflows/updater-proof.yml`, `scripts/ci/updater-proof.sh` | #57 |
 | 6 | `release.yml` with notes and the feed job; first real run is `v0.1.0-beta.2` | `.github/workflows/release.yml`, `scripts/release/notes.md`, `scripts/release/publish.sh`, `docs/release.md` (status), `docs/map.md` (`.github/` row) | 1 to 5, owner steps 4 to 7 |
-| 7 | The nightly signs and feeds the nightly channel, all three platforms | `.github/workflows/nightly.yml` | #49, 3, 5, 6 |
+| 7 | The nightly signs and feeds the nightly channel, all three platforms (built; waits for owner steps 1 to 6 of section 5) | `.github/workflows/nightly.yml` | #49, 3, 5, 6 |
 | 8 | macOS updater proof on a Mac runner; then the feed serves Darwin (decision 3) | `.github/workflows/updater-proof.yml`, `scripts/ci/updater-proof.sh` | 3 |
 | 9 | M5 bump: trial dispatches the bump pull request and its builds | `.github/workflows/upstream-bump.yml`, `.github/workflows/upstream-trial.yml`, `.github/workflows/checks.yml`, `scripts/upstream-bump.sh`, `docs/upstream.md` | 6, #52 |
 | 10 | M5 security lane: security detection, the label, release dispatch on merge | `.github/workflows/upstream-watch.yml`, `.github/workflows/upstream-bump.yml`, `docs/upstream.md` | 9 |
