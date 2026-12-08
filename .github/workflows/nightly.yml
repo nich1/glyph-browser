@@ -192,6 +192,8 @@ jobs:
           stage="$RUNNER_TEMP/stage"
           mkdir -p "$stage/assets" "$stage/mars" dl
           one() { # glob description
+            # The glob is meant to expand here.
+            # shellcheck disable=SC2206
             local found=($1)
             if [ "${#found[@]}" -ne 1 ]; then
               echo "Expected one $2, found ${#found[@]}: ${found[*]:-none}" >&2
