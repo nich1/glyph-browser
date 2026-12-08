@@ -78,6 +78,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # Full history: with the updater on, scripts/updater.sh numbers the
+          # build by its commit count and refuses a shallow clone.
+          fetch-depth: 0
 
       # build/mozconfig.macos arrives with the macOS build (pull request #4).
       # Until a platform's mozconfig exists, its job passes without doing
