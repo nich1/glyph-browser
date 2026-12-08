@@ -18,6 +18,10 @@
 # Each MAR is written to DIR under its own name, and only once every MAR is
 # signed and verified. The passphrase never goes on a command line and the
 # key exists only in a private temporary folder, deleted on every exit.
+# Both variables are moved into shell variables and removed from the
+# environment before any other command runs, so no program this script starts
+# inherits them. On Linux the script's own /proc/<pid>/environ still holds
+# the values it started with, readable only by its user and root.
 #
 # Refuses (exit 1, nothing written to DIR) when: a variable is missing or
 # empty; a MAR is not a MAR, is in the old format without a signature block,
@@ -30,6 +34,10 @@
 # ones with TEST keys (scripts/ci/updater-proof.sh).
 set -euo pipefail
 set +x # Never trace: the steps below handle the key.
+set +a # Never export the copies below.
+p12_b64="${GLYPH_MAR_SIGNING_P12:-}"
+p12_pass="${GLYPH_MAR_SIGNING_P12_PASSWORD:-}"
+unset GLYPH_MAR_SIGNING_P12 GLYPH_MAR_SIGNING_P12_PASSWORD
 
 nick=glyph-mar-1
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -63,23 +71,41 @@ selftest() {
   trap "rm -rf '$t'" EXIT
   mkdir "$t/bin"
   # Stand-ins: each logs its arguments and whether it can see the secrets.
-  # certutil and pk12util make the database folders' files; signmar -s copies
+  # certutil and pk12util make the database folders' files; pk12util also
+  # logs its core-file limit and the key files' modes; signmar -s logs the
+  # temporary folder's mode and whether the key files are still there, copies
   # the MAR and sets one signature; signmar -v passes unless STUB_VERIFY=fail.
+  # shred logs and deletes.
   cat > "$t/bin/stub" <<'EOF'
 #!/usr/bin/env bash
-tool="$(basename "$0")"
+tool="${0##*/}"
+[[ -z "${GLYPH_MAR_SIGNING_P12+x}${GLYPH_MAR_SIGNING_P12_PASSWORD+x}" ]] || echo "SECRET-IN-ENV $tool" >> "$STUB_LOG"
 { printf '%s' "$tool"; printf ' %s' "$@"; echo; } >> "$STUB_LOG"
-[[ -z "${GLYPH_MAR_SIGNING_P12:-}${GLYPH_MAR_SIGNING_P12_PASSWORD:-}" ]] || echo "SECRET-IN-ENV $tool" >> "$STUB_LOG"
 case "$tool" in
   certutil)
     if [[ "$1" == -L ]]; then [[ "${STUB_NICK:-glyph-mar-1}" == "$5" ]]; exit; fi
+    [[ "$1" == -N ]] && echo "stand-in database" > "$3/key4.db"
     exit 0 ;;
   pk12util)
-    while (($#)); do [[ "$1" == -w ]] && cat "$2" >> "$STUB_LOG.pass"; shift; done
+    echo "CORE $(ulimit -c)" >> "$STUB_LOG"
+    while (($#)); do
+      case "$1" in
+        -i) echo "MODE key $(stat -c %a "$2")" >> "$STUB_LOG" ;;
+        -w) echo "MODE pass $(stat -c %a "$2")" >> "$STUB_LOG"; cat "$2" >> "$STUB_LOG.pass" ;;
+      esac
+      shift
+    done
+    exit 0 ;;
+  shred)
+    for f in "$@"; do [[ "$f" == -* ]] || rm -f "$f"; done
     exit 0 ;;
   signmar)
     case "$5" in
       -s)
+        d="${2%/sign}"
+        echo "MODE tmp $(stat -c %a "$d")" >> "$STUB_LOG"
+        for f in "$d/key.p12" "$d/p12.pass"; do [[ ! -e "$f" ]] || echo "KEY-FILE-LEFT ${f##*/}" >> "$STUB_LOG"; done
+        if [[ -n "${STUB_HANG:-}" ]]; then : > "$STUB_LOG.started"; sleep 3; fi
         [[ "${STUB_SIGN:-}" == fail ]] && exit 1
         cp "$6" "$7"
         [[ "${STUB_SIGN:-}" == none ]] && exit 0
@@ -91,8 +117,27 @@ case "$tool" in
 esac
 EOF
   chmod +x "$t/bin/stub"
-  local tool
-  for tool in certutil pk12util signmar; do cp "$t/bin/stub" "$t/bin/$tool"; done
+  local tool real
+  for tool in certutil pk12util signmar shred; do cp "$t/bin/stub" "$t/bin/$tool"; done
+  # Every other program the script runs is wrapped: the wrapper logs if it
+  # can see either secret, then runs the real one.
+  for tool in dirname basename od wc mktemp base64 find rm mkdir cp; do
+    real="$(command -v "$tool")" || { echo "FAIL  selftest: no $tool"; return 1; }
+    printf '#!/usr/bin/env bash\n[[ -z "${GLYPH_MAR_SIGNING_P12+x}${GLYPH_MAR_SIGNING_P12_PASSWORD+x}" ]] || echo "SECRET-IN-ENV %s" >> "$STUB_LOG"\nexec %q "$@"\n' \
+      "$tool" "$real" > "$t/bin/$tool"
+    chmod +x "$t/bin/$tool"
+  done
+  # Core files: raise the limit the script starts with, so its own ulimit -c 0
+  # is what the stand-ins see. Where it cannot be raised the check proves nothing.
+  local core_check=1
+  if ! (ulimit -c 1024) 2> /dev/null || [[ "$(ulimit -H -c)" == 0 ]]; then
+    core_check=0
+    echo "note  core-file limit cannot be raised here; the ulimit -c 0 check is skipped"
+  fi
+  # File modes: Git Bash on Windows reports 644 whatever the umask.
+  local modes_kept=0
+  (umask 077 && : > "$t/m" && [[ "$(stat -c %a "$t/m")" == 600 ]]) && modes_kept=1
+  ((modes_kept)) || echo "note  this file system does not keep modes; the mode checks are skipped"
 
   # A MAR in the current format: header, size, signature count, then filler.
   mkmar() { # path signatures
@@ -118,8 +163,8 @@ EOF
     : > "$case_dir/log"
     local before
     before="$(ls -l "$case_dir/out")"
-    if out="$(cd "$case_dir" && env PATH="$t/bin:$PATH" STUB_LOG="$case_dir/log" RUNNER_TEMP="$case_dir/tmp" \
-      SIGNMAR=signmar "${ENV[@]}" bash -x "$here/sign-mars.sh" "$@" 2>&1)"; then rc=0; else rc=$?; fi
+    if out="$(cd "$case_dir" && { ((!core_check)) || ulimit -c 1024; } && env PATH="$t/bin:$PATH" STUB_LOG="$case_dir/log" \
+      RUNNER_TEMP="$case_dir/tmp" SIGNMAR=signmar "${ENV[@]}" bash -x "$here/sign-mars.sh" "$@" 2>&1)"; then rc=0; else rc=$?; fi
     local bad=()
     if [[ "$want" == ok ]]; then
       ((rc == 0)) || bad+=("exited $rc")
@@ -129,7 +174,12 @@ EOF
     fi
     [[ "$out" == *"$msg"* ]] || bad+=("does not say: $msg")
     if grep -qF 'pass-SECRET' "$case_dir/log" || [[ "$out" == *pass-SECRET* ]]; then bad+=("the passphrase reached a command line or the output"); fi
-    if grep -qF 'SECRET-IN-ENV' "$case_dir/log"; then bad+=("a tool could see the secrets in its environment"); fi
+    if grep -qF 'SECRET-IN-ENV' "$case_dir/log"; then bad+=("a program could see the secrets in its environment: $(grep -F SECRET-IN-ENV "$case_dir/log" | sort -u | tr '\n' ' ')"); fi
+    if grep -qF 'KEY-FILE-LEFT' "$case_dir/log"; then bad+=("the key files were still there when signing started"); fi
+    if ((core_check)) && grep -q '^CORE ' "$case_dir/log" && ! grep -qx 'CORE 0' "$case_dir/log"; then bad+=("pk12util ran with core files allowed"); fi
+    if ((modes_kept)) && grep -q '^MODE ' "$case_dir/log" && grep -E '^MODE ' "$case_dir/log" | grep -qvE '^MODE ((key|pass) 600|tmp 700)$'; then
+      bad+=("the key files or the temporary folder can be read by others: $(grep -E '^MODE ' "$case_dir/log" | tr '\n' ' ')")
+    fi
     if [[ "$out" == *"$P12_B64"* ]]; then bad+=("the key reached the output"); fi
     [[ -z "$(ls -A "$case_dir/tmp")" ]] || bad+=("left a temporary folder: $(ls -A "$case_dir/tmp")")
     if ((${#bad[@]})); then
@@ -173,6 +223,35 @@ EOF
   if ! grep -qx "certutil -A -d .*/verify -n $nick -t ,, -i $cert" "$case_dir/log"; then
     echo "FAIL  good: the certificate given was not imported for verifying"
     fails=$((fails + 1))
+  fi
+  if ! grep -qE '^shred -u .*/(sign|verify)/' "$case_dir/log"; then
+    echo "FAIL  good: the databases were not shredded before deletion"
+    fails=$((fails + 1))
+  fi
+  if ! grep -q '^MODE tmp ' "$case_dir/log" || ! grep -q '^CORE ' "$case_dir/log"; then
+    echo "FAIL  good: the stand-ins did not report the folder's mode and the core-file limit"
+    fails=$((fails + 1))
+  fi
+
+  # TERM while signmar runs: the script exits non-zero, writes nothing and
+  # leaves no temporary folder.
+  case_dir="$t/case-term"
+  mkdir -p "$case_dir/tmp" "$case_dir/out"
+  : > "$case_dir/log"
+  (cd "$case_dir" && exec env PATH="$t/bin:$PATH" STUB_LOG="$case_dir/log" RUNNER_TEMP="$case_dir/tmp" \
+    SIGNMAR=signmar STUB_HANG=1 "${ENV[@]}" bash "$here/sign-mars.sh" --cert "$cert" --out out "$t/a.mar") \
+    > "$case_dir/output" 2>&1 &
+  local pid=$! waited=0 rc
+  while [[ ! -e "$case_dir/log.started" ]] && ((waited < 200)); do sleep 0.1; waited=$((waited + 1)); done
+  kill -TERM "$pid" 2> /dev/null || true
+  if wait "$pid"; then rc=0; else rc=$?; fi
+  if [[ ! -e "$case_dir/log.started" ]]; then
+    echo "FAIL  term: signmar never started"; fails=$((fails + 1))
+  elif ((rc == 0)) || [[ -n "$(ls -A "$case_dir/tmp")" ]] || [[ -n "$(ls -A "$case_dir/out")" ]]; then
+    echo "FAIL  term: exited $rc, temporary folder: '$(ls -A "$case_dir/tmp")', out: '$(ls -A "$case_dir/out")'"
+    fails=$((fails + 1))
+  else
+    echo "ok    term"
   fi
   ENV=(GLYPH_MAR_SIGNING_P12_PASSWORD=pass-SECRET)
   run no-key fail "GLYPH_MAR_SIGNING_P12 is not set" --cert "$cert" --out out "$t/a.mar"
@@ -230,9 +309,8 @@ done
 [[ -n "$out" ]] && (($#)) || die "$usage"
 
 # Everything that can be checked without the key is checked first.
-for v in GLYPH_MAR_SIGNING_P12 GLYPH_MAR_SIGNING_P12_PASSWORD; do
-  [[ -n "${!v:-}" ]] || die "$v is not set"
-done
+[[ -n "$p12_b64" ]] || die "GLYPH_MAR_SIGNING_P12 is not set"
+[[ -n "$p12_pass" ]] || die "GLYPH_MAR_SIGNING_P12_PASSWORD is not set"
 [[ -f "$cert" ]] || die "no certificate at $cert"
 signmar="${SIGNMAR:-signmar}"
 for tool in "$signmar" certutil pk12util base64 od; do
@@ -250,6 +328,7 @@ for mar in "$@"; do
 done
 
 umask 077
+ulimit -c 0 # No core file of pk12util or signmar can hold the key.
 tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/glyph-sign.XXXXXX")"
 wipe() {
   if command -v shred > /dev/null; then
@@ -261,11 +340,11 @@ trap wipe EXIT
 trap 'exit 1' INT TERM HUP
 
 # The key, as docs/keys.md shows: printf is a shell builtin, so neither value
-# appears in a process's arguments. Then the variables are dropped, so no
-# program started below can read them.
-printf '%s' "$GLYPH_MAR_SIGNING_P12" | base64 -d > "$tmp/key.p12" || die "GLYPH_MAR_SIGNING_P12 is not base64"
-printf '%s' "$GLYPH_MAR_SIGNING_P12_PASSWORD" > "$tmp/p12.pass"
-unset GLYPH_MAR_SIGNING_P12 GLYPH_MAR_SIGNING_P12_PASSWORD
+# appears in a process's arguments; base64 reads the key on its stdin. The
+# files are deleted as soon as pk12util has imported them.
+printf '%s' "$p12_b64" | base64 -d > "$tmp/key.p12" || die "GLYPH_MAR_SIGNING_P12 is not base64"
+printf '%s' "$p12_pass" > "$tmp/p12.pass"
+p12_b64="" p12_pass=""
 mkdir "$tmp/sign" "$tmp/verify" "$tmp/signed"
 certutil -N -d "$tmp/sign" --empty-password
 pk12util -i "$tmp/key.p12" -d "$tmp/sign" -w "$tmp/p12.pass" > /dev/null || die "pk12util could not import the key"

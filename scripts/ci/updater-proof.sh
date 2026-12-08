@@ -225,7 +225,7 @@ refused() { # out command...: the command fails and writes nothing to out
 check "sign-mars.sh signs and verifies the six primary-key MARs" \
   release_sign "$work/glyph-mar-1-TEST-primary.p12" "$P12_PASS" "$work/signed" "$work"/to-sign/*.mar
 for c in good channel same older unnumbered downgrade; do
-  cp "$work/signed/$c.mar" "$work/$c.mar" 2>/dev/null || true
+  cp "$work/signed/$c.mar" "$work/$c.mar"
 done
 cp "$work/unsigned.mar" "$work/nosig.mar"
 check "sign-mars.sh refuses a MAR that already has a signature" \

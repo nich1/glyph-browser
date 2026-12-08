@@ -485,10 +485,13 @@ check_feed() {
 }
 
 # scripts/release/sign-mars.sh, which signs release MARs with the signing
-# key, still refuses each bad input, keeps the passphrase off command lines,
-# out of the trace and out of the tools' environment, and deletes its
-# temporary folder on every exit. Its selftest uses stand-ins for the NSS
-# tools; updater-proof.yml runs the real ones.
+# key, still refuses each bad input, keeps the key and passphrase off command
+# lines and out of the trace, and keeps both secrets out of the environment
+# of every program it starts (its own /proc/self/environ still holds the
+# values it started with). It also checks the key files are 600 in a 700
+# folder, gone before signing, that core files are off, and that the folder
+# is shredded and deleted on every exit, TERM included. Its selftest uses
+# stand-ins for the NSS tools; updater-proof.yml runs the real ones.
 check_sign_mars() {
   local name="scripts/release/sign-mars.sh selftest" out
   if out="$(bash scripts/release/sign-mars.sh selftest 2>&1)"; then
