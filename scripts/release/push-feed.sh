@@ -173,6 +173,7 @@ selftest() {
   [[ "$url" == file:///* ]] || url="file:///${url#file://}"
   seed() { # with_nojekyll
     rm -rf "$t/remote"
+    mkdir -p "$t/tmpdir"
     "${g[@]}" init -q -b main "$t/remote"
     "${g[@]}" -C "$t/remote" config receive.denyCurrentBranch updateInstead
     "${g[@]}" -C "$t/remote" config core.autocrlf false
@@ -181,12 +182,15 @@ selftest() {
     "${g[@]}" -C "$t/remote" add -A
     "${g[@]}" -C "$t/remote" commit -q -m seed
   }
+  # No case may run for a minute: a wait that never ends fails instead.
+  local limit=()
+  command -v timeout > /dev/null 2>&1 && limit=(timeout 60)
   run() { # expect name want-substring args...
     local expect="$1" name="$2" want="$3" out rc=0
     shift 3
-    out="$(env GLYPH_FEED_DEPLOY_KEY="${KEY-not-a-real-key}" GLYPH_FEED_AUTHOR="${AUTHOR-Owner <owner@example.invalid>}" \
-      FEED_REPO="$url/remote" FEED_BASE="$url/${BASE:-remote}" FEED_WAIT="${WAIT:-0}" \
-      bash "$here/push-feed.sh" "$@" 2>&1)" || rc=$?
+    out="$(env TMPDIR="$t/tmpdir" GLYPH_FEED_DEPLOY_KEY="${KEY-not-a-real-key}" GLYPH_FEED_AUTHOR="${AUTHOR-Owner <owner@example.invalid>}" \
+      FEED_REPO="${REPO:-$url/remote}" FEED_BASE="$url/${BASE:-remote}" FEED_WAIT="${WAIT:-0}" \
+      ${limit[@]+"${limit[@]}"} bash "$here/push-feed.sh" "$@" 2>&1)" || rc=$?
     if [[ "$expect" == pass && $rc -ne 0 ]] || [[ "$expect" == fail && $rc -eq 0 ]] || ! grep -qF -- "$want" <<<"$out"; then
       echo "FAIL  $name: expected $expect with '$want', got exit $rc:"
       sed 's/^/        /' <<<"$out"
@@ -240,9 +244,71 @@ selftest() {
   run fail "a third channel" "release or nightly" --channel beta --empty --message m
   run fail "no message" "give --message" --channel nightly --empty
   run fail "neither --empty nor --from" "give --empty or --from" --channel nightly --message m
-  BASE=elsewhere run fail "Pages never serves the files" "does not serve the pushed" --channel nightly --from "$feed" --message m
-  expect_true "the deploy key is not left in any temporary folder" \
-    test -z "$(grep -rl not-a-real-key "${TMPDIR:-/tmp}" 2> /dev/null | head -1)"
+  run fail "--from a folder that does not exist" "no folder $t/nowhere" --channel nightly --from "$t/nowhere" --message m
+  # Pages never serves the pushed files: it gives up after FEED_WAIT (2 s),
+  # well inside the 60 s this case allows.
+  local began=$SECONDS
+  BASE=elsewhere WAIT=2 run fail "Pages never serves the files" "after 2s" --channel nightly --from "$feed" --message m
+  expect_true "  and it gave up within 60 s" test $((SECONDS - began)) -lt 60
+  # Pages still serves the old files.
+  seed yes
+  cp -R "$t/remote" "$t/stale"
+  BASE=stale WAIT=2 run fail "Pages still serves the old files" "after 2s" --channel nightly --from "$feed" --message m
+  # The feed repository refuses the push.
+  "${g[@]}" -C "$t/remote" config receive.denyCurrentBranch refuse
+  run fail "a refused push" "the push to" --channel nightly --empty --message "nightly: refused"
+  expect_true "  and nothing reached the feed repository" \
+    test "$(git -C "$t/remote" log -1 --format=%s)" != "nightly: refused"
+  expect_true "every run deleted its temporary folder, and the key with it" test -z "$(ls -A "$t/tmpdir")"
+
+  # Over SSH: a stand-in ssh, first on PATH (GIT_SSH_COMMAND names plain
+  # ssh), records how it was started and the key and host files it was
+  # given, then refuses the connection.
+  mkdir -p "$t/bin"
+  cat > "$t/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+seen="$*" key="" hosts=""
+for a in "$@"; do
+  case "$a" in UserKnownHostsFile=*) hosts="${a#UserKnownHostsFile=}" ;; esac
+done
+while (($#)); do
+  [[ "$1" == -i ]] && key="$2"
+  shift
+done
+{
+  echo "args: $seen"
+  echo "key: $(stat -c %a "$key") $(cat "$key")"
+  echo "dir: $(stat -c %a "$(dirname "$key")")"
+  echo "hosts: $(cat "$hosts")"
+  echo "env: ${GLYPH_FEED_DEPLOY_KEY-not set}"
+} > "$STUB_LOG"
+exit 255
+STUB
+  chmod +x "$t/bin/ssh"
+  if stat -c %a "$t/bin/ssh" > /dev/null 2>&1; then
+    seed yes
+    PATH="$t/bin:$PATH" STUB_LOG="$t/ssh.log" REPO="git@github.com:nich1/glyph-updates.git" \
+      run fail "over SSH: a refused connection fails" "could not clone git@github.com:nich1/glyph-updates.git" \
+      --channel nightly --empty --message m
+    : > "$t/mode"
+    chmod 600 "$t/mode"
+    if [[ "$(stat -c %a "$t/mode")" == 600 ]]; then
+      expect_true "over SSH: the key file is 600 and holds the key" grep -qx 'key: 600 not-a-real-key' "$t/ssh.log"
+      expect_true "over SSH: its folder is 700" grep -qx 'dir: 700' "$t/ssh.log"
+    else
+      # Git for Windows: chmod does not change what stat reports.
+      echo "SKIP  over SSH: file modes (this file system has no Unix modes)"
+      expect_true "over SSH: the key file holds the key" grep -q ' not-a-real-key$' "$t/ssh.log"
+    fi
+    expect_true "over SSH: only the given key, and the host key must match" \
+      grep -qF -- '-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes' "$t/ssh.log"
+    expect_true "over SSH: the only known host is github.com's Ed25519 key" \
+      grep -qxF "hosts: $GITHUB_HOST_KEY" "$t/ssh.log"
+    expect_true "over SSH: ssh does not inherit GLYPH_FEED_DEPLOY_KEY" grep -qx 'env: not set' "$t/ssh.log"
+    expect_true "over SSH: the temporary folder is gone after the failure" test -z "$(ls -A "$t/tmpdir")"
+  else
+    echo "SKIP  over SSH: no GNU stat"
+  fi
 
   if ((fails)); then
     echo "push-feed.sh selftest FAILED: $fails"
