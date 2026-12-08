@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour, the cyan accents, the Windows install location, the version format, the shield and the first-run screen chosen on 2026-12-07. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour, the cyan accents, the Windows install location, the version format, the shield and the first-run screen chosen on 2026-12-07; Spotify dropped from the sites that must work on 2026-12-08. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -15,7 +15,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 
 ## Philosophy
 
-- **Works by default, stricter on demand.** Mainstream sites (Claude, Spotify, Netflix) must work on first launch. A per-site shield lowers or raises protection, and a Strict switch adds resistFingerprinting.
+- **Works by default, stricter on demand.** Mainstream sites (Claude, Netflix) must work on first launch. Spotify is not promised: in the owner's test on 2026-12-08, Spotify's license server refused about half of Glyph's audio license requests (HTTP 403), and LibreWolf has the same problem. Fixing it would need Google to verify Glyph's builds for Widevine, which Glyph does not pursue. A per-site shield lowers or raises protection, and a Strict switch adds resistFingerprinting.
 - **Shield** (chosen 2026-12-07; design in `docs/shield.md`): the per-site panel by the address bar.
   - Raising protection on a site: a "Stricter fingerprinting protection" switch, and a row that opens uBlock Origin's own popup for its per-site switches. The row shows no uBlock Origin state of its own.
   - Lowering protection under Strict: two switches, Firefox's tracker switch and "Resist fingerprinting on this site", each with a line saying what it does.
@@ -72,7 +72,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 
 ## Usability
 
-- **DRM:** asks on the first site that needs it.
+- **DRM:** asks on the first site that needs it. Spotify skips some songs (see *Works by default*).
 - **Extensions:** on, anything from addons.mozilla.org.
 - **Sync:** none.
 - **New tab shortcuts:** Ground News only, in every region, in place of Firefox's (in the US: Wikipedia, YouTube, AP News, Reddit). Its logo ships with Glyph, so the shortcut shows it from the first launch.
