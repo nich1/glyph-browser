@@ -41,7 +41,7 @@ Source citations are paths in the Firefox 161.0.1 source (`firefox-161.0.1/`), w
 The end-to-end flow (`toolkit/mozapps/update/docs/InAppUpdateProcess.md`):
 
 1. Shortly after start, and then every `app.update.interval` seconds, the update service fetches `update.xml` from the update URL.
-2. If the feed offers something newer, it downloads the MAR into the update directory. On Windows it uses BITS when available.
+2. If the feed offers something newer, it downloads the MAR into the update directory. On Windows it uses BITS when available. Glyph builds without BITS (`build/mozconfig.win64`, `--disable-bits-download`).
 3. With staging on (`app.update.staging.enabled`, `browser/app/profile/firefox.js:161`), it runs the updater in the background. The updater applies the MAR to a copy of the install inside the update directory, and the status becomes `applied`.
 4. The browser shows "Restart to update". On the next start, the updater swaps in the staged files, writes `succeeded` or `failed: <code>` to `update.status`, and relaunches the browser.
 
@@ -153,7 +153,7 @@ Glyph's current `build/mozconfig` (from S1) sets no channel, so it builds as `de
 
 - **In-app checks** run while the browser is open, every `app.update.interval` seconds. The interval is a branding pref: 21600 (6 h) in `browser/branding/official/pref/firefox-branding.js:11`, and 86400 (24 h) in `browser/branding/unofficial/pref/firefox-branding.js:11`. `app.update.auto` (`firefox.js:156`) decides whether to download without asking. On Windows this setting lives in a per-install file, not the profile (`UpdateUtils.sys.mjs:176-216`).
 - **The background update task** updates while the browser is closed. Firefox's docs call it Windows-only (`toolkit/mozapps/update/docs/BackgroundUpdates.md`), but configure builds it on macOS too (`update-programs.configure:228-233`, `when=target_is_windows | target_is_osx`) and runs every 7 hours (`app.update.background.interval`, `firefox.js:189`). It is built when `--enable-update-agent` is on, which is the default when background tasks and the updater are on (`update-programs.configure:223-253`). It needs the maintenance service (`firefox.js:193-204`). It also starts Nimbus and the Firefox Messaging System (`BackgroundTask_backgroundupdate.sys.mjs:246-352`), and submits a `background-update` Glean ping (`BackgroundTask_backgroundupdate.sys.mjs:241`, `toolkit/mozapps/update/pings.yaml:8`).
-- **BITS** (Windows): `--enable-bits-download` is on by default on Windows (`toolkit/moz.configure:2181-2196`), with the pref `app.update.BITS.enabled` (`firefox.js:180`). Downloads go through Windows' BITS service to the same URL. No other data is sent.
+- **BITS** (Windows): `--enable-bits-download` is on by default on Windows (`toolkit/moz.configure:2181-2196`), with the pref `app.update.BITS.enabled` (`firefox.js:180`). Downloads go through Windows' BITS service to the same URL. No other data is sent. Glyph turns it off (decided 2026-12-07; `build/mozconfig.win64`): without `MOZ_BITS_DOWNLOAD`, `getCanUseBits` returns `NoBits_FeatureOff` (`UpdateService.sys.mjs:855-858`) and the download goes through `nsIIncrementalDownload` (`:6447`, `:6506-6518`). `updater-proof.yml` downloads an update on Windows and checks no BITS job was used.
 
 ### 1.8 The Windows maintenance service
 
@@ -276,7 +276,7 @@ Signing changes the file's size, so write `update.xml` **after** signing. Zen's 
 | `--disable-maintenance-service` (Windows mozconfig only; on other targets configure fails with "not available in this configuration", `python/mozbuild/mozbuild/configure/__init__.py:686-692`) | Unusable without Authenticode signing, and it collides with Firefox's service (section 1.8). |
 | `--disable-update-agent` (Windows and macOS mozconfigs only, same reason) | The background task needs the maintenance service, and it turns on Nimbus and a Glean ping (section 1.7). |
 | `--disable-default-browser-agent` | Not part of the updater, but it lives in the same configure file and is a scheduled Windows task that reports telemetry. It belongs on S4's list. |
-| `--enable-bits-download` (default, Windows) | Keep for now; see open question 6. |
+| `--disable-bits-download` (Windows) | Off: one download path, Firefox's own (open question 6, decided 2026-12-07). |
 | **Never** `--enable-unverified-updates` | It turns off signature checks. |
 
 ### 3.2 Patches and scripts
@@ -303,7 +303,7 @@ Signing changes the file's size, so write `update.xml` **after** signing. Zen's 
 | Component | Sends | To | Glyph action |
 |---|---|---|---|
 | Update check | IP address, user agent, and every URL variable | Feed host | Keep it (DECISIONS.md lists it under Keep). Trim the URL to `%CHANNEL%` and `%BUILD_TARGET%`. |
-| MAR download (or BITS on Windows) | IP address | GitHub Releases, which redirects to `objects.githubusercontent.com` | Keep. |
+| MAR download (Firefox's own downloader; BITS is off on Windows) | IP address | GitHub Releases, which redirects to `objects.githubusercontent.com` | Keep. |
 | `update` Glean ping and legacy update telemetry (`toolkit/mozapps/update/shared_pings.yaml:11`, `UpdateTelemetry.sys.mjs`) | Update health | Mozilla telemetry | Removed along with all telemetry. S3 confirms nothing goes out. |
 | Background update task: `background-update` ping, Nimbus, Remote Settings, Messaging System | Update health, experiment enrolment | Mozilla | `--disable-update-agent` |
 | Maintenance service | Nothing over the network, but installs a system service | — | `--disable-maintenance-service` |
@@ -436,7 +436,7 @@ Repeat steps 1 to 12 with the Windows build from S1, with these differences:
 3. **Channels.** Only `glyph-release` for v1, or also a beta channel? The MAR channel name is hard to change later without a bridge release.
 4. **Key custody.** Where the offline copies of both keys live, who else (if anyone) holds a copy, and whether the `release` environment should require your approval for every release. That conflicts a little with "security releases within days, through automation".
 5. **Windows install location.** With the maintenance service off, Program Files installs show a UAC prompt on every update. Should the installer default to a per-user install (`%LOCALAPPDATA%`, as Chrome does) so updates are silent?
-6. **BITS.** Keep BITS downloads on Windows (the default; no extra data, but a system service does the download) or turn them off for one simpler download path?
+6. **BITS.** Keep BITS downloads on Windows (the default; no extra data, but a system service does the download) or turn them off for one simpler download path? Decided 2026-12-07: off (`build/mozconfig.win64`).
 7. **Partial MARs.** Agree to ship complete MARs only for v1?
 8. **Linux packaging.** The updater fits the tarball only. If Glyph ships Flatpak, AppImage or distro packages, those turn the updater off (the `DisableAppUpdate` policy) and update through their own channel. Which formats ship?
 9. **Check interval and prompting.** Should `app.update.interval` be 6 h, like official Firefox? Silent download and install on restart (Firefox's default), or ask first?

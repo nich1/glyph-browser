@@ -64,6 +64,7 @@ The per-site shield and the Strict switch are new UI: see [Needs a patch](#needs
 | `--enable-update-channel=release`, for release and nightly builds alike | Firefox's release defaults (`modules/libpref/init/all.js:2996`, `:4016`, `:4027`) and the `release_*.der` certificate slots | `build/moz.configure/init.configure:1183-1201`, `toolkit/mozapps/update/updater/moz.build:110-128` |
 | `MAR_CHANNEL_ID`, `ACCEPTED_MAR_CHANNEL_IDS` = `glyph-release` or `glyph-nightly` | The updater refuses a MAR stamped with another channel, Mozilla's included (error 22) | `update-programs.configure:146-160`, `toolkit/mozapps/update/updater/archivereader.cpp:119-149` |
 | `--disable-maintenance-service`, `--disable-update-agent` (Windows) | The service runs only Mozilla-signed updaters; the agent needs it and starts Nimbus and a Glean ping | `update-programs.configure:189-253` |
+| `--disable-bits-download` (Windows) | Updates download with Firefox's own downloader (`nsIIncrementalDownload`), not Windows' Background Intelligent Transfer Service (BITS); `app.update.BITS.enabled` is then not defined | `toolkit/moz.configure:2181-2196`; `toolkit/mozapps/update/UpdateService.sys.mjs:855-858`, `:6447`; `browser/app/profile/firefox.js:176-180` |
 
 The nightly channel differs from release only in the default of `app.update.channel`, which `scripts/updater.sh` sets to `nightly` in `browser/app/profile/channel-prefs.js` (`GLYPH_UPDATE_CHANNEL=nightly`). That pref is the update URL's `%CHANNEL%` (`toolkit/modules/UpdateUtils.sys.mjs:36-41`).
 
@@ -81,7 +82,7 @@ The nightly channel differs from release only in the default of `app.update.chan
 | `app.update.promptWaitTime` | `defaultPref` 691200 (8 days) | 691200 official; 43200 when unset | `browser/branding/official/pref/firefox-branding.js:13`; `toolkit/mozapps/update/UpdateService.sys.mjs:2357-2360` |
 | `app.update.url.manual`, `app.update.url.details` | `defaultPref` `https://github.com/nich1/glyph-browser/releases` | mozilla.org pages | `browser/branding/official/pref/firefox-branding.js:30-31`; opened only on a click (`UpdateListener.sys.mjs:178-183`, `browser/base/content/aboutDialog-appUpdater.js:57`) |
 
-Left at upstream defaults: `app.update.BITS.enabled` (Windows downloads through BITS, `browser/app/profile/firefox.js:180`; not decided, see `docs/spikes/updater.md` open question 6) and `app.update.log` (false).
+Left at upstream defaults: `app.update.log` (false). `app.update.BITS.enabled` does not exist in Glyph's Windows build: see `--disable-bits-download` above.
 
 ## Security: Safe Browsing off
 

@@ -22,6 +22,17 @@ ac_add_options --target=x86_64-pc-windows-msvc
 ac_add_options --disable-maintenance-service
 ac_add_options --disable-update-agent
 
+# Updates download with Firefox's own downloader, not Windows' Background
+# Intelligent Transfer Service (docs/DECISIONS.md, Security > Updates). The
+# option is on by default for Windows (toolkit/moz.configure:2181-2196). Off,
+# MOZ_BITS_DOWNLOAD is unset, so AppConstants.MOZ_BITS_DOWNLOAD is false
+# (toolkit/modules/AppConstants.sys.mjs:132), getCanUseBits returns
+# "NoBits_FeatureOff" before it reads app.update.BITS.enabled
+# (toolkit/mozapps/update/UpdateService.sys.mjs:855-858), and downloadUpdate
+# takes its nsIIncrementalDownload path (UpdateService.sys.mjs:6438, :6447,
+# :6506-6518). That pref is then not set at all (browser/app/profile/firefox.js:176-180).
+ac_add_options --disable-bits-download
+
 # Downloads clang-cl, lld-link, wine (to run midl.exe) and the other host
 # tools into ~/.mozbuild, and assembles the Visual Studio and Windows SDK
 # sysroot from Microsoft's packages, since Mozilla's prebuilt copy is private.
