@@ -41,7 +41,11 @@ open the build has `--enable-updater`, Firefox's release update channel and
 the MAR channel ID `glyph-release` (or `glyph-nightly` with
 `GLYPH_UPDATE_CHANNEL=nightly`); Windows also has
 `--disable-maintenance-service` and `--disable-update-agent`
-(`build/mozconfig.win64`). The gate open, it also writes the build's update
+(`build/mozconfig.win64`), and macOS `--disable-update-agent`
+(`build/mozconfig.macos`). The three build workflows set
+`GLYPH_UPDATE_CHANNEL=nightly` for pushes and pull requests, and `release`
+only when called (`workflow_call`) or started by hand with `channel: release`
+(docs/release.md, section 2). The gate open, it also writes the build's update
 version, Firefox's version and the commit count (`161.0.1.812`), into the
 updater and the update service, and as `update_version=` in
 `firefox-src/.glyph-updater`, for the build's MAR (`mar -V`) and the feed's
@@ -117,6 +121,7 @@ own artifact:
 | `glyph-windows-x64` | `glyph-<version>.en-US.win64.zip` | The browser in a `glyph/` folder; run `glyph\glyph.exe` from anywhere |
 | `glyph-windows-x64-installer` | `glyph-<version>.en-US.win64.installer.exe` | The full installer: installs for the current user into `%LOCALAPPDATA%\Programs\Glyph`, with no administrator prompt (`patches/updater/020-windows-per-user-install.patch`), with a Start menu entry and an uninstaller (Settings > Apps). An earlier install in Program Files is updated in place, after a prompt. `/S` installs silently. Unsigned: code signing is not set up yet |
 | `glyph-windows-x64-settings` | `settings/`, `extensions/extensions.json` | The settings the build was made from, which `test-windows.yml` compares the package with |
+| `glyph-windows-x64-update` | `application.ini`; with the updater on, also the MAR and `update-version.txt` | See "The unsigned MAR" below |
 
 The installer comes from the same `./mach package`: on a Windows target it
 builds `setup.exe` with NSIS (`makensis`, which configure bootstraps) and packs
@@ -136,7 +141,33 @@ The job mounts the `.dmg`, runs `scripts/check-package.py --run` on the
 executable in `Contents/MacOS`), and uploads the `.dmg` as the `glyph-macos`
 artifact. The app is unsigned apart from the
 linker's ad-hoc signature, so macOS asks for a one-time approval in System
-Settings.
+Settings. It also uploads `glyph-macos-update` (see "The unsigned MAR"
+below), made from a `.tar` of the disk image's `Glyph.app`.
+
+## The unsigned MAR
+
+Each build job ends by running `scripts/ci/make-mar.sh` on its package (the
+Linux tarball, the Windows zip, a `.tar` of the macOS `Glyph.app`) and
+uploads the result as `glyph-linux-x64-update`, `glyph-windows-x64-update` or
+`glyph-macos-update`:
+
+- `application.ini` from the package, always; the feed reads its build ID and
+  Firefox version (docs/release.md, section 1.7);
+- with the updater gate on, the unsigned complete MAR, stamped with the
+  build's MAR channel and update version, named as the release and the
+  nightly name their assets: `glyph-<version>-<platform>.complete.mar` for a
+  release (`glyph-0.1.1-161.0.1-win64.complete.mar`), and
+  `glyph-nightly-<YYYYMMDD>-<sha7>-<platform>.complete.mar` otherwise; and
+  `update-version.txt`, the update version alone on one line. On Windows and
+  Linux the script runs `scripts/release/feed.py` on the MAR, so a name or a
+  version the feed would refuse fails the build.
+
+With the gate off there is no MAR: Firefox builds the `mar` tool only with
+the updater. The Linux job, with the gate on, also uploads
+`glyph-linux-x64-mar-tools`: `signmar`, the libraries it loads and the host
+`mar` tool, which the release's signing job runs; the job first signs a copy
+of the MAR with them and a throwaway TEST key. `bash scripts/ci/make-mar.sh
+selftest`, run by `scripts/check.sh`, tries each refusal.
 
 ## How CI builds
 
@@ -231,7 +262,8 @@ installed into `%LOCALAPPDATA%\Programs\Glyph` and not Program Files, and runs t
 check on the installed copy. Last, the compatibility smoke test, for information only.
 
 **Artifact:** `glyph-linux-x64`, the `glyph-*.tar.*` from `obj-glyph/dist/`,
-kept 7 days.
+kept 7 days, with `glyph-linux-x64-update` and, with the updater on,
+`glyph-linux-x64-mar-tools` (see "The unsigned MAR").
 
 **Measurements** in the job summary ("S1 measurements"): Firefox version;
 minutes for fetch, bootstrap and build; swap in use and disk free at the end;

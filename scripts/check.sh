@@ -609,6 +609,19 @@ check_allusers_readme() {
   fi
 }
 
+# The build jobs' MAR step (scripts/ci/make-mar.sh): both names, the gate off,
+# and each refusal, with a fake mach and mar.
+check_make_mar() {
+  local name="scripts/ci/make-mar.sh selftest" out
+  if out="$(bash scripts/ci/make-mar.sh selftest 2>&1)"; then
+    if [[ "$out" == SKIP* ]]; then skip "$name: ${out#SKIP: }"; else pass "$name"; fi
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 check_updater_gate() {
   local name="scripts/updater.sh selftest"
   if ! command -v openssl > /dev/null 2>&1; then
@@ -652,6 +665,7 @@ check_regex_guard
 check_unnumbered
 check_private_keys
 check_updater_gate
+check_make_mar
 check_allusers_readme
 
 if ((failures)); then
