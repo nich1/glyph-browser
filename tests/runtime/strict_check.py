@@ -146,6 +146,23 @@ check("disable(): Firefox cleared its strict list", !P.prefHasUserValue(TP));
 P.setBoolPref(RFP, true);
 check("resistFingerprinting outside Strict is cleared", !P.prefHasUserValue(RFP));
 
+// A locked pref (an administrator's policy): Strict refuses rather than
+// turning on half (issue #60).
+check("available with nothing locked", GlyphStrict.available);
+for (const locked of [CAT, RFP]) {
+  P.lockPref(locked);
+  try {
+    check(`${locked} locked: not available`, !GlyphStrict.available);
+    check(`${locked} locked: enable() returns false`, GlyphStrict.enable() === false);
+    check(`${locked} locked: nothing written`,
+          !P.prefHasUserValue(RFP) && !P.prefHasUserValue(TP));
+  } finally {
+    P.unlockPref(locked);
+  }
+}
+check("enable() returns true when it turns Strict on", GlyphStrict.enable() === true);
+GlyphStrict.disable();
+
 P.clearUserPref("glyph.strict.exemptedDomains");
 P.clearUserPref("glyph.strict.letterboxing");
 return results;

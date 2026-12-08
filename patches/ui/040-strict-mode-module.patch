@@ -19,6 +19,11 @@ resistFingerprinting is outside that machinery, so GlyphStrict.sys.mjs:
   "standard" only if it is still "strict";
 - enabled: derived, never stored: category "strict" and resistFingerprinting
   on;
+- available: false while the category or resistFingerprinting is locked, and
+  enable() then does nothing and returns false. Libpref stores a user value
+  on a locked pref without reading it or notifying observers
+  (modules/libpref/Preferences.cpp:928-958, :1290), so Strict would be half
+  on without a word;
 - while Strict is on, sets privacy.resistFingerprinting.letterboxing (read
   live by toolkit/components/resistfingerprinting/RFPHelper.sys.mjs:57,
   :135, :295) only if glyph.strict.letterboxing is true (off by default,
@@ -50,10 +55,10 @@ index 010e84a..a96b576 100644
  category browser-first-window-ready moz-src:///browser/components/customizableui/SearchWidgetTracker.sys.mjs SearchWidgetTracker.init
 diff --git a/browser/components/protections/GlyphStrict.sys.mjs b/browser/components/protections/GlyphStrict.sys.mjs
 new file mode 100644
-index 0000000..63d3629
+index 0000000..3656492
 --- /dev/null
 +++ b/browser/components/protections/GlyphStrict.sys.mjs
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,209 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -126,6 +131,21 @@ index 0000000..63d3629
 +  },
 +
 +  /**
++   * Whether Strict can be turned on: neither of the two prefs that make it is
++   * locked. Libpref keeps a user value on a locked pref but reads the locked
++   * one, and sends no change notification, so enable() would otherwise
++   * leave Strict half on without saying so.
++   *
++   * @type {boolean}
++   */
++  get available() {
++    return (
++      !Services.prefs.prefIsLocked(PREF_CATEGORY) &&
++      !Services.prefs.prefIsLocked(PREF_RFP)
++    );
++  },
++
++  /**
 +   * Starts watching the prefs and reconciles them. Called once at
 +   * browser-first-window-ready (BrowserComponents.manifest).
 +   */
@@ -152,12 +172,19 @@ index 0000000..63d3629
 +
 +  /**
 +   * Turns Strict on. The category goes first: while it is not "strict",
-+   * _reconcile clears resistFingerprinting.
++   * _reconcile clears resistFingerprinting. Does nothing, and returns false,
++   * when Strict is not available.
++   *
++   * @returns {boolean} Whether Strict was turned on.
 +   */
 +  enable() {
++    if (!this.available) {
++      return false;
++    }
 +    Services.prefs.setStringPref(PREF_CATEGORY, "strict");
 +    Services.prefs.setBoolPref(PREF_RFP, true);
 +    this._reconcile();
++    return this.enabled;
 +  },
 +
 +  /**

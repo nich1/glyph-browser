@@ -1,0 +1,220 @@
+Add Glyph's Strict mode card to Settings > Privacy & Security.
+
+The card follows Enhanced Tracking Protection's status card (etpStatus, in
+the privacy pane's group list, browser/components/preferences/preferences.js:
+447-457) and drives GlyphStrict (patches/ui/040-strict-mode-module.patch):
+
+- a switch whose state is GlyphStrict.enabled, derived from
+  browser.contentblocking.category and privacy.resistFingerprinting (both
+  already registered by browser/components/preferences/config/privacy.mjs:
+  347, :379), and which calls GlyphStrict.enable() or disable();
+- a one-line cost in the switch's description;
+- a "Letterbox pages" checkbox under the switch for glyph.strict.letterboxing,
+  Glyph's own pref, cleared rather than set to false when unticked. A nested
+  control is disabled while its switch is off
+  (toolkit/content/widgets/lit-utils.mjs:377-390);
+- Firefox's reload-tabs hint (reloadTabsHint, PrivacySettingHelpers.
+  maybeNotifyUserToReload, privacy.mjs:175-191), shown after the switch is
+  used;
+- the whole card disabled, with a message, under a policy that locks the
+  tracking protection level (PrivacySettingHelpers.
+  shouldDisableETPCategoryControls, privacy.mjs:302-309, as Firefox's own
+  level radio uses at :3876) or when GlyphStrict is not available (one of
+  its prefs locked). The checkbox is also disabled when
+  privacy.resistFingerprinting.letterboxing is locked.
+
+Strings are in a new Fluent file, browser/glyph/strict.ftl, packaged by the
+browser/**/*.ftl rule (browser/locales/jar.mn:16) and linked from
+preferences.xhtml next to preferences.ftl (:48).
+---
+diff --git a/browser/components/preferences/config/privacy.mjs b/browser/components/preferences/config/privacy.mjs
+index bdcbd11..79a4f4b 100644
+--- a/browser/components/preferences/config/privacy.mjs
++++ b/browser/components/preferences/config/privacy.mjs
+@@ -25,6 +25,8 @@ const lazy = XPCOMUtils.declareLazy({
+   ExtensionSettingsStore:
+     "resource://gre/modules/ExtensionSettingsStore.sys.mjs",
+   FirefoxRelay: "resource://gre/modules/FirefoxRelay.sys.mjs",
++  GlyphStrict:
++    "moz-src:///browser/components/protections/GlyphStrict.sys.mjs",
+   Management: "resource://gre/modules/Extension.sys.mjs",
+   PrivacyMetricsService:
+     "moz-src:///browser/components/protections/PrivacyMetricsService.sys.mjs",
+@@ -346,6 +348,8 @@ Preferences.addAll([
+   // Resist Fingerprinting
+   { id: "privacy.resistFingerprinting", type: "bool" },
+   { id: "privacy.resistFingerprinting.pbmode", type: "bool" },
++  // Glyph's Strict mode: letterboxing opt-in, read by GlyphStrict.
++  { id: "glyph.strict.letterboxing", type: "bool" },
+ 
+   // Social tracking
+   { id: "privacy.trackingprotection.socialtracking.enabled", type: "bool" },
+@@ -1233,6 +1237,45 @@ SettingGroupManager.registerGroups({
+       },
+     ],
+   },
++  // Glyph's Strict mode: Strict tracking protection plus resistFingerprinting,
++  // turned on and off together by GlyphStrict.
++  glyphStrict: {
++    inProgress: true,
++    headingLevel: 2,
++    l10nId: "glyph-strict-header",
++    items: [
++      {
++        id: "glyphStrictEnabled",
++        l10nId: "glyph-strict-toggle",
++        control: "moz-toggle",
++        items: [
++          {
++            id: "glyphStrictLetterboxing",
++            l10nId: "glyph-strict-letterboxing",
++            control: "moz-checkbox",
++          },
++        ],
++      },
++      {
++        id: "glyphStrictLocked",
++        control: "moz-message-bar",
++        l10nId: "glyph-strict-locked",
++      },
++      {
++        id: "reloadTabsHint",
++        control: "moz-message-bar",
++        l10nId: "preferences-etp-reload-tabs-hint",
++        items: [
++          {
++            id: "reloadTabsHintButton",
++            control: "moz-button",
++            l10nId: "preferences-etp-reload-tabs-hint-button",
++            slot: "actions",
++          },
++        ],
++      },
++    ],
++  },
+   etpBanner: {
+     inProgress: true,
+     card: "never",
+@@ -4016,6 +4059,71 @@ Preferences.addSetting({
+   },
+ });
+ 
++// Glyph's Strict mode. Its state is derived from the two prefs that make it
++// (GlyphStrict.enabled), so this setting stores nothing of its own.
++Preferences.addSetting({
++  id: "glyphStrictUnavailable",
++  deps: ["contentBlockingCategory", "resistFingerprinting"],
++  get() {
++    return (
++      !!PrivacySettingHelpers.shouldDisableETPCategoryControls() ||
++      !lazy.GlyphStrict.available
++    );
++  },
++});
++
++Preferences.addSetting({
++  id: "glyphStrictEnabled",
++  deps: [
++    "contentBlockingCategory",
++    "resistFingerprinting",
++    "glyphStrictUnavailable",
++  ],
++  get() {
++    return lazy.GlyphStrict.enabled;
++  },
++  set(value) {
++    if (value) {
++      lazy.GlyphStrict.enable();
++    } else {
++      lazy.GlyphStrict.disable();
++    }
++  },
++  disabled({ glyphStrictUnavailable }) {
++    return glyphStrictUnavailable.value;
++  },
++  onUserChange() {
++    PrivacySettingHelpers.maybeNotifyUserToReload();
++  },
++});
++
++Preferences.addSetting({
++  id: "glyphStrictLetterboxing",
++  pref: "glyph.strict.letterboxing",
++  deps: ["glyphStrictUnavailable"],
++  get(value) {
++    return !!value;
++  },
++  // Off clears the pref (undefined), so an untouched profile has no user value.
++  set(value) {
++    return value ? true : undefined;
++  },
++  disabled({ glyphStrictUnavailable }) {
++    return (
++      glyphStrictUnavailable.value ||
++      Services.prefs.prefIsLocked("privacy.resistFingerprinting.letterboxing")
++    );
++  },
++});
++
++Preferences.addSetting({
++  id: "glyphStrictLocked",
++  deps: ["glyphStrictUnavailable"],
++  visible({ glyphStrictUnavailable }) {
++    return glyphStrictUnavailable.value;
++  },
++});
++
+ Preferences.addSetting({
+   id: "etpLevelWarning",
+   deps: ["contentBlockingCategory"],
+diff --git a/browser/components/preferences/preferences.js b/browser/components/preferences/preferences.js
+index df1663c..bb5451e 100644
+--- a/browser/components/preferences/preferences.js
++++ b/browser/components/preferences/preferences.js
+@@ -448,6 +448,7 @@ const CONFIG_PANES = Object.freeze({
+       "securityPrivacyStatus",
+       "securityPrivacyWarnings",
+       "etpStatus",
++      "glyphStrict",
+       "ipprotection",
+       "cookiesAndSiteData2",
+       "history2",
+diff --git a/browser/components/preferences/preferences.xhtml b/browser/components/preferences/preferences.xhtml
+index a91a2b0..ef471f3 100644
+--- a/browser/components/preferences/preferences.xhtml
++++ b/browser/components/preferences/preferences.xhtml
+@@ -46,6 +46,7 @@
+   <link rel="localization" href="browser/preferences/fonts.ftl"/>
+   <link rel="localization" href="browser/preferences/moreFromMozilla.ftl"/>
+   <link rel="localization" href="browser/preferences/preferences.ftl"/>
++  <link rel="localization" href="browser/glyph/strict.ftl"/>
+   <link rel="localization" href="toolkit/branding/brandings.ftl"/>
+   <link rel="localization" href="toolkit/firefoxlabs/features.ftl"/>
+   <link rel="localization" href="toolkit/global/mozPageHeader.ftl"/>
+diff --git a/browser/locales/en-US/browser/glyph/strict.ftl b/browser/locales/en-US/browser/glyph/strict.ftl
+new file mode 100644
+index 0000000..a1fc135
+--- /dev/null
++++ b/browser/locales/en-US/browser/glyph/strict.ftl
+@@ -0,0 +1,21 @@
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++## Glyph's Strict mode card in Settings > Privacy & Security.
++## Strict mode is Strict tracking protection plus resistance to fingerprinting.
++
++glyph-strict-header =
++    .label = Strict mode
++    .description = Strict tracking protection, plus resistance to fingerprinting.
++
++glyph-strict-toggle =
++    .label = Use Strict mode
++    .description = Some sites will break: times show in UTC, and canvas needs your permission.
++
++glyph-strict-letterboxing =
++    .label = Letterbox pages
++    .description = Adds grey margins so the page area snaps to common sizes.
++
++glyph-strict-locked =
++    .message = Strict mode can’t be changed here, because some of its settings are managed by your organization.

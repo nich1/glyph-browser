@@ -2,8 +2,10 @@
 
 How to verify by hand, in a built Glyph, the module behind the Strict switch,
 [`patches/ui/040-strict-mode-module.patch`](../../patches/ui/040-strict-mode-module.patch)
-([design](../../docs/strict-switch.md), section 2.2). There is no UI yet, so
-Strict is turned on and off from the Browser Console. Stock Firefox 161.0.1
+([design](../../docs/strict-switch.md), section 2.2). The steps below turn
+Strict on and off from the Browser Console, to test the module apart from its
+Settings card ([`070-strict-mode-settings.patch`](../../patches/ui/070-strict-mode-settings.patch),
+checked by [`strict_settings_check.py`](strict_settings_check.py)). Stock Firefox 161.0.1
 has no such module: the import in step 1 fails with "Failed to load".
 
 [`strict_check.py`](strict_check.py) runs the same steps, and more, over
