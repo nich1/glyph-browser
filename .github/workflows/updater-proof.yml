@@ -25,6 +25,7 @@ on:
       - "keys/update/**"
       - "patches/updater/**"
       - "scripts/apply.sh"
+      - "scripts/apply.d/**"
       - "scripts/updater.sh"
       - "scripts/ci/updater-proof.sh"
       - "scripts/release/sign-mars.sh"

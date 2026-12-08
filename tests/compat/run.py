@@ -118,7 +118,7 @@ return {
 """
 
 # The site-fix add-on's state. Returns a promise, which Marionette awaits, as
-# READ_EXTENSION in scripts/check-package.py does.
+# READ_EXTENSION in scripts/checks/30-extensions.py does.
 READ_WEBCOMPAT = """
 const [id] = arguments;
 return (async () => {

@@ -21,6 +21,13 @@ Steps 3 to 6 run inside `firefox-src/`. Step 2 first applies the patches in
 and other pings off); the header of `scripts/apply.sh` lists everything else
 it does, such as the branding, the extensions and the Windows app manifest.
 
+`scripts/apply.sh` is a driver: each feature is a small stage in
+`scripts/apply.d/` (`10-patches.sh`, `30-updater.sh`, `60-settings.sh` and so
+on), run in name order, and its header says what a stage may define. Likewise
+`scripts/check-package.py` reads the package and starts the browser, and the
+checks for each feature are modules in `scripts/checks/`. A new feature adds a
+stage or a module instead of editing the middle of a shared script.
+
 `build/mozconfig` in brief: release, optimised, no debug build, **no debug
 symbols**, no tests, no crash reporter, sccache as the compiler cache, object
 directory `obj-glyph`. No updater, until the owner commits Glyph's update
@@ -104,8 +111,8 @@ Notes:
   object directory lives inside it (`MOZ_OBJDIR=@TOPSRCDIR@/obj-glyph`). Re-
   fetching therefore throws away the object directory; the next build starts
   from scratch, helped only by sccache. The tarball in `downloads/` is reused.
-- `scripts/apply.sh` is safe to re-run with the same patches, settings and
-  `apply.sh` (it does nothing). After changing any of them, run
+- `scripts/apply.sh` is safe to re-run with the same patches, settings,
+  `apply.sh` and stages (it does nothing). After changing any of them, run
   `bash scripts/fetch.sh` again for a clean tree first.
 
 ## Windows and macOS
