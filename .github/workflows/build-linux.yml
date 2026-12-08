@@ -256,6 +256,11 @@ jobs:
       - name: Strict mode runtime check
         run: python3 tests/runtime/strict_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
+      # The first-run choices module applies and clears the screens' input
+      # prefs in the built browser (tests/runtime/firstrun.md).
+      - name: First-run choices runtime check
+        run: python3 tests/runtime/firstrun_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
       - name: Memory diagnostics
         if: failure()
         run: |

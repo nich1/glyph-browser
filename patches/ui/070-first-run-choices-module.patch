@@ -1,0 +1,325 @@
+Add GlyphFirstRun, the module that applies the first-run screen's choices
+(no screens yet).
+
+The first-run screens are about:welcome screens (docs/first-run.md in
+Glyph's repository, section 2.1). Their buttons can write prefs only through
+the SET_PREF special message action, which renames any pref that is not on
+its allow list to "messaging-system-action.<name>"
+(toolkit/components/messaging-system/lib/SpecialMessageActions.sys.mjs:
+486-498) and writes a string, int or bool by the value's type (:499-526).
+So the screens write four namespaced input prefs, and GlyphFirstRun.sys.mjs,
+which observes them, accepts only known values, writes Firefox's prefs and
+clears the input:
+
+- messaging-system-action.glyph.firstrun.use: "personal", "work" or
+  "shared", read only by the screens' targeting. The module writes nothing
+  for it, clears any other value at once, clears it when the DNS behaviour
+  is applied and at every startup, and never logs or records it.
+- messaging-system-action.glyph.firstrun.dnsMode: "always" sets
+  network.trr.mode to 2, "network" to 5, "auto" clears its user value
+  (network.trr.mode: modules/libpref/init/StaticPrefList.yaml:16456-16459,
+  uint, default 0; the values are Ci.nsIDNSService.MODE_TRRFIRST and
+  MODE_TRROFF, netwerk/dns/nsIDNSService.idl:49, :52; they are what
+  Settings' Custom, Off and Default store,
+  browser/components/preferences/config/privacy.mjs:3649-3660).
+- messaging-system-action.glyph.firstrun.dns: "mullvad" or "cloudflare"
+  set network.trr.uri and network.trr.custom_uri to that provider's URL
+  (modules/libpref/init/all.js:3244, :3247, strings, default ""; Settings
+  writes both for a custom provider, config/privacy.mjs:3456-3458,
+  :3739-3757); "quad9", Glyph's default, clears both so glyph.cfg's values
+  apply; "custom" writes nothing (the screen opens Settings).
+- messaging-system-action.glyph.firstrun.suggest: bool false sets
+  browser.search.suggest.enabled to false, true clears its user value
+  (modules/libpref/init/all.js:3436, bool, default true; read by
+  toolkit/components/search/SearchSuggestionController.sys.mjs:23).
+
+Any other value, or a value of another type, is ignored and cleared.
+
+The module starts at browser-before-ui-startup, which BrowserGlue runs from
+final-ui-startup before any window opens
+(browser/components/BrowserGlue.sys.mjs:200-201, :396-428), so the startup
+clear of the use answer cannot race the screens. Input prefs left from an
+earlier session are applied there too. The module opens no connection.
+
+Provider URLs, from each provider's documentation: Quad9
+https://dns.quad9.net/dns-query (docs.quad9.net/services), Mullvad
+https://dns.mullvad.net/dns-query (the unfiltered server,
+mullvad.net/en/help/dns-over-https-and-dns-over-tls), Cloudflare
+https://cloudflare-dns.com/dns-query
+(developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests).
+---
+diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
+index a96b576..b47e8bd 100644
+--- a/browser/components/BrowserComponents.manifest
++++ b/browser/components/BrowserComponents.manifest
+@@ -24,6 +24,7 @@ category browser-before-ui-startup moz-src:///browser/components/remotecontrol/R
+ category browser-before-ui-startup resource:///modules/AboutHomeStartupCache.sys.mjs AboutHomeStartupCache.init
+ category browser-before-ui-startup moz-src:///browser/components/AccountsGlue.sys.mjs AccountsGlue.init
+ category browser-before-ui-startup moz-src:///browser/modules/ObserverForwarder.sys.mjs ObserverForwarder.init
++category browser-before-ui-startup moz-src:///browser/components/protections/GlyphFirstRun.sys.mjs GlyphFirstRun.init
+ #ifdef XP_WIN
+ category browser-before-ui-startup moz-src:///browser/components/shell/StartupOSIntegration.sys.mjs StartupOSIntegration.applyCustomIconOnStartup
+ #endif
+diff --git a/browser/components/protections/GlyphFirstRun.sys.mjs b/browser/components/protections/GlyphFirstRun.sys.mjs
+new file mode 100644
+index 0000000..a71d59f
+--- /dev/null
++++ b/browser/components/protections/GlyphFirstRun.sys.mjs
+@@ -0,0 +1,245 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Glyph's first-run choices: applies what the first-run screens chose.
++ *
++ * The screens (about:welcome) can only write prefs through the SET_PREF
++ * special message action, which renames any pref outside its allow list to
++ * "messaging-system-action.<name>". So the screens write four namespaced
++ * input prefs, and this module, which watches them, accepts only the values
++ * below, writes Firefox's own prefs and clears the input:
++ *
++ * - glyph.firstrun.use: "personal", "work" or "shared". Where Glyph will
++ *   mostly be used. It is read only by the screens' own targeting, so the
++ *   module writes nothing for it. It never leaves the device: the module
++ *   never logs, records or sends it, clears any other value at once, clears
++ *   it when the DNS behaviour is applied (the answer is not needed after
++ *   that), and clears it at every startup in case the page was closed before
++ *   that.
++ * - glyph.firstrun.dnsMode: "always" (network.trr.mode 2, TRR first),
++ *   "network" (network.trr.mode 5, explicitly off) or "auto" (no user value
++ *   for network.trr.mode, so Glyph's default applies). These are the values
++ *   Firefox's own Settings write for Custom, Off and Default.
++ * - glyph.firstrun.dns: a provider id from PROVIDERS, or "custom". A provider
++ *   sets network.trr.uri and network.trr.custom_uri to its URL, as Settings
++ *   does for a custom provider; Glyph's default provider clears both, so
++ *   glyph.cfg's defaults apply. "custom" writes nothing: the screen opens
++ *   Settings, where the user enters the URL.
++ * - glyph.firstrun.suggest: a bool. false sets browser.search.suggest.enabled
++ *   to false; true clears its user value (the default is true).
++ *
++ * A value of any other type or spelling is ignored and cleared. The module
++ * opens no connection of its own.
++ */
++
++const INPUT_PREFIX = "messaging-system-action.glyph.firstrun.";
++
++/** The input prefs the first-run screens write with SET_PREF. */
++export const INPUT_PREFS = Object.freeze({
++  use: INPUT_PREFIX + "use",
++  dnsMode: INPUT_PREFIX + "dnsMode",
++  dns: INPUT_PREFIX + "dns",
++  suggest: INPUT_PREFIX + "suggest",
++});
++
++// Firefox 161.0.1's prefs.
++const PREF_TRR_MODE = "network.trr.mode";
++const PREF_TRR_URI = "network.trr.uri";
++const PREF_TRR_CUSTOM_URI = "network.trr.custom_uri";
++const PREF_SUGGEST = "browser.search.suggest.enabled";
++
++/** The accepted answers to "Where will you mostly use Glyph?". */
++export const USES = Object.freeze(["personal", "work", "shared"]);
++
++/** The accepted DNS behaviours, and the network.trr.mode each one writes. */
++export const DNS_MODES = Object.freeze({
++  // TRR first, native DNS when the provider cannot be reached.
++  always: Ci.nsIDNSService.MODE_TRRFIRST,
++  // No user value: Glyph's default mode applies.
++  auto: null,
++  // Native DNS, explicitly chosen.
++  network: Ci.nsIDNSService.MODE_TRROFF,
++});
++
++/** The encrypted DNS providers the first-run screen offers. */
++export const PROVIDERS = Object.freeze([
++  Object.freeze({
++    id: "quad9",
++    name: "Quad9",
++    uri: "https://dns.quad9.net/dns-query",
++  }),
++  Object.freeze({
++    id: "mullvad",
++    name: "Mullvad",
++    uri: "https://dns.mullvad.net/dns-query",
++  }),
++  Object.freeze({
++    id: "cloudflare",
++    name: "Cloudflare",
++    uri: "https://cloudflare-dns.com/dns-query",
++  }),
++]);
++
++/** Glyph's default provider: choosing it clears the provider prefs. */
++export const DEFAULT_PROVIDER = "quad9";
++
++/** The "Custom…" item: the screen opens Settings; the module writes nothing. */
++export const CUSTOM_PROVIDER = "custom";
++
++const INPUTS = Object.values(INPUT_PREFS);
++
++export const GlyphFirstRun = {
++  _initialized: false,
++
++  /**
++   * Starts watching the input prefs, applies any left from an earlier
++   * session, and clears the use answer. Called once at
++   * browser-before-ui-startup (BrowserComponents.manifest), before any window
++   * opens, so the screens cannot write an answer that this then clears.
++   */
++  init() {
++    if (this._initialized) {
++      return;
++    }
++    this._initialized = true;
++    for (let pref of INPUTS) {
++      Services.prefs.addObserver(pref, this);
++    }
++    Services.prefs.clearUserPref(INPUT_PREFS.use);
++    this._applyDnsMode();
++    this._applyDns();
++    this._applySuggest();
++  },
++
++  uninit() {
++    if (!this._initialized) {
++      return;
++    }
++    this._initialized = false;
++    for (let pref of INPUTS) {
++      Services.prefs.removeObserver(pref, this);
++    }
++  },
++
++  /**
++   * The provider whose URL is uri, or null.
++   *
++   * @param {string} uri
++   * @returns {{id: string, name: string, uri: string}|null}
++   */
++  providerForURI(uri) {
++    return PROVIDERS.find(provider => provider.uri == uri) ?? null;
++  },
++
++  observe(subject, topic, data) {
++    if (topic != "nsPref:changed") {
++      return;
++    }
++    switch (data) {
++      case INPUT_PREFS.use:
++        this._checkUse();
++        break;
++      case INPUT_PREFS.dnsMode:
++        this._applyDnsMode();
++        break;
++      case INPUT_PREFS.dns:
++        this._applyDns();
++        break;
++      case INPUT_PREFS.suggest:
++        this._applySuggest();
++        break;
++    }
++  },
++
++  /**
++   * The user value of an input pref, of whatever type SET_PREF wrote, or
++   * undefined when it has none (it was just cleared, or never written).
++   *
++   * @param {string} pref
++   * @returns {string|number|boolean|undefined}
++   */
++  _read(pref) {
++    if (!Services.prefs.prefHasUserValue(pref)) {
++      return undefined;
++    }
++    switch (Services.prefs.getPrefType(pref)) {
++      case Services.prefs.PREF_STRING:
++        return Services.prefs.getStringPref(pref);
++      case Services.prefs.PREF_INT:
++        return Services.prefs.getIntPref(pref);
++      case Services.prefs.PREF_BOOL:
++        return Services.prefs.getBoolPref(pref);
++    }
++    return undefined;
++  },
++
++  /** Keeps the use answer only while it is one of USES. */
++  _checkUse() {
++    let value = this._read(INPUT_PREFS.use);
++    if (value !== undefined && !USES.includes(value)) {
++      Services.prefs.clearUserPref(INPUT_PREFS.use);
++    }
++  },
++
++  _applyDnsMode() {
++    let value = this._read(INPUT_PREFS.dnsMode);
++    if (value === undefined) {
++      return;
++    }
++    try {
++      if (Object.hasOwn(DNS_MODES, value)) {
++        let mode = DNS_MODES[value];
++        if (mode === null) {
++          Services.prefs.clearUserPref(PREF_TRR_MODE);
++        } else {
++          Services.prefs.setIntPref(PREF_TRR_MODE, mode);
++        }
++      }
++    } finally {
++      Services.prefs.clearUserPref(INPUT_PREFS.dnsMode);
++      // The use answer only preselects the DNS behaviour; once that is
++      // chosen, it is not needed.
++      Services.prefs.clearUserPref(INPUT_PREFS.use);
++    }
++  },
++
++  _applyDns() {
++    let value = this._read(INPUT_PREFS.dns);
++    if (value === undefined) {
++      return;
++    }
++    try {
++      let provider = PROVIDERS.find(p => p.id === value);
++      if (provider?.id == DEFAULT_PROVIDER) {
++        Services.prefs.clearUserPref(PREF_TRR_URI);
++        Services.prefs.clearUserPref(PREF_TRR_CUSTOM_URI);
++      } else if (provider) {
++        Services.prefs.setStringPref(PREF_TRR_URI, provider.uri);
++        Services.prefs.setStringPref(PREF_TRR_CUSTOM_URI, provider.uri);
++      }
++      // CUSTOM_PROVIDER, and anything unknown, write nothing.
++    } finally {
++      Services.prefs.clearUserPref(INPUT_PREFS.dns);
++    }
++  },
++
++  _applySuggest() {
++    let value = this._read(INPUT_PREFS.suggest);
++    if (value === undefined) {
++      return;
++    }
++    try {
++      if (value === false) {
++        Services.prefs.setBoolPref(PREF_SUGGEST, false);
++      } else if (value === true) {
++        Services.prefs.clearUserPref(PREF_SUGGEST);
++      }
++    } finally {
++      Services.prefs.clearUserPref(INPUT_PREFS.suggest);
++    }
++  },
++};
++
++GlyphFirstRun.QueryInterface = ChromeUtils.generateQI([Ci.nsIObserver]);
+diff --git a/browser/components/protections/moz.build b/browser/components/protections/moz.build
+index 3007312..6ffd46a 100644
+--- a/browser/components/protections/moz.build
++++ b/browser/components/protections/moz.build
+@@ -10,6 +10,7 @@ JAR_MANIFESTS += ["jar.mn"]
+ 
+ MOZ_SRC_FILES += [
+     "ContentBlockingPrefs.sys.mjs",
++    "GlyphFirstRun.sys.mjs",
+     "GlyphStrict.sys.mjs",
+     "PrivacyMetricsService.sys.mjs",
+ ]
