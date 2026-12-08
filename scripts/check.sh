@@ -410,6 +410,35 @@ check_exec_bits() {
   if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
 }
 
+# An executable .sh or .py file starts with #!. Without it, running the file
+# directly hands it to sh: scripts/check-package.py lost its #! line once, and
+# sh then ran the backticks in its docstring, `./mach package` among them
+# (#86). A file only sourced or imported is mode 100644, or carries #! too
+# (the stages in scripts/apply.d/).
+check_shebangs() {
+  local name="executable .sh and .py files start with #!" bad=() mode path first entry
+  while IFS= read -r -d '' entry; do
+    mode="${entry%% *}"
+    path="${entry#*$'\t'}"
+    [[ "$mode" == 100755 ]] || continue
+    [[ "$path" == *.sh || "$path" == *.py ]] || continue
+    first=""
+    [[ -f "$path" ]] && IFS= read -r -n 2 first < "$path" 2>/dev/null
+    [[ "$first" == '#!' ]] || bad+=("$path: is mode 100755 but does not start with #!")
+  done < <(git ls-files -s -z)
+  if ((${#bad[@]})); then fail "$name" "${bad[@]}"; else pass "$name"; fi
+}
+
+# scripts/check-package.py fails, rather than passes, when the check modules
+# in scripts/checks/ are missing, and runs them when they are there.
+check_check_package() {
+  run_selftest scripts/check-package.py
+}
+
+# scripts/fetch-extensions.py refuses an extensions.json that lists an add-on
+# ID twice, which apply.sh would otherwise find only half-way through (#86).
+check_fetch_extensions() { run_selftest scripts/fetch-extensions.py; }
+
 # The factory ledger, one file per pull request in docs/ledger/, is well
 # formed, and every pattern that came back twice names a process fix in its
 # newest row (docs/ledger.md, "The rule"). The selftest first proves the
@@ -653,10 +682,13 @@ check_attribution
 check_map
 check_build_workflows
 check_exec_bits
+check_shebangs
 check_ledger
 check_try_checks
 check_winversion
 check_winicon
+check_check_package
+check_fetch_extensions
 check_bench
 check_patch_issues
 check_feed

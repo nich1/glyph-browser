@@ -129,13 +129,36 @@ def pref_names(glyph, problems):
         problems.append("settings/glyph.cfg is missing: there are no preferences to check")
     else:
         names.update(parse_pref_lines(read(cfg), "settings/glyph.cfg", problems))
-    apply_sh = read(os.path.join(glyph, "scripts", "apply.sh"))
-    m = re.search(r"glyph-autoconfig\.js\" <<'EOF'\n(.*?)\nEOF\n", apply_sh, re.S)
+    where, m = search_apply(glyph, r"glyph-autoconfig\.js\" <<'EOF'\n(.*?)\nEOF\n", re.S)
     if not m:
-        problems.append("cannot find the glyph-autoconfig.js lines in scripts/apply.sh")
+        problems.append(f"cannot find the glyph-autoconfig.js lines in {APPLY_WHERE}")
     else:
-        names.update(parse_pref_lines(m.group(1), "scripts/apply.sh glyph-autoconfig.js", problems))
+        names.update(parse_pref_lines(m.group(1), f"{where} glyph-autoconfig.js", problems))
     return sorted(names)
+
+
+# scripts/apply.sh is a driver; most of the values read here are in its
+# stages, scripts/apply.d/*.sh.
+APPLY_WHERE = "scripts/apply.sh or scripts/apply.d/"
+
+
+def apply_sources(glyph):
+    """(path, text) of scripts/apply.sh, then of each scripts/apply.d/*.sh in name order."""
+    paths = ["scripts/apply.sh"]
+    stage_dir = os.path.join(glyph, "scripts", "apply.d")
+    if os.path.isdir(stage_dir):
+        paths += [f"scripts/apply.d/{n}" for n in sorted(os.listdir(stage_dir)) if n.endswith(".sh")]
+    return [(p, read(os.path.join(glyph, *p.split("/")))) for p in paths
+            if os.path.isfile(os.path.join(glyph, *p.split("/")))]
+
+
+def search_apply(glyph, pattern, flags=0):
+    """(path, match) for the first of apply_sources that matches pattern, or (None, None)."""
+    for path, text in apply_sources(glyph):
+        m = re.search(pattern, text, flags)
+        if m:
+            return path, m
+    return None, None
 
 
 # --- Where a preference is defined -------------------------------------------
@@ -535,13 +558,12 @@ def check_policies(src, glyph, w):
 # --- Anchors ------------------------------------------------------------------
 
 def check_anchors(src, glyph, w):
-    apply_sh = read(os.path.join(glyph, "scripts", "apply.sh"))
-    m = re.search(r"^\s*anchor='([^']+)'", apply_sh, re.M)
-    f = re.search(r"^mac_fallbacks=\(([^)]*)\)", apply_sh, re.M)
+    _, m = search_apply(glyph, r"^\s*anchor='([^']+)'", re.M)
+    _, f = search_apply(glyph, r"^mac_fallbacks=\(([^)]*)\)", re.M)
     w("## Anchors\n")
     w("On the tree with all patches applied, as `scripts/apply.sh` finds it.\n")
     if not m or not f or not f.group(1).split():
-        w("- **FAIL**: could not read the anchor or mac_fallbacks from `scripts/apply.sh`; update scripts/try-checks.py.")
+        w(f"- **FAIL**: could not read the anchor or mac_fallbacks from {APPLY_WHERE}; update scripts/try-checks.py.")
         w("")
         return 1
     anchor, fallbacks = m.group(1), f.group(1).split()
@@ -567,19 +589,19 @@ def check_anchors(src, glyph, w):
     else:
         w("- **FAIL**: apply.sh needs a root `moz.build` and no existing `glyph/` or `browser/branding/glyph/`.")
         bad += 1
-    bad += check_exe_manifest(src, apply_sh, w)
+    bad += check_exe_manifest(src, glyph, w)
     bad += check_installer_pings([os.path.join(src, *d.split("/")) for d in INSTALLER_DIRS], w, src)
     w("")
     return bad
 
 
-def check_exe_manifest(src, apply_sh, w):
+def check_exe_manifest(src, glyph, w):
     """The firefox.exe.manifest lines apply.sh renames: each once, and no other Firefox."""
     lines = []
     for var in ("exe_manifest_name", "exe_manifest_description"):
-        m = re.search(r"^\s*" + var + r"='([^']+)'", apply_sh, re.M)
+        _, m = search_apply(glyph, r"^\s*" + var + r"='([^']+)'", re.M)
         if not m:
-            w(f"- **FAIL**: could not read `{var}` from `scripts/apply.sh`; update scripts/try-checks.py.")
+            w(f"- **FAIL**: could not read `{var}` from {APPLY_WHERE}; update scripts/try-checks.py.")
             return 1
         lines.append(m.group(1))
     path = os.path.join(src, "browser", "app", "firefox.exe.manifest")
@@ -932,6 +954,13 @@ CASES = {
     "full installer includes a stub-only source by path": ("pings", {"installer.nsi": "  !include /NONFATAL nsis\\Test_Stub.nsi\n"},
         {}, "(nsis\\Test_Stub.nsi)"),
     "apply.sh without an anchor":("anchors", {}, {"scripts/apply.sh": GOOD_APPLY.replace("anchor=", "anchr=")}, "could not read the anchor"),
+    # The values may sit in apply.sh's stages, scripts/apply.d/*.sh.
+    "values in a stage": ("anchors", {}, {"scripts/apply.sh": "", "scripts/apply.d/40-x.sh": GOOD_APPLY}, None),
+    "prefs in a stage": ("settings", {}, {"scripts/apply.sh": "", "scripts/apply.d/60-x.sh": GOOD_APPLY}, None),
+    "unparseable stage pref": ("settings", {}, {"scripts/apply.sh": "", "scripts/apply.d/60-x.sh": GOOD_APPLY.replace(
+        'pref("general', "pref( 'general")}, "cannot parse scripts/apply.d/60-x.sh"),
+    "a stage that is not .sh": ("anchors", {}, {"scripts/apply.sh": "", "scripts/apply.d/40-x.txt": GOOD_APPLY},
+                                "could not read the anchor"),
 }
 
 
@@ -957,6 +986,12 @@ def selftest():
     problems = []
     pref_names(ROOT, problems)
     failures += [f"selftest: the repository's settings: {p}" for p in problems]
+    # And the values the anchors check reads must be where it looks.
+    for what, pattern in (("the anchor", r"^\s*anchor='([^']+)'"), ("mac_fallbacks", r"^mac_fallbacks=\(([^)]*)\)"),
+                          ("exe_manifest_name", r"^\s*exe_manifest_name='([^']+)'"),
+                          ("exe_manifest_description", r"^\s*exe_manifest_description='([^']+)'")):
+        if search_apply(ROOT, pattern, re.M)[1] is None:
+            failures.append(f"selftest: the repository's {APPLY_WHERE} has no {what} for the anchors check")
     for name, (what, src_files, glyph_files, expected) in CASES.items():
         tmp = tempfile.mkdtemp(prefix="glyph-try-checks-")
         try:
