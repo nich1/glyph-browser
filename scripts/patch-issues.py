@@ -64,7 +64,7 @@ def check_version(version):
 
 
 def check_path(path):
-    if not PATH_RE.match(path) or "/../" in path or "/./" in path:
+    if not PATH_RE.fullmatch(path) or "/../" in path or "/./" in path:
         raise TrialIssueError(f"not a patch path under patches/: {path!r}")
 
 
@@ -91,7 +91,7 @@ def parse_report(text):
     for line in lines[start + 1:]:
         if line.startswith("## "):
             break
-        m = ROW_RE.match(line)
+        m = ROW_RE.fullmatch(line)
         if m:
             rows.append((m.group(2), m.group(3).strip(), m.group(4).strip()))
     if len(rows) != total:
@@ -103,7 +103,7 @@ def parse_report(text):
     for line in lines[start + 1:]:
         if not fence and (line.startswith("## ") or line.startswith("### ")):
             current = None
-            m = re.match(r"^### `([^`]+)`$", line)
+            m = re.fullmatch(r"^### `([^`]+)`$", line)
             if m:
                 current = m.group(1)
                 sections[current] = []

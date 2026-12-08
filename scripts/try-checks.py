@@ -147,7 +147,7 @@ def android_branches(lines):
     """For each line, whether it sits in a branch that only Android builds see."""
     stack, out = [], []
     for line in lines:
-        m = re.match(r"^\s*#(ifdef|ifndef|if|elif|else|endif)\b(.*)$", line)
+        m = re.fullmatch(r"^\s*#(ifdef|ifndef|if|elif|else|endif)\b(.*)$", line)
         if m:
             d, cond = m.group(1), m.group(2)
             if d in ("ifdef", "ifndef", "if", "elif"):
@@ -400,7 +400,7 @@ HANDLED = {"type", "properties", "patternProperties", "additionalProperties", "i
 ANNOTATIONS = {"title", "description", "examples", "$comment", "contentMediaType", "default", "deprecated"}
 FORMATS = {
     # Firefox's JsonSchemaValidator: new URL(value) must succeed.
-    "moz-url": lambda v: bool(re.match(r"^[A-Za-z][A-Za-z0-9+.\-]*:\S*$", v)),
+    "moz-url": lambda v: bool(re.fullmatch(r"^[A-Za-z][A-Za-z0-9+.\-]*:\S*$", v)),
 }
 
 

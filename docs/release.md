@@ -63,7 +63,7 @@ reads `version` at that commit (the Firefox base) and outputs:
 |---|---|
 | `tag` | `v0.1.0-beta.2` |
 | `glyph_version` | `0.1.0-beta.2` (file names) |
-| `display` | `0.1.0 Beta 2` (title, `displayVersion`) |
+| `display` | `0.1.1-161.0.1` (title, `displayVersion`) |
 | `firefox` | `161.0.1` |
 | `sha` | the tagged commit |
 
@@ -249,18 +249,25 @@ The owner can edit the notes afterwards; nothing reads them back.
 Runs in environment `feed`, after `publish`. It:
 
 1. generates one `update.xml` per target with `scripts/release/feed.py`,
-   from each build's `application.ini` (`BuildID`, `Version`), the signed
-   MAR's size and SHA-512, and its release URL (spikes/updater.md, sections
-   1.3 and 4.3). `appVersion` is the build's update version (section 1.4),
-   which the browser compares with its own (`patches/updater/030-update-version.patch`);
-   `platformVersion` is Firefox's version;
-   `displayVersion` is Glyph's (`0.1.0 Beta 2`); `detailsURL` is the release
-   page. No `actions` or `openURL` (spikes/updater.md, section 3.4);
+   from each build's `application.ini` (`BuildID` and `[Gecko] MaxVersion`),
+   its update version (`--app-version`, section 1.4), the signed MAR's size, and the
+   release's tag (spikes/updater.md, sections 1.3 and 4.3). `appVersion` is
+   the build's update version, Firefox's version and the build number
+   (`161.0.1.812`), which a browser with #68's
+   `patches/updater/030-update-version.patch` compares with its own;
+   `platformVersion` is Firefox's version; `displayVersion` is Glyph's, in
+   the format of DECISIONS.md, Versions (`0.1.1-161.0.1`, so the tag is
+   `v0.1.1-161.0.1`); `detailsURL` is the release page. The MAR must be the
+   release's asset for that platform (section 1.6). The script writes only
+   attributes Firefox's client reads, each cited in its header: no
+   `hashFunction` or `hashValue` (nothing reads them), no `actions` or
+   `openURL` (spikes/updater.md, section 3.4). It refuses to offer a macOS
+   update while decision 3 keeps that feed empty;
 2. checks every MAR URL in those files resolves to a file of the stated size
    (`curl -sIL`), so the feed never points at a missing file;
 3. clones `nich1/glyph-updates` with the deploy key, replaces
    `update/release/<target>/update.xml` for each target, commits as the
-   owner with the message `release: v0.1.0-beta.2 (Firefox 161.0.1)`, and
+   owner with the message `release: v0.1.1-161.0.1 (Firefox 161.0.1)`, and
    pushes;
 4. waits (up to 15 minutes) until `https://nich1.github.io/glyph-updates/update/release/<target>/update.xml`
    serves the new build ID, and writes the result to the run summary.
