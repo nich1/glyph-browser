@@ -2,7 +2,7 @@
 
 Glyph is a desktop browser built on Firefox (Gecko). It removes all telemetry, bundles uBlock Origin, and ships defaults that work out of the box, with stricter protection a click away. The decisions behind it are in [DECISIONS.md](DECISIONS.md).
 
-**v1 means:** signed builds for Windows, macOS and Linux that update themselves, follow every Firefox security release within days, and play Netflix and Spotify.
+**v1 means:** signed builds for Windows, macOS and Linux that update themselves, follow every Firefox security release within days, and play Netflix. Spotify is not a v1 requirement (DECISIONS, *Works by default*).
 
 ## How the repository is shaped
 
@@ -35,7 +35,7 @@ Four spikes. Each answers one question within a fixed effort budget before we bu
 | Spike | Question | Done when |
 |---|---|---|
 | **S1. Build on CI** | Can a free GitHub Actions runner build a stock Firefox release? | A workflow produces a runnable Linux x64 build, with measured time and disk use. Then try Windows and macOS, both on native runners and cross-compiled from Linux, which is how Mozilla's own CI builds them. |
-| **S2. DRM** | Does Widevine play Netflix and Spotify in a rebranded Firefox build? | Tested first in LibreWolf with DRM turned on (you, today), then on the S1 build on each platform. Note the video resolution Netflix serves. |
+| **S2. DRM** | Does Widevine play Netflix and Spotify in a rebranded Firefox build? | Tested first in LibreWolf with DRM turned on (you, today), then on the S1 build on each platform. Note the video resolution Netflix serves. Result for Spotify, 2026-12-08: about half its audio licenses refused (403), as on LibreWolf; dropped as a requirement. |
 | **S3. Updater** | Can Firefox's built-in updater install updates signed with our key from a static feed? | A written recipe now; once S1 exists, a local update from 0.0.1 to 0.0.2 on Linux, then on Windows. |
 | **S4. LibreWolf audit** | Which LibreWolf patches and preferences do we take, adapt or skip? | A table with every patch and preference sorted into take, adapt or skip, each with a reason tied to a Glyph decision. |
 
@@ -55,7 +55,7 @@ Four spikes. Each answers one question within a fixed effort budget before we bu
 ### M2: compatibility harness
 
 - A smoke test in CI drives Glyph through Firefox's WebDriver (geckodriver). It loads a list of top sites (Claude, Spotify, YouTube, Google Docs, GitHub, Reddit, news sites, a bank's public pages) and records load success, console errors and a screenshot for each.
-- A manual checklist for sites that need a login or DRM (Netflix, Spotify), run before each release.
+- A manual checklist for sites that need a login or DRM (Netflix), run before each release.
 - A mechanism for fixing specific broken sites, building on Firefox's own site interventions.
 
 ### M3: v0.2, Glyph's own UI
