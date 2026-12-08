@@ -35,7 +35,7 @@ From [PLAN.md](PLAN.md).
 |---|---|
 | M0 S1: Linux x64 build on CI | Done |
 | M0 S1: Windows and macOS builds | Open |
-| M0 S2: DRM (Netflix, Spotify) | Open |
+| M0 S2: DRM (Netflix; Spotify dropped 2026-12-08) | Open |
 | M0 S3: updater recipe | Open |
 | M0 S4: LibreWolf audit | Open |
 | M1: v0.1, Firefox with Glyph's defaults | Open |

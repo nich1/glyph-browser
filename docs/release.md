@@ -206,8 +206,12 @@ are `signmar` and `mar` from this same run's Linux build, `certutil` and
   (spikes/updater.md, open question 10), and the channel files, which macOS
   packages differently: `update-settings.ini` and `channel-prefs.js` are not
   installed as files there (`browser/installer/package-manifest.in:167-171`
-  and `:276-283`), while #57's nightly switch works through the generator of `channel-prefs.js`,
-which the macOS build does not run (`browser/app/moz.build:37-43`). Until
+  and `:276-283`). macOS sets `app.update.channel`, locked, from the
+  `ChannelPrefs` framework (`modules/libpref/Preferences.cpp:6175-6194`);
+  `scripts/updater.sh` makes that framework return `nightly` for a nightly
+  build (`toolkit/mozapps/macos-frameworks/ChannelPrefs/ChannelPrefs.mm:9-18`),
+  and, with the updater on, `scripts/ci/make-mar.sh` fails a build whose
+  packaged channel is not its own. Until
   a macOS updater proof passes, the release still makes and signs the macOS
   MAR and attaches it, but the feed serves the macOS targets an empty
   `<updates></updates>`. macOS users install a new release from the `.dmg`.
@@ -335,7 +339,10 @@ workflow also feeds the `nightly` update channel:
    day.
 
 Asset names keep #49's pattern: `glyph-nightly-YYYYMMDD-<sha7>-win64-setup.exe`,
-and the same stem for the others.
+and the same stem for the others. `YYYYMMDD` is the UTC date of the commit
+built, not of the build or the publishing, so the build's MARs and
+`nightly.yml`'s installer get the same stem from
+`scripts/ci/make-mar.sh nightly-stem`.
 
 ## 3. What M5 needs from it
 

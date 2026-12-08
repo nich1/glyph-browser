@@ -164,10 +164,17 @@ uploads the result as `glyph-linux-x64-update`, `glyph-windows-x64-update` or
   build's MAR channel and update version, named as the release and the
   nightly name their assets: `glyph-<version>-<platform>.complete.mar` for a
   release (`glyph-0.1.1-161.0.1-win64.complete.mar`), and
-  `glyph-nightly-<YYYYMMDD>-<sha7>-<platform>.complete.mar` otherwise; and
+  `glyph-nightly-<YYYYMMDD>-<sha7>-<platform>.complete.mar` otherwise
+  (`YYYYMMDD` is the commit's UTC date, which `nightly.yml` also uses); and
   `update-version.txt`, the update version alone on one line. On Windows and
   Linux the script runs `scripts/release/feed.py` on the MAR, so a name or a
-  version the feed would refuse fails the build.
+  version the feed would refuse fails the build. With the gate on, it also
+  fails unless the package's own update channel (`channel-prefs.js`, or the
+  macOS `ChannelPrefs` framework) is the build's.
+
+Each job checks its `channel` and `glyph_version` inputs first
+(`make-mar.sh check-inputs`), so a release build without a usable version
+fails in its first minute.
 
 With the gate off there is no MAR: Firefox builds the `mar` tool only with
 the updater. The Linux job, with the gate on, also uploads
