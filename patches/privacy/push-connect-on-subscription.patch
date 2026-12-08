@@ -24,8 +24,10 @@ connects first, with the broadcast listeners, in _sendRequest, which every
 register and unregister passes; the service's other messages wait for a
 connection (reportDeliveryError, PushService.sys.mjs:1021; broadcast
 subscriptions, :1256-1265). From then on each startup connects as before,
-while a subscription exists. Once connected, the connection stays open until
-the browser quits, even after the last subscription is removed. If the
+while a subscription exists. Once connected, removing the last subscription
+does not close the connection; it closes when the browser quits or goes
+offline, and coming back online reconnects only if a subscription exists
+(the same check in _changeStateOfflineEvent). If the
 database cannot be read at startup, the service connects as upstream does,
 rather than shutting push down for the session (:114-121).
 
@@ -39,7 +41,7 @@ timermanager/UpdateTimerManager.sys.mjs:393-406), so a blocklist or CRLite
 change reaches the browser at the next poll instead of within minutes.
 ---
 diff --git a/dom/push/PushService.sys.mjs b/dom/push/PushService.sys.mjs
-index 3d99079..2a4b8ff 100644
+index 3d99079..0f7f7df 100644
 --- a/dom/push/PushService.sys.mjs
 +++ b/dom/push/PushService.sys.mjs
 @@ -259,6 +259,19 @@ export var PushService = {
@@ -62,7 +64,7 @@ index 3d99079..2a4b8ff 100644
      let broadcastListeners = await lazy.pushBroadcastService.getListeners();
  
      // In principle, a listener could be added to the
-@@ -271,9 +284,26 @@ export var PushService = {
+@@ -271,9 +284,31 @@ export var PushService = {
      // getListeners.
      this._setState(PUSH_SERVICE_RUNNING);
  
@@ -82,14 +84,19 @@ index 3d99079..2a4b8ff 100644
 +    if (!this._glyphDeferred || this._state != PUSH_SERVICE_RUNNING) {
 +      return;
 +    }
++    let listeners = await lazy.pushBroadcastService.getListeners();
++    // Checked again: another request may have connected while this waited.
++    if (!this._glyphDeferred || this._state != PUSH_SERVICE_RUNNING) {
++      return;
++    }
 +    this._glyphDeferred = false;
-+    this._service.connect(await lazy.pushBroadcastService.getListeners());
++    this._service.connect(listeners);
 +  },
 +
    _changeStateConnectionEnabledEvent(enabled) {
      lazy.console.debug("changeStateConnectionEnabledEvent()", enabled);
  
-@@ -1113,11 +1143,13 @@ export var PushService = {
+@@ -1113,11 +1148,13 @@ export var PushService = {
      // Ensure the backend is ready. `getByPageRecord` already checks this, but
      // we need to check again here in case the service was restarted in the
      // meantime.
@@ -104,7 +111,7 @@ index 3d99079..2a4b8ff 100644
            return this._service.unregister(...params);
        }
        return Promise.reject(new Error("Unknown request type: " + action));
-@@ -1254,7 +1286,7 @@ export var PushService = {
+@@ -1254,7 +1291,7 @@ export var PushService = {
     * subscription. Don't call this directly. Go through PushBroadcastService.
     */
    async subscribeBroadcast(broadcastId, version) {

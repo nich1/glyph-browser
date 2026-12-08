@@ -123,10 +123,10 @@ index 347c35e..2fe48b1 100644
          const forced = GMPPrefs.getBool(
            GMPPrefs.KEY_PLUGIN_FORCE_CHROMIUM_UPDATE,
 diff --git a/browser/actors/WebRTCParent.sys.mjs b/browser/actors/WebRTCParent.sys.mjs
-index 7ad0e33..72e4141 100644
+index 7ad0e33..ecb17ff 100644
 --- a/browser/actors/WebRTCParent.sys.mjs
 +++ b/browser/actors/WebRTCParent.sys.mjs
-@@ -19,6 +19,34 @@ XPCOMUtils.defineLazyServiceGetter(
+@@ -19,6 +19,39 @@ XPCOMUtils.defineLazyServiceGetter(
    Ci.nsIOSPermissionRequest
  );
  
@@ -136,19 +136,24 @@ index 7ad0e33..72e4141 100644
 +// connection a site starts turns them on and installs it now. From then on
 +// Firefox keeps it updated as it does by default. That connection was set up
 +// before the codec arrived, so it goes without H.264; later ones have it.
-+// A value the user set (on or off) is left alone. A private window's first
-+// connection does the same as any other: the codec is a browser-wide plugin
-+// that upstream installs at startup, and the pref records only that it is
-+// wanted, not which site asked.
++// This happens once per profile (glyph.openh264.requested): a user who turns
++// the updates off afterwards keeps them off. Firefox cannot tell a user's
++// false from Glyph's default false, as setting a pref to its default clears
++// the user value. OpenH264 turned off (Never Activate) is left alone too.
++// A private window's first connection does the same as any other: the codec
++// is a browser-wide plugin that upstream installs at startup, and the prefs
++// record only that it was wanted, not which site asked.
 +function glyphInstallOpenH264() {
 +  const autoupdate = "media.gmp-gmpopenh264.autoupdate";
++  const requested = "glyph.openh264.requested";
 +  if (
-+    Services.prefs.prefHasUserValue(autoupdate) ||
++    Services.prefs.getBoolPref(requested, false) ||
 +    Services.prefs.getBoolPref(autoupdate, true) ||
 +    !Services.prefs.getBoolPref("media.gmp-gmpopenh264.enabled", true)
 +  ) {
 +    return;
 +  }
++  Services.prefs.setBoolPref(requested, true);
 +  Services.prefs.setBoolPref(autoupdate, true);
 +  // As GMPProvider's checkForUpdates does: check now, not a day after the last.
 +  Services.prefs.clearUserPref("media.gmp-manager.lastCheck");
@@ -161,7 +166,7 @@ index 7ad0e33..72e4141 100644
  export class WebRTCParent extends JSWindowActorParent {
    didDestroy() {
      // Media stream tracks end on unload, so call stopRecording() on them early
-@@ -64,6 +92,7 @@ export class WebRTCParent extends JSWindowActorParent {
+@@ -64,6 +97,7 @@ export class WebRTCParent extends JSWindowActorParent {
          })().then(decision => {
            let message;
            if (decision) {
