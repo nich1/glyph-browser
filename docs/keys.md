@@ -28,7 +28,14 @@ Claude Code's own file tools on key files, and the commands `bw get`,
 or a recursive `grep` run through the shell can still read a file), so they
 are a backstop, not the guarantee.
 
-Fingerprints (SHA-256 of each certificate): not yet made.
+Fingerprints (SHA-256 of each certificate), made 2026-12-07:
+
+| Key | SHA-256 fingerprint |
+|---|---|
+| `glyph-mar-1` (signing) | `6B:FA:41:B5:59:50:28:1F:97:55:F6:C1:DE:6C:0A:0C:D9:E6:FA:39:72:8C:AF:2A:4F:5F:81:90:23:4F:DA:59` |
+| `glyph-mar-2` (recovery) | `D5:BC:DD:47:41:7D:E2:60:B7:6D:4B:11:0E:53:EF:D6:96:B2:7B:0E:D9:F4:AB:40:CD:00:A9:0D:62:BF:38:1F` |
+
+Check one with `openssl x509 -inform DER -in keys/update/release_primary.der -noout -fingerprint -sha256`.
 
 ## What CI gets
 
