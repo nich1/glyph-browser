@@ -18,13 +18,39 @@ on:
       - "**/*.md"
       - ".claude/**"
       - "LICENSE"
+  # By hand, for either update channel.
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "Update channel (docs/release.md, section 2): nightly, or release for a release build"
+        type: choice
+        options: [nightly, release]
+        default: nightly
+      glyph_version:
+        description: "Release channel only: Glyph's version, like 0.1.1-161.0.1 (docs/DECISIONS.md, Versions). It names the MAR."
+        type: string
+        default: ""
+  # The release workflow builds its tag through this (docs/release.md, section
+  # 1.2). The caller must grant `actions: write` too (below): a called
+  # workflow can't have more permissions than its caller gives it.
+  workflow_call:
+    inputs:
+      channel:
+        description: "Update channel: nightly or release"
+        type: string
+        default: nightly
+      glyph_version:
+        description: "Release channel only: Glyph's version, like 0.1.1-161.0.1. It names the MAR."
+        type: string
+        default: ""
 
 # A newer push to a pull request replaces its running build. Builds on main
 # always finish: each one is the downloadable build and seeds the caches, and
 # cancelling them meant a run of merges left main with no build at all.
+# A release build of main (called, or dispatched) has its own group, so main's
+# push builds never replace it while it waits.
 concurrency:
-  group: build-linux-${{ github.ref }}
+  group: build-linux-${{ github.ref }}-${{ inputs.channel || 'nightly' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -58,12 +84,20 @@ jobs:
       # Mach only stops the sccache server in Mozilla's automation. Keep it
       # running so the stats step after the build can read its counters.
       SCCACHE_IDLE_TIMEOUT: "0"
+      # The update channel scripts/apply.sh builds for (scripts/updater.sh):
+      # nightly for pushes and pull requests, release only when asked
+      # (docs/release.md, section 2). Inputs reach scripts only through env.
+      GLYPH_UPDATE_CHANNEL: ${{ inputs.channel || 'nightly' }}
+      GLYPH_VERSION: ${{ inputs.glyph_version }}
     steps:
       # No token left on disk: this job has actions: write, and later steps run
       # downloaded code (bootstrap toolchains, crates' build scripts).
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # Full history: with the updater on, scripts/updater.sh numbers the
+          # build by its commit count and refuses a shallow clone.
+          fetch-depth: 0
 
       - name: Free disk space
         run: |
@@ -188,11 +222,14 @@ jobs:
       # configure's test compiles always miss (about 60 even on a warm build),
       # so main saves whenever anything new compiled, but a pull request saves
       # only when it compiled a lot that main's cache lacks (more than 300
-      # misses). That keeps the number of full-size copies down.
+      # misses). That keeps the number of full-size copies down. A release
+      # build saves nothing: its tag's caches would serve no other run
+      # (docs/release.md, section 1.3).
       - name: Save compiler cache
         id: sccache-save
         if: >-
           always() && steps.sccache-stats.outputs.misses != '' &&
+          env.GLYPH_UPDATE_CHANNEL != 'release' &&
           (github.event_name == 'pull_request'
             && fromJSON(steps.sccache-stats.outputs.misses) > 300
             || github.event_name != 'pull_request'
@@ -221,9 +258,10 @@ jobs:
             done
 
       # Saved from main only: a pull request (a version bump, say) would
-      # otherwise leave its own 1.6 GB copy that nothing deletes.
+      # otherwise leave its own 1.6 GB copy that nothing deletes. Not from a
+      # release build either, as above.
       - name: Save Firefox toolchains
-        if: always() && github.event_name != 'pull_request' && steps.bootstrap.outcome == 'success' && steps.mozbuild-cache.outputs.cache-hit != 'true'
+        if: always() && github.event_name != 'pull_request' && env.GLYPH_UPDATE_CHANNEL != 'release' && steps.bootstrap.outcome == 'success' && steps.mozbuild-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           key: ${{ steps.mozbuild-cache.outputs.cache-primary-key }}
@@ -255,6 +293,11 @@ jobs:
       # prefs read back (tests/runtime/strict.md).
       - name: Strict mode runtime check
         run: python3 tests/runtime/strict_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
+      # The first-run choices module applies and clears the screens' input
+      # prefs in the built browser (tests/runtime/firstrun.md).
+      - name: First-run choices runtime check
+        run: python3 tests/runtime/firstrun_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back
@@ -311,6 +354,90 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      # The unsigned complete MAR of the tarball, stamped with this build's
+      # channel and update version, and the package's application.ini, which
+      # the feed reads (docs/release.md, sections 1.4 and 1.7). With the
+      # updater gate off there is no MAR, only application.ini
+      # (scripts/ci/make-mar.sh).
+      - name: Make the unsigned MAR
+        id: mar
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig
+          OBJDIR: firefox-src/obj-glyph
+        run: |
+          set -euo pipefail
+          pkg="$(scripts/ci/one-file.sh 'firefox-src/obj-glyph/dist/glyph-*.tar.*')"
+          out="$RUNNER_TEMP/update"
+          tar -xOf "$pkg" glyph/application.ini > "$RUNNER_TEMP/application.ini"
+          bash scripts/ci/make-mar.sh linux-x86_64 "$pkg" "$RUNNER_TEMP/application.ini" "$out"
+          ls -l "$out"
+          if [ -f "$out/update-version.txt" ]; then echo "made=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Upload the MAR and application.ini
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-linux-x64-update
+          path: ${{ runner.temp }}/update/
+          retention-days: 7
+          if-no-files-found: error
+
+      # What the release's signing job runs, from this same build
+      # (docs/release.md, section 1.4): signmar, the shared libraries it links
+      # from dist/bin, NSS's softoken and freebl, which NSS loads at run time
+      # rather than linking, and the host mar tool. Only with the updater on:
+      # Firefox builds neither tool without it (toolkit/toolkit.mozbuild:43-45).
+      # The tools then sign a copy of the MAR with a throwaway TEST key, from
+      # their own folder, as the signing job will run them.
+      - name: Collect the MAR tools and sign with them
+        if: steps.mar.outputs.made == 'true'
+        run: |
+          set -euo pipefail
+          obj=firefox-src/obj-glyph
+          bin="$(cd "$obj/dist/bin" && pwd)"
+          tools="$RUNNER_TEMP/mar-tools"
+          mkdir -p "$tools"
+          cp "$bin/signmar" "$obj/dist/host/bin/mar" "$tools/"
+          LD_LIBRARY_PATH="$bin" ldd "$bin/signmar" | awk -v bin="$bin/" 'index($3, bin) == 1 {print $3}' |
+            while read -r lib; do cp "$lib" "$tools/"; done
+          for lib in libsoftokn3.so libfreebl3.so libfreeblpriv3.so; do
+            if [ -f "$bin/$lib" ]; then cp "$bin/$lib" "$tools/"; fi
+          done
+          deps="$(LD_LIBRARY_PATH="$tools" ldd "$tools/signmar")"
+          echo "$deps"
+          if grep -q 'not found' <<<"$deps" || grep -qF "$bin/" <<<"$deps"; then
+            echo "signmar needs a library that is not in mar-tools" >&2
+            exit 1
+          fi
+          ls -l "$tools"
+
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3-tools > /dev/null
+          test="$RUNNER_TEMP/mar-tools-test"
+          mkdir -p "$test/nssdb"
+          certutil -N -d "$test/nssdb" --empty-password
+          openssl req -x509 -newkey rsa:4096 -nodes -days 1             -subj "/CN=Glyph TEST mar-tools check, not for release"             -keyout "$test/key.pem" -out "$test/cert.pem" 2> /dev/null
+          openssl pkcs12 -export -inkey "$test/key.pem" -in "$test/cert.pem" -name glyph-TEST             -passout pass:test -out "$test/key.p12"
+          pk12util -i "$test/key.p12" -d "$test/nssdb" -W test > /dev/null
+          rm "$test/key.pem" "$test/key.p12"
+          mar="$(scripts/ci/one-file.sh "$RUNNER_TEMP/update/*.complete.mar")"
+          cd "$test"
+          LD_LIBRARY_PATH="$tools" "$tools/signmar" -d nssdb -n glyph-TEST -s "$mar" signed.mar
+          LD_LIBRARY_PATH="$tools" "$tools/signmar" -d nssdb -n glyph-TEST -v signed.mar
+          info="$("$tools/mar" -T signed.mar)"
+          echo "$info" | sed -n 1,4p
+          grep -qx 'Signature block found with 1 signature' <<<"$info"
+          cd /
+          rm -rf "$test"
+
+      - name: Upload the MAR tools
+        if: steps.mar.outputs.made == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-linux-x64-mar-tools
+          path: ${{ runner.temp }}/mar-tools/
+          retention-days: 7
+          if-no-files-found: error
+
       # Websites keep a dark colour scheme under resistFingerprinting
       # (patches/fingerprinting/rfp-keep-color-scheme.patch), read in a page.
       - name: Colour scheme under resistFingerprinting
@@ -330,3 +457,9 @@ jobs:
           path: accent-linux/
           retention-days: 14
           if-no-files-found: ignore
+
+      # The new tab and home pages reach no feed on the network: no weather
+      # from Merino, no wallpaper downloads (settings/glyph.cfg). Every request
+      # goes to a local proxy that records and refuses it.
+      - name: New tab network
+        run: python3 tests/runtime/newtab_network_check.py --browser firefox-src/obj-glyph/dist/bin/glyph

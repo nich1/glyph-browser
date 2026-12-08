@@ -136,6 +136,28 @@ check_key() {
 }
 
 # settings/*.json parse as JSON.
+# docs/DEFAULTS.md's "Totals:" line matches settings/glyph.cfg and
+# settings/policies.json, so a pref change cannot leave the count stale (#73).
+check_defaults_totals() {
+  local name="docs/DEFAULTS.md totals match glyph.cfg and policies.json"
+  if [[ -z "$python" ]]; then skip "$name: no python"; return; fi
+  local out
+  if out="$("$python" - <<'PY' 2>&1
+import json, re, sys
+cfg = open("settings/glyph.cfg", encoding="utf-8").read().splitlines()
+lock = sum(1 for l in cfg if l.startswith("lockPref("))
+default = sum(1 for l in cfg if l.startswith("defaultPref("))
+pol = len(json.load(open("settings/policies.json", encoding="utf-8"))["policies"])
+want = (f"Totals: {lock + default} preferences ({lock} `lockPref`, "
+        f"{default} `defaultPref`) and {pol} top-level policies.")
+lines = [l for l in open("docs/DEFAULTS.md", encoding="utf-8").read().splitlines()
+         if l.startswith("Totals:")]
+if lines != [want]:
+    sys.exit(f"expected exactly one line: {want}\nfound: {lines}")
+PY
+  )"; then pass "$name"; else fail "$name" "$out"; fi
+}
+
 check_json() {
   local name="settings/*.json and extensions/*.json parse as JSON"
   shopt -s nullglob
@@ -484,6 +506,25 @@ check_feed() {
   run_selftest scripts/release/feed.py
 }
 
+# scripts/release/sign-mars.sh, which signs release MARs with the signing
+# key, still refuses each bad input, keeps the key and passphrase off command
+# lines and out of the trace, and keeps both secrets out of the environment
+# of every program it starts (its own /proc/self/environ still holds the
+# values it started with). It also checks the key files are 600 in a 700
+# folder, gone before signing, that core files are off, and that the folder
+# is shredded and deleted on every exit, TERM included. Its selftest uses
+# stand-ins for the NSS tools; updater-proof.yml runs the real ones.
+check_sign_mars() {
+  local name="scripts/release/sign-mars.sh selftest" out
+  if out="$(bash scripts/release/sign-mars.sh selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 # No script checks a whole string with .match( and a regex anchored ^...$,
 # which also accepts a trailing newline (#52, #66): it uses fullmatch. The
 # selftest first proves each form is still found.
@@ -568,6 +609,19 @@ check_allusers_readme() {
   fi
 }
 
+# The build jobs' MAR step (scripts/ci/make-mar.sh): both names, the gate off,
+# and each refusal, with a fake mach and mar.
+check_make_mar() {
+  local name="scripts/ci/make-mar.sh selftest" out
+  if out="$(bash scripts/ci/make-mar.sh selftest 2>&1)"; then
+    if [[ "$out" == SKIP* ]]; then skip "$name: ${out#SKIP: }"; else pass "$name"; fi
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 check_updater_gate() {
   local name="scripts/updater.sh selftest"
   if ! command -v openssl > /dev/null 2>&1; then
@@ -593,6 +647,7 @@ check_scripts
 check_version
 check_key
 check_json
+check_defaults_totals
 check_lf
 check_attribution
 check_map
@@ -605,10 +660,12 @@ check_winicon
 check_bench
 check_patch_issues
 check_feed
+check_sign_mars
 check_regex_guard
 check_unnumbered
 check_private_keys
 check_updater_gate
+check_make_mar
 check_allusers_readme
 
 if ((failures)); then

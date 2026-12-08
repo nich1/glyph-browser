@@ -28,7 +28,14 @@ Claude Code's own file tools on key files, and the commands `bw get`,
 or a recursive `grep` run through the shell can still read a file), so they
 are a backstop, not the guarantee.
 
-Fingerprints (SHA-256 of each certificate): not yet made.
+Fingerprints (SHA-256 of each certificate), made 2026-12-07:
+
+| Key | SHA-256 fingerprint |
+|---|---|
+| `glyph-mar-1` (signing) | `6B:FA:41:B5:59:50:28:1F:97:55:F6:C1:DE:6C:0A:0C:D9:E6:FA:39:72:8C:AF:2A:4F:5F:81:90:23:4F:DA:59` |
+| `glyph-mar-2` (recovery) | `D5:BC:DD:47:41:7D:E2:60:B7:6D:4B:11:0E:53:EF:D6:96:B2:7B:0E:D9:F4:AB:40:CD:00:A9:0D:62:BF:38:1F` |
+
+Check one with `openssl x509 -inform DER -in keys/update/release_primary.der -noout -fingerprint -sha256`.
 
 ## What CI gets
 
@@ -52,6 +59,12 @@ rm -f glyph-mar-1.p12 p12.pass
 signmar -d nssdb -n glyph-mar-1 -s unsigned.mar signed.mar
 signmar -d nssdb -n glyph-mar-1 -v signed.mar
 ```
+
+`scripts/release/sign-mars.sh` does exactly this, in a private temporary
+folder it deletes on every exit, and verifies each signature against
+`keys/update/release_primary.der` rather than the key's own copy. It refuses
+a MAR that already has a signature. The updater proof
+(`.github/workflows/updater-proof.yml`) runs it with a TEST key.
 
 Only that job reads the secrets. The updater workflows may move them into a
 `release` environment that needs the owner's approval

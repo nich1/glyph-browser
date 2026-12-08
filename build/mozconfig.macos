@@ -12,3 +12,11 @@ ac_add_options --target=aarch64-apple-darwin
 # Code signing is deferred (docs/DECISIONS.md). The bootstrapped lld ad-hoc
 # signs each binary it links, which is all macOS needs to run the build on the
 # machine that made it. No signing identity or entitlements are configured.
+
+# With the updater on (build/mozconfig), Firefox would also build the update
+# agent on macOS: its default is on when background tasks and the updater
+# are, and configure offers the option only for Windows and macOS targets
+# (build/moz.configure/update-programs.configure:221-231). It is a background
+# task that starts Nimbus (docs/spikes/updater.md, 1.7). Off either way, as in
+# build/mozconfig.win64.
+ac_add_options --disable-update-agent

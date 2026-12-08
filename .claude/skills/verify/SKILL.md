@@ -115,6 +115,11 @@ zizmor) catch some of these; the rest only you can check.
   could make it false (a second check, a platform-specific path, a separate
   permission) and name what you searched. Otherwise write what you checked,
   not an absolute (#51, #54).
+- **A pref is a record on disk.** A value Glyph keeps in a pref, even
+  briefly, is saved to the profile's `prefs.js`: Firefox queues a save 500 ms
+  after any pref change (`modules/libpref/Preferences.cpp:4055-4067`). Never
+  write that such a value is "not stored" or "never recorded"; say where it
+  is written and until when it is cleared (#67, #77).
 - **"Everywhere" means every spelling.** When a change replaces a name or a
   value everywhere, search for the old one case-insensitively and in each
   form it takes (`#ff9565`, `#FF9565`, `rgb(255, 149, 101)`, a token name),
@@ -164,6 +169,16 @@ zizmor) catch some of these; the rest only you can check.
 - **A line citation points at the line that does it.** Open each `file:line`
   you cite and check it is the line doing what your sentence says: the read,
   not the constant's definition; the call, not the import (#20, #50).
+- **Every guard in a script is shown to matter.** For a script with a
+  selftest, delete or weaken each line that refuses, checks or cleans up, one
+  at a time, and run the selftest after each. List in the pull request every
+  line whose removal the selftest did not catch, with why it is untested;
+  "the selftest passes" alone is not evidence (#66, #71, #76, #79).
+- **A changed value is checked at every reader.** When a change alters what a
+  value looks like or means (a version's form, a channel, a pref's type),
+  search for every place that reads it, in Glyph and in Firefox, on every
+  platform, and say in the pull request what each reader does with the new
+  form (#68, #79).
 - **A test fails on stock Firefox.** A check that cannot fail proves nothing:
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test

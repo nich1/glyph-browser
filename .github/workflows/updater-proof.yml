@@ -1,7 +1,9 @@
 # The updater proof. Glyph's own update certificates don't exist yet, so every
 # other build keeps the updater off (keys/update/README.md). This job opens
 # the gate with throwaway TEST keys made on the runner, builds Linux x64 with
-# the updater, then makes complete MARs, signs them and applies each with the
+# the updater, then makes complete MARs, signs them (the primary-key ones
+# through the release's scripts/release/sign-mars.sh, with the TEST key in the
+# variables the release's signing job gets) and applies each with the
 # built updater (scripts/ci/updater-proof.sh): good and recovery-key MARs
 # install, unsigned, wrong-key, wrong-channel, downgrade and Mozilla MARs are
 # refused, and so are replays: a MAR of this build's own update version or an
@@ -25,6 +27,7 @@ on:
       - "scripts/apply.sh"
       - "scripts/updater.sh"
       - "scripts/ci/updater-proof.sh"
+      - "scripts/release/sign-mars.sh"
       - "scripts/ci/check-updater-config.py"
       - "tests/runtime/update_check.py"
       - "tests/compat/run.py"
