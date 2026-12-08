@@ -2,6 +2,7 @@
 """Download the extensions Glyph bundles and verify them against their pins.
 
     scripts/fetch-extensions.py [--dest DIR] [--check | --ids]
+    scripts/fetch-extensions.py selftest
 
 Reads extensions/extensions.json. For each entry, makes sure DIR/<id>.xpi
 (default downloads/extensions/) exists with exactly the pinned size and
@@ -19,6 +20,7 @@ source, so the build needs no separate step. Exits 1 on any failure.
 import argparse
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -44,11 +46,11 @@ def die(msg):
     sys.exit(1)
 
 
-def load_manifest():
+def load_manifest(manifest=MANIFEST):
     try:
-        data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        data = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        die(f"cannot read {MANIFEST.relative_to(ROOT)}: {e}")
+        die(f"cannot read {manifest.name}: {e}")
     entries = data.get("extensions")
     if not isinstance(entries, list) or not entries:
         die("extensions/extensions.json needs a non-empty \"extensions\" list")
@@ -67,7 +69,51 @@ def load_manifest():
             isinstance(u, str) and u.startswith("https://") for u in urls
         ):
             die(f"{where}: \"urls\" must be a non-empty list of https:// URLs")
+    # Each ID names a file, distribution/extensions/<id>.xpi: a repeated ID
+    # would stop scripts/apply.sh half-way, so refuse it before anything is
+    # fetched or installed (#86). Compared without case, because two IDs
+    # differing only in case are one file on Windows and macOS.
+    seen = set()
+    for e in entries:
+        if e["id"].lower() in seen:
+            die(f"extensions/extensions.json lists the add-on ID {e['id']!r} more than once")
+        seen.add(e["id"].lower())
     return entries
+
+
+def selftest():
+    """load_manifest accepts distinct IDs and refuses a repeated one."""
+    import tempfile
+    entry = {"version": "1", "sha256": "0" * 64, "size": 1, "urls": ["https://example.invalid/a.xpi"]}
+    cases = [
+        ("distinct IDs", ["a@glyph", "b@glyph"], None),
+        ("a repeated ID", ["a@glyph", "b@glyph", "a@glyph"], "'a@glyph' more than once"),
+        ("IDs differing only in case", ["a@glyph", "A@Glyph"], "'A@Glyph' more than once"),
+    ]
+    problems = []
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest = Path(tmp) / "extensions.json"
+        for label, ids, want in cases:
+            manifest.write_text(json.dumps({"extensions": [dict(entry, id=i) for i in ids]}))
+            err = io.StringIO()
+            real, sys.stderr = sys.stderr, err
+            try:
+                load_manifest(manifest)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+            finally:
+                sys.stderr = real
+            if want is None and code != 0:
+                problems.append(f"selftest: {label}: refused: {err.getvalue().strip()}")
+            elif want is not None and (code != 1 or want not in err.getvalue()):
+                problems.append(f"selftest: {label}: want exit 1 and {want!r}, got exit {code}: "
+                                f"{err.getvalue().strip()}")
+    for p in problems:
+        print(p)
+    if not problems:
+        print(f"selftest: all {len(cases)} cases behave")
+    return 1 if problems else 0
 
 
 def digest(path):
@@ -129,6 +175,8 @@ def fetch(entry, dest_dir):
 
 
 def main():
+    if sys.argv[1:] == ["selftest"]:
+        return selftest()
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--dest", default=str(ROOT / "downloads" / "extensions"),
                         help="directory for the verified .xpi files (default: downloads/extensions)")

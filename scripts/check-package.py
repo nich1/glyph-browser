@@ -1,6 +1,8 @@
+#!/usr/bin/env python3
 """Check that a packaged Glyph build carries Glyph's branding, settings and patches, and that they work.
 
     scripts/check-package.py PACKAGE [--run] [--binary NAME]
+    scripts/check-package.py selftest
 
 PACKAGE is the archive `./mach package` makes on Linux (glyph-*.tar.xz) or an
 unpacked installation directory (the glyph/ folder of glyph-*.win64.zip, or an
@@ -13,7 +15,8 @@ This file is the core: it reads the package, starts the browser and talks to
 it, and checks what it needs to do that. The checks for each feature are in
 scripts/checks/, one module per feature, run in byte-wise order of file name;
 each module's docstring lists its checks. A new feature adds a module; it
-does not edit this file.
+does not edit this file. The run fails if a module in REQUIRED_CHECKS is
+missing (`selftest` proves it).
 
 Without --run, checks that application.ini names the vendor Glyph and the
 application Glyph (these decide the profile folder) with remoting name glyph,
@@ -139,10 +142,32 @@ def read_omni(pkg, rel):
             return None
 
 
-def load_checks():
-    """(name, module) for each scripts/checks/*.py, in byte-wise order of file name."""
+# The modules every run needs. Without them a package with none of Glyph's
+# settings, and with pingsender, would pass: a copy of this file run on its
+# own, or a checkout missing a module, must fail instead (#86). A new module
+# is loaded without being listed here; list it to make it required.
+REQUIRED_CHECKS = ("10-settings", "20-branding", "30-extensions", "40-telemetry")
+
+
+class ChecksMissing(Exception):
+    pass
+
+
+def load_checks(checks_dir=None):
+    """(name, module) for each scripts/checks/*.py, in byte-wise order of file name.
+
+    Raises ChecksMissing if the folder is missing or lacks a required module."""
+    checks_dir = Path(checks_dir or CHECKS)
+    if not checks_dir.is_dir():
+        raise ChecksMissing(f"{checks_dir} is not a folder: check-package.py runs the checks in "
+                            "scripts/checks/, so run it from a Glyph checkout")
+    paths = sorted(checks_dir.glob("*.py"), key=lambda p: p.name.encode())
+    missing = [n for n in REQUIRED_CHECKS if n not in {p.stem for p in paths}]
+    if missing:
+        raise ChecksMissing(f"{checks_dir} lacks the check module(s) "
+                            + ", ".join(f"{n}.py" for n in missing))
     checks = []
-    for path in sorted(CHECKS.glob("*.py"), key=lambda p: p.name.encode()):
+    for path in paths:
         name = path.stem
         spec = importlib.util.spec_from_file_location(
             "glyph_check_" + re.sub(r"\W", "_", name), path)
@@ -248,7 +273,7 @@ LOCKPREF = re.compile(
 )
 
 
-def run_check(pkg_path, binary):
+def run_check(pkg_path, binary, checks):
     work = Path(tempfile.mkdtemp(prefix="glyph-check-"))
     proc = None
     try:
@@ -313,7 +338,6 @@ def run_check(pkg_path, binary):
         # then each module checks its part, and then talks to the browser
         # itself if it needs to.
         core = sys.modules[__name__]
-        checks = load_checks()
         args = {name: m.read_back_args(core) for name, m in checks if hasattr(m, "read_back_args")}
         got = client.send(
             "WebDriver:ExecuteScript",
@@ -478,7 +502,56 @@ def profile_location_windows(pkg_path, binary):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def selftest():
+    """Every way the check modules can go missing fails a run, which would
+    otherwise pass a package with pingsender and none of Glyph's settings; the
+    full set runs them. Each case copies this file into a scratch checkout."""
+    problems = []
+    cases = 0
+    tmp = Path(tempfile.mkdtemp(prefix="glyph-check-package-selftest-"))
+    try:
+        pkg = tmp / "pkg"
+        pkg.mkdir()
+        (pkg / "application.ini").write_text("[App]\nVendor=Glyph\nName=Glyph\nRemotingName=glyph\n")
+        (pkg / "glyph").write_bytes(b"")
+        (pkg / "pingsender").write_bytes(b"")
+
+        def case(label, modules, want):
+            nonlocal cases
+            cases += 1
+            repo = tmp / f"case{cases}"
+            (repo / "scripts").mkdir(parents=True)
+            shutil.copy(Path(__file__), repo / "scripts" / "check-package.py")
+            if modules is not None:
+                (repo / "scripts" / "checks").mkdir()
+                for name in modules:
+                    shutil.copy(CHECKS / f"{name}.py", repo / "scripts" / "checks")
+            r = subprocess.run([sys.executable, "-I", str(repo / "scripts" / "check-package.py"), str(pkg)],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if r.returncode != 1 or want not in r.stdout:
+                problems.append(f"selftest: {label}: want exit 1 and '{want}', got exit {r.returncode}:\n"
+                                + r.stdout[-1500:])
+
+        case("no scripts/checks/", None, "is not a folder")
+        case("empty scripts/checks/", [], "lacks the check module(s) "
+             + ", ".join(f"{n}.py" for n in REQUIRED_CHECKS))
+        for gone in REQUIRED_CHECKS:
+            case(f"no {gone}.py", [n for n in REQUIRED_CHECKS if n != gone], f"lacks the check module(s) {gone}.py")
+        case("every module", list(REQUIRED_CHECKS), "FAIL  pingsender is in the package")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return cases, problems
+
+
 def main():
+    if sys.argv[1:] == ["selftest"]:
+        cases, problems = selftest()
+        for p in problems:
+            print(p)
+        if not problems:
+            print(f"selftest: all {cases} cases behave")
+        return 1 if problems else 0
+
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("package", help="glyph-*.tar.xz from ./mach package, or an installation directory")
     parser.add_argument("--run", action="store_true", help="also start the browser and read the settings back")
@@ -486,18 +559,23 @@ def main():
                         help="executable name in the package, without .exe (default: glyph)")
     args = parser.parse_args()
 
+    try:
+        checks = load_checks()
+    except ChecksMissing as e:
+        print(f"check-package FAILED: {e}")
+        return 1
     pkg = Package(args.package)
     check_branding(pkg)
     check_executable(pkg, args.binary)
     core = sys.modules[__name__]
-    for _, m in load_checks():
+    for _, m in checks:
         if hasattr(m, "static_checks"):
             m.static_checks(pkg, core)
     if args.run:
         # The first start goes first: on Windows it needs an account where
         # Glyph has never run (see profile_location_windows).
         check_profile_location(args.package, args.binary)
-        run_check(args.package, args.binary)
+        run_check(args.package, args.binary, checks)
 
     if failures:
         print(f"check-package FAILED: {len(failures)} check(s) failed")

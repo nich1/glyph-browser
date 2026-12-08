@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Stage of scripts/apply.sh (its header has the stage contract): the bundled
 # extensions.
 #

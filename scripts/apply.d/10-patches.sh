@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Stage of scripts/apply.sh (its header has the stage contract): the patches.
 #
 # Applies every patches/**/*.patch, in byte-wise sorted order of its path (so

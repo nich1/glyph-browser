@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Stage of scripts/apply.sh (its header has the stage contract): the settings.
 #
 # Installs settings/glyph.cfg and settings/policies.json, each only if it
