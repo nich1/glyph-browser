@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 76 preferences (28 `lockPref`, 48 `defaultPref`) and 12 top-level policies.
+Totals: 80 preferences (28 `lockPref`, 52 `defaultPref`) and 12 top-level policies.
 
 ## Summary by decision
 

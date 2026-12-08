@@ -136,6 +136,28 @@ check_key() {
 }
 
 # settings/*.json parse as JSON.
+# docs/DEFAULTS.md's "Totals:" line matches settings/glyph.cfg and
+# settings/policies.json, so a pref change cannot leave the count stale (#73).
+check_defaults_totals() {
+  local name="docs/DEFAULTS.md totals match glyph.cfg and policies.json"
+  if [[ -z "$python" ]]; then skip "$name: no python"; return; fi
+  local out
+  if out="$("$python" - <<'PY' 2>&1
+import json, re, sys
+cfg = open("settings/glyph.cfg", encoding="utf-8").read().splitlines()
+lock = sum(1 for l in cfg if l.startswith("lockPref("))
+default = sum(1 for l in cfg if l.startswith("defaultPref("))
+pol = len(json.load(open("settings/policies.json", encoding="utf-8"))["policies"])
+want = (f"Totals: {lock + default} preferences ({lock} `lockPref`, "
+        f"{default} `defaultPref`) and {pol} top-level policies.")
+lines = [l for l in open("docs/DEFAULTS.md", encoding="utf-8").read().splitlines()
+         if l.startswith("Totals:")]
+if lines != [want]:
+    sys.exit(f"expected exactly one line: {want}\nfound: {lines}")
+PY
+  )"; then pass "$name"; else fail "$name" "$out"; fi
+}
+
 check_json() {
   local name="settings/*.json and extensions/*.json parse as JSON"
   shopt -s nullglob
@@ -593,6 +615,7 @@ check_scripts
 check_version
 check_key
 check_json
+check_defaults_totals
 check_lf
 check_attribution
 check_map
