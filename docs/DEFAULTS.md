@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 76 preferences (28 `lockPref`, 48 `defaultPref`) and 12 top-level policies.
+Totals: 80 preferences (28 `lockPref`, 52 `defaultPref`) and 12 top-level policies.
 
 ## Summary by decision
 
@@ -36,6 +36,7 @@ Totals: 76 preferences (28 `lockPref`, 48 `defaultPref`) and 12 top-level polici
 | Background connections | Only when needed: OpenH264, push | Needs a patch | [Needs a patch](#needs-a-patch-or-later-track) |
 | Background connections | Location: OS services, after permission | Preference | [Location](#background-connections-location) |
 | Background connections | Off: link prefetch and speculative connections | Preferences | [Prefetch](#background-connections-off-prefetch-and-speculative-connections) |
+| Background connections | No new tab feed on the network: weather and wallpapers off, the rest checked | Preferences | [New tab page](#background-connections-new-tab-page) |
 | Background connections | Removed: telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, system add-on updates, the uninstall survey | Preferences, policies and patches | [Removed](#background-connections-removed) |
 | Usability | DRM: asks on the first site | Preference (Firefox's own prompt) | [DRM](#usability-drm) |
 | Usability | Extensions: anything from addons.mozilla.org | Policy and preferences | [Extensions](#usability-extensions) |
@@ -318,6 +319,39 @@ The OS providers stay at upstream defaults: `geo.provider.ms-windows-location` (
 There is no `network.predictor.*` switch to set in 161: the only remaining predictor pref, `network.predictor.enable-hover-on-ssl`, is already false (`StaticPrefList.yaml:15585`). The `NetworkPrediction` policy is not used because it locks the DNS prefetch prefs (`Policies.sys.mjs:2585`), and "off" is a default, not a removal.
 
 Not fully off: the search bar and the new-tab search box call `speculativeConnect` without a pref gate (`browser/components/search/content/searchbar.js:618`, `browser/actors/ContentSearchParent.sys.mjs:504`). With `speculative-parallel-limit` at 0 no socket opens, but when ECH is on an HTTPS-record DNS query is still sent to the resolver first (`netwerk/protocol/http/nsHttpConnectionMgr.cpp:3853-3858`). Removing that needs a patch.
+
+## Background connections: New tab page
+
+`docs/DECISIONS.md` allows no connection from the new tab page, so no new tab feed reaches the network. Two did in a fresh profile, and are off:
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.newtabpage.activity-stream.feeds.weatherfeed` | `defaultPref` false | true | `browser/extensions/newtab/lib/ActivityStream.sys.mjs:2753-2757` (the pref is `feeds.` and the name, `:2862-2865`); read at `lib/Store.sys.mjs:134` |
+| `browser.newtabpage.activity-stream.system.showWeather` | `defaultPref` false | true where the region and the locale are on `discoverystream.region-weather-config` and `locale-weather-config` (the US and en-US among them) | `ActivityStream.sys.mjs:836-841`, `:371-376`; `browser/app/profile/firefox.js:2027`, `:2030` |
+| `browser.newtabpage.activity-stream.widgets.system.weather.enabled` | `defaultPref` false | as `system.showWeather` | `ActivityStream.sys.mjs:1730-1734` |
+| `browser.newtabpage.activity-stream.newtabWallpapers.enabled` | `defaultPref` false | true | `browser/app/profile/firefox.js:2071`; read at `lib/Wallpapers/WallpaperFeed.sys.mjs:168` |
+
+**Weather.** With the new tab's Nova layout (`browser.newtabpage.activity-stream.nova.enabled`, `firefox.js:2262`) the weather widget is on when `widgets.weather.enabled` and a system pref are both true (`lib/WeatherFeed.sys.mjs:74-86`). When it is, the weather feed asks Mozilla's Merino service for a forecast as the browser starts (`WeatherFeed.sys.mjs:253-257`, `:398-405`; `browser.urlbar.merino.weather.reportEndpointURL`, `https://merino.services.mozilla.com/api/v1/suggest`, `firefox.js:767`). With no location chosen, it first asks Merino where the computer is: Merino looks up its IP address (`browser/components/urlbar/private/GeolocationUtils.sys.mjs:32-33`, `:84-88`, called at `WeatherFeed.sys.mjs:365`). Neither uses Firefox's geolocation service. A Glyph build of 161.0.1 did both in a US profile (`tests/runtime/newtab_network_check.py`).
+
+With `feeds.weatherfeed` off, Activity Stream never starts the feed (`Store.sys.mjs:132-137`), so nothing is fetched and no location is looked up. The two system prefs hide the widget (`browser/extensions/newtab/common/WidgetsRegistry.mjs:761-768`, read by `content-src/components/Base/Base.jsx:1005`) and its toggles: in the new tab's widget panel (`WidgetsRegistry.mjs:706-712`) and, when the widgets section is hidden, in Settings > Home (`lib/AboutPreferences.sys.mjs:288-310`). Firefox computes the system prefs from the region at startup, but keeps a default autoconfig has set (`ActivityStream.sys.mjs:3131-3137`; `lib/ActivityStreamPrefs.sys.mjs:82-86`). None is locked, as weather is not on the Removed list: a user who sets all three back to true in `about:config` gets the forecast, and the connections, back. The `FirefoxHome` policy's `Weather` key would lock `showWeather` and `widgets.weather.enabled` (`browser/components/enterprisepolicies/Policies.sys.mjs:2037-2050`); it is not used.
+
+**Wallpapers.** The new tab page loaded four wallpaper images from Remote Settings' attachments (`firefox-settings-attachments.cdn.mozilla.net/main-workspace/newtab-wallpapers-v2/`) as it opened, with no wallpaper chosen. That host is on the Keep list for CRLite and blocklists, not for wallpapers. With `newtabWallpapers.enabled` off the wallpaper feed does not start its Remote Settings client (`WallpaperFeed.sys.mjs:167-217`) and the page draws no wallpaper picker (`Base.jsx:272-305`). This also takes away the picker's own colours and uploaded images, which are local. Settings > Home still shows its "Choose wallpaper" link, which opens the new tab's customize panel (`AboutPreferences.sys.mjs:466-474`).
+
+**The rest, at Glyph's defaults, in a fresh US profile** (values read from the running browser):
+
+| Feed or widget | Network | Glyph |
+|---|---|---|
+| Stories (Pocket), sponsored stories and shortcuts, ads | Merino, `ads.mozilla.org` | Off: `FirefoxHome` policy (`Stories`, `SponsoredStories`, `SponsoredTopSites`), `browser.topsites.contile.enabled` locked; `unifiedAds.adsFeed.enabled` false (`ActivityStream.sys.mjs:782`) |
+| Topic selection, inferred personalization | Merino | Off upstream: `discoverystream.topicSelection.enabled` computes to false, its region list being empty (`:2352-2357`, `:446-451`; `firefox.js:2171`), `discoverystream.sections.personalization.inferred.enabled` false (`:1274`) |
+| Picture of the day widget | Merino (`widgets.pictureOfTheDay.endpoint`, `:912`), then the image | Not on (`widgets.pictureOfTheDay.enabled` false, `:1936`), but offered in the widget panel (`widgets.system.pictureOfTheDay.enabled` true, `:2007`) |
+| Crossword widget, a framed widget | Merino (`widgets.framed.endpoint.prod`, `:2184`), then a page from `*.mozgcp.net` or `*.mozilla.com` (`:2200-2205`) | Not on (`widgets.crossword.enabled` false, `:1833`), but offered for en-US, en-GB and en-CA (`widgets.system.crossword.enabled`, `:1951`; `firefox.js:2064`) |
+| Lists, focus timer, clocks widgets | None: kept in the profile | Not on, offered |
+| Stocks, travel, horoscopes, solitaire, Wrexham AFC, recent searches widgets | Merino or a framed page | Not offered (system prefs false) |
+| Trending searches | The default engine's trending address | None: `browser.urlbar.trending.featureGate` is on (`firefox.js:533`), but DuckDuckGo has no trending address in Firefox's search configuration (`services/settings/dumps/main/search-config-v2.json`, `search-config-v3.json`) |
+
+Remote Settings also syncs the new tab's own collections with the blocklists (`newtab-section-layouts`, `newtab-sections-ordering`, `newtab-frecency-boosted-sponsor`, `tippytop`, `top-sites`, `sites-classification`), and Firefox looks up the profile's region at `location.services.mozilla.com` (`browser.region.network.url`, `modules/libpref/init/all.js:3087`), which gates the weather widget among other things. Neither is a new tab feed, and neither is decided yet.
+
+`tests/runtime/newtab_network_check.py` opens about:newtab and about:home in a fresh profile, sends every request to a local proxy that records and refuses it, and fails on a request to Merino or another new tab service, on any request from the two pages, or on a host outside the Keep list. CI runs it after the Linux build and in the Windows runtime test.
 
 ## Background connections: Removed
 

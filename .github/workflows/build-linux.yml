@@ -315,3 +315,9 @@ jobs:
           path: accent-linux/
           retention-days: 14
           if-no-files-found: ignore
+
+      # The new tab and home pages reach no feed on the network: no weather
+      # from Merino, no wallpaper downloads (settings/glyph.cfg). Every request
+      # goes to a local proxy that records and refuses it.
+      - name: New tab network
+        run: python3 tests/runtime/newtab_network_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
