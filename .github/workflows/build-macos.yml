@@ -85,6 +85,11 @@ jobs:
           # build by its commit count and refuses a shallow clone.
           fetch-depth: 0
 
+      # A release build without a usable glyph_version fails here, not after
+      # the build (scripts/ci/make-mar.sh check-inputs).
+      - name: Check the channel and version inputs
+        run: bash scripts/ci/make-mar.sh check-inputs
+
       - name: Runner resources
         run: |
           sw_vers
