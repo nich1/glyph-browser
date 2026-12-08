@@ -1,37 +1,61 @@
-Add GlyphStrict, the module behind Glyph's Strict mode (no UI yet).
+Add GlyphStrict, the module behind Glyph's Strict mode.
 
 Strict mode is Firefox's Strict tracking protection category plus
 resistFingerprinting (docs/strict-switch.md, section 2.2, in Glyph's
 repository). The blocking half is Firefox's: ContentBlockingPrefs applies
 the strict feature list when browser.contentblocking.category changes to
-"strict", and clears the user value of every pref it governs when it changes
-to "standard" (browser/components/protections/ContentBlockingPrefs.sys.mjs:
-observer at :510, setPrefsToCategory at :436-478, clearUserPref at :450).
-It does nothing without a user value for the category (:413-418), so the
-module writes "standard" rather than clearing it, as Firefox itself does
-(:392).
+"strict" (browser/components/protections/ContentBlockingPrefs.sys.mjs:
+observer at :510, setPrefsToCategory at :436-478). It does nothing without a
+user value for the category (:413-418).
 
-resistFingerprinting is outside that machinery, so GlyphStrict.sys.mjs:
+Turning Strict off undoes only what Strict set (Glyph's decision of
+2026-12-07). GlyphStrict.sys.mjs:
 
-- enable(): category "strict", then privacy.resistFingerprinting = true
-  (modules/libpref/init/StaticPrefList.yaml:18654, default false);
-- disable(): clears privacy.resistFingerprinting, and sets the category to
-  "standard" only if it is still "strict";
-- enabled: derived, never stored: category "strict" and resistFingerprinting
-  on;
+- enable(): records in glyph.strict.saved the user value of the category,
+  of each pref Firefox's strict category governs (CATEGORY_PREFS.strict,
+  :279-304) and of the three resistFingerprinting prefs below, then writes
+  category "strict" and privacy.resistFingerprinting = true
+  (modules/libpref/init/StaticPrefList.yaml:18654, default false), keeping
+  for each changed pref the value before and the value Strict gave it;
+- disable(): gives each tracking protection pref that still has the value
+  Strict gave it its earlier user value, the category included, so Custom
+  then Strict on and off gives Custom back; a pref the user changed while
+  on keeps the user's value. ContentBlockingPrefs.switchingCategory is set
+  meanwhile, as Firefox does for its own switches, so matchCBCategory
+  (:384-387) and updateCBCategory (:413-418) do not re-derive or re-apply a
+  category for each write. The resistFingerprinting prefs get their earlier
+  values back, and the record is dropped;
+- enabled: the record exists, the category is "strict" and
+  resistFingerprinting is on. When the last two stop holding while the
+  record exists (another level picked in Settings, resistFingerprinting
+  cleared, or a change while the browser was closed), Strict turns off as
+  above, at once or at browser-first-window-ready. If the category is no
+  longer the one Strict wrote, the level is the user's and only the
+  resistFingerprinting prefs are put back;
+- with no record the module writes nothing, so prefs the user sets by hand
+  while Strict is off stay;
 - while Strict is on, sets privacy.resistFingerprinting.letterboxing (read
   live by toolkit/components/resistfingerprinting/RFPHelper.sys.mjs:57,
-  :135, :295) only if glyph.strict.letterboxing is true (off by default,
-  Glyph's decision), and copies glyph.strict.exemptedDomains into
+  :135, :295) if glyph.strict.letterboxing is true (off by default, Glyph's
+  decision), and copies glyph.strict.exemptedDomains into
   privacy.resistFingerprinting.exemptedDomains after Firefox's default entry
   (modules/libpref/init/all.js:792; read live by
   nsRFPService::GetExemptedDomainsLowercase,
   toolkit/components/resistfingerprinting/nsRFPService.cpp:3181-3207);
-- otherwise clears both, and clears resistFingerprinting whenever the
-  category is not "strict": picking another level in Settings turns Strict
-  off as a whole;
-- does the same at browser-first-window-ready, so a profile is consistent
-  whatever order the category's consumers start in.
+- available: false while the category or resistFingerprinting is locked, and
+  enable() then does nothing and returns false. Libpref stores a user value
+  on a locked pref without reading it or notifying observers
+  (modules/libpref/Preferences.cpp:928-958, :1290), so Strict would be half
+  on without a word. canTurnOff: false only while resistFingerprinting is
+  locked. Putting values back also writes the user value kept behind a lock.
+  A locked pref reads its default (Preferences.cpp:1290-1295) and libpref
+  has no call that reads the user value behind it, so readUser() unlocks the
+  pref, reads it and locks it again (Lock and Unlock notify observers,
+  Preferences.cpp:6471-6499). These reads, and every write the module makes
+  to tracking protection prefs, run with ContentBlockingPrefs.
+  switchingCategory and the module's own reconciling flag set, so neither
+  reacts. A policy locking the category to "standard" while Strict is on
+  thus still gets Strict's hidden "strict" removed.
 
 glyph.strict.* are Glyph's own prefs; the module's fallbacks are their
 defaults.
@@ -50,10 +74,10 @@ index 010e84a..a96b576 100644
  category browser-first-window-ready moz-src:///browser/components/customizableui/SearchWidgetTracker.sys.mjs SearchWidgetTracker.init
 diff --git a/browser/components/protections/GlyphStrict.sys.mjs b/browser/components/protections/GlyphStrict.sys.mjs
 new file mode 100644
-index 0000000..63d3629
+index 0000000..c6f44a8
 --- /dev/null
 +++ b/browser/components/protections/GlyphStrict.sys.mjs
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,409 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -64,27 +88,29 @@ index 0000000..63d3629
 + *
 + * The blocking half is Firefox's own: writing "strict" to
 + * browser.contentblocking.category makes ContentBlockingPrefs apply the
-+ * strict feature list, and writing "standard" makes it clear the user value
-+ * of every pref it governs. This module adds what that machinery leaves out:
++ * strict feature list. This module adds what that machinery leaves out:
 + * privacy.resistFingerprinting, letterboxing (opt in, glyph.strict.letterboxing)
 + * and Glyph's per-site exceptions (glyph.strict.exemptedDomains), which are
 + * copied into privacy.resistFingerprinting.exemptedDomains only while Strict
 + * is on.
 + *
-+ * State is derived, never stored: Strict is on when the category is "strict"
-+ * and privacy.resistFingerprinting is true. The module owns three Firefox
-+ * prefs (resistFingerprinting, its letterboxing pref and its exemptedDomains
-+ * pref) and keeps them consistent with that state at startup and whenever a
-+ * pref it watches changes:
++ * Turning Strict off undoes only what Strict set. enable() records, in
++ * glyph.strict.saved, the user value each pref had before and the one Strict
++ * gave it. Turning Strict off puts back the earlier value of each tracking
++ * protection pref that still has the value Strict gave it, and of the three
++ * resistFingerprinting prefs Strict owns while on. A pref the user changed
++ * while Strict was on keeps the user's value. If the user picked another
++ * tracking protection level while Strict was on, the tracking protection
++ * prefs are the user's choice and only the resistFingerprinting prefs are put
++ * back.
 + *
-+ * - Strict on: letterboxing and the exemption list follow Glyph's two prefs.
-+ * - Strict off: letterboxing and the exemption list have no user value.
-+ * - Category not "strict": resistFingerprinting has no user value either. A
-+ *   user who picks another tracking protection level in Settings while Strict
-+ *   is on turns Strict off; resistFingerprinting is only on through Strict.
-+ *
-+ * Category "strict" with resistFingerprinting off (ETP Strict picked in
-+ * Settings) is left alone: Strict reads as off, and enable() completes it.
++ * Strict is on when glyph.strict.saved is set, the category is "strict" and
++ * resistFingerprinting is true. When the last two stop holding while the
++ * record exists (another level picked in Settings, resistFingerprinting
++ * cleared by hand, or either changed while the browser was closed), Strict
++ * turns off as above, at once or at the next start. With no record, the
++ * module touches nothing: prefs the user set by hand while Strict is off stay
++ * as they are.
 + */
 +
 +const PREF_CATEGORY = "browser.contentblocking.category";
@@ -92,42 +118,182 @@ index 0000000..63d3629
 +const PREF_LETTERBOXING = "privacy.resistFingerprinting.letterboxing";
 +const PREF_EXEMPTED = "privacy.resistFingerprinting.exemptedDomains";
 +
-+// Glyph's own prefs, not Firefox's. Neither has a default value anywhere; the
++// Glyph's own prefs, not Firefox's. None has a default value anywhere; the
 +// fallbacks below are the defaults (letterboxing off: Glyph's decision).
 +const PREF_GLYPH_LETTERBOXING = "glyph.strict.letterboxing";
 +const PREF_GLYPH_EXEMPTED = "glyph.strict.exemptedDomains";
++const PREF_SAVED = "glyph.strict.saved";
++
++// The resistFingerprinting prefs Strict owns while it is on.
++const OWNED_PREFS = [PREF_RFP, PREF_LETTERBOXING, PREF_EXEMPTED];
 +
 +const OBSERVED_PREFS = [
 +  PREF_CATEGORY,
-+  PREF_RFP,
-+  PREF_LETTERBOXING,
-+  PREF_EXEMPTED,
++  ...OWNED_PREFS,
 +  PREF_GLYPH_LETTERBOXING,
 +  PREF_GLYPH_EXEMPTED,
 +];
 +
++const lazy = {};
++ChromeUtils.defineESModuleGetters(lazy, {
++  ContentBlockingPrefs:
++    "moz-src:///browser/components/protections/ContentBlockingPrefs.sys.mjs",
++});
++
++/**
++ * A pref's user value as {type, value}, or null when it has none.
++ *
++ * Libpref reads a locked pref's default value, whatever user value it keeps
++ * behind the lock (modules/libpref/Preferences.cpp:1290), and nsIPrefBranch
++ * has no call that reads that user value. For a locked pref the lock is
++ * lifted for the read and put back at once. Lifting and putting it back each
++ * notify the pref's observers (Preferences.cpp:6471-6499), so the caller runs
++ * this inside quietly(), which keeps ContentBlockingPrefs and this module from
++ * acting on those notifications.
++ *
++ * @param {string} name
++ * @returns {{type: string, value: any}|null}
++ */
++function readUser(name) {
++  let prefs = Services.prefs;
++  if (!prefs.prefHasUserValue(name)) {
++    return null;
++  }
++  if (prefs.prefIsLocked(name)) {
++    prefs.unlockPref(name);
++    try {
++      return readUser(name);
++    } finally {
++      prefs.lockPref(name);
++    }
++  }
++  switch (prefs.getPrefType(name)) {
++    case prefs.PREF_BOOL:
++      return { type: "bool", value: prefs.getBoolPref(name) };
++    case prefs.PREF_INT:
++      return { type: "int", value: prefs.getIntPref(name) };
++    case prefs.PREF_STRING:
++      return { type: "string", value: prefs.getStringPref(name) };
++  }
++  return null;
++}
++
++/**
++ * Runs fn with ContentBlockingPrefs.switchingCategory set, as Firefox does
++ * for its own category switches, so ContentBlockingPrefs neither re-derives
++ * nor re-applies a category for the prefs fn writes or unlocks for a read
++ * (matchCBCategory and updateCBCategory return early while it is set,
++ * browser/components/protections/ContentBlockingPrefs.sys.mjs:384-387,
++ * :413-418), and with this module's own observer held off.
++ */
++function quietly(fn) {
++  let cbp = lazy.ContentBlockingPrefs;
++  let wasSwitching = cbp.switchingCategory;
++  let wasReconciling = GlyphStrict._reconciling;
++  cbp.switchingCategory = true;
++  GlyphStrict._reconciling = true;
++  try {
++    return fn();
++  } finally {
++    cbp.switchingCategory = wasSwitching;
++    GlyphStrict._reconciling = wasReconciling;
++  }
++}
++
++/**
++ * Gives a pref the user value read by readUser, or clears it for null. On a
++ * locked pref this sets or clears the user value kept behind the lock, so
++ * nothing Strict set is left for when the lock goes.
++ */
++function writeUser(name, state) {
++  let prefs = Services.prefs;
++  if (!state) {
++    prefs.clearUserPref(name);
++  } else if (state.type == "bool") {
++    prefs.setBoolPref(name, state.value);
++  } else if (state.type == "int") {
++    prefs.setIntPref(name, state.value);
++  } else if (state.type == "string") {
++    prefs.setStringPref(name, state.value);
++  }
++}
++
++function sameUser(a, b) {
++  if (!a || !b) {
++    return !a && !b;
++  }
++  return a.type == b.type && a.value === b.value;
++}
++
 +export const GlyphStrict = {
 +  _initialized: false,
-+  // True while _reconcile writes prefs, so that its own writes, which reach
-+  // observe() synchronously, do not start it again.
++  // True while the module writes prefs, so that its own writes, which reach
++  // observe() synchronously, do not start _reconcile again.
 +  _reconciling: false,
 +
 +  /**
-+   * Whether Strict is on: the category is "strict" and resistFingerprinting
-+   * is on.
++   * What enable() recorded, or null when Strict did not set anything.
++   *
++   * @returns {{etp: object, owned: object}|null}
++   */
++  _saved() {
++    let json = Services.prefs.getStringPref(PREF_SAVED, "");
++    if (!json) {
++      return null;
++    }
++    try {
++      let saved = JSON.parse(json);
++      if (saved && typeof saved.etp == "object" && typeof saved.owned == "object") {
++        return saved;
++      }
++    } catch (e) {}
++    return null;
++  },
++
++  /**
++   * Whether Strict is on: turned on by enable(), with the category "strict"
++   * and resistFingerprinting on.
 +   *
 +   * @type {boolean}
 +   */
 +  get enabled() {
 +    return (
++      !!this._saved() &&
 +      Services.prefs.getStringPref(PREF_CATEGORY, "") == "strict" &&
 +      Services.prefs.getBoolPref(PREF_RFP, false)
 +    );
 +  },
 +
 +  /**
++   * Whether Strict can be turned on: neither of the two prefs that make it is
++   * locked. Libpref keeps a user value on a locked pref but reads the locked
++   * one, and sends no change notification, so enable() would otherwise
++   * leave Strict half on without saying so.
++   *
++   * @type {boolean}
++   */
++  get available() {
++    return (
++      !Services.prefs.prefIsLocked(PREF_CATEGORY) &&
++      !Services.prefs.prefIsLocked(PREF_RFP)
++    );
++  },
++
++  /**
++   * Whether Strict, once on, can be turned off: resistFingerprinting is not
++   * locked. A locked category does not stop it; the category then stays as
++   * the lock says.
++   *
++   * @type {boolean}
++   */
++  get canTurnOff() {
++    return !Services.prefs.prefIsLocked(PREF_RFP);
++  },
++
++  /**
 +   * Starts watching the prefs and reconciles them. Called once at
-+   * browser-first-window-ready (BrowserComponents.manifest).
++   * browser-first-window-ready (BrowserComponents.manifest), after
++   * ContentBlockingPrefs.
 +   */
 +  init() {
 +    if (this._initialized) {
@@ -151,25 +317,79 @@ index 0000000..63d3629
 +  },
 +
 +  /**
-+   * Turns Strict on. The category goes first: while it is not "strict",
-+   * _reconcile clears resistFingerprinting.
++   * The category and the prefs Firefox's Strict category governs
++   * (ContentBlockingPrefs.CATEGORY_PREFS.strict, filled in by
++   * setPrefExpectations).
++   *
++   * @returns {string[]}
 +   */
-+  enable() {
-+    Services.prefs.setStringPref(PREF_CATEGORY, "strict");
-+    Services.prefs.setBoolPref(PREF_RFP, true);
-+    this._reconcile();
++  _etpPrefs() {
++    let cbp = lazy.ContentBlockingPrefs;
++    if (!cbp.CATEGORY_PREFS) {
++      cbp.setPrefExpectations();
++    }
++    return [PREF_CATEGORY, ...Object.keys(cbp.CATEGORY_PREFS.strict)];
 +  },
 +
 +  /**
-+   * Turns Strict off. The category returns to "standard" only if it is still
-+   * "strict", so a user who moved to Custom keeps their Custom choices.
++   * Turns Strict on, recording what it changes. Does nothing, and returns
++   * false, when Strict is not available.
++   *
++   * @returns {boolean} Whether Strict is on.
++   */
++  enable() {
++    if (!this.available) {
++      return false;
++    }
++    if (this.enabled) {
++      this._reconcile();
++      return true;
++    }
++    let saved = this._saved();
++    if (saved) {
++      // A record left without Strict being on: put it back first.
++      this._restore(saved);
++    }
++    let names = this._etpPrefs();
++    let readAll = list =>
++      quietly(() => Object.fromEntries(list.map(name => [name, readUser(name)])));
++    let before = readAll(names);
++    let owned = readAll(OWNED_PREFS);
++    this._reconciling = true;
++    try {
++      // ContentBlockingPrefs applies the strict list here, so it is not held
++      // off.
++      Services.prefs.setStringPref(PREF_CATEGORY, "strict");
++      Services.prefs.setBoolPref(PREF_RFP, true);
++    } finally {
++      this._reconciling = false;
++    }
++    let afterAll = readAll(names);
++    let etp = {};
++    for (let name of names) {
++      if (!sameUser(before[name], afterAll[name])) {
++        etp[name] = [before[name], afterAll[name]];
++      }
++    }
++    quietly(() =>
++      Services.prefs.setStringPref(PREF_SAVED, JSON.stringify({ etp, owned }))
++    );
++    this._reconcile();
++    return this.enabled;
++  },
++
++  /**
++   * Turns Strict off, undoing only what Strict set (see the comment at the
++   * top). Does nothing when Strict did not set anything.
++   *
++   * @returns {boolean} Whether Strict is off.
 +   */
 +  disable() {
-+    Services.prefs.clearUserPref(PREF_RFP);
-+    if (Services.prefs.getStringPref(PREF_CATEGORY, "") == "strict") {
-+      Services.prefs.setStringPref(PREF_CATEGORY, "standard");
++    let saved = this._saved();
++    if (saved) {
++      this._restore(saved);
 +    }
-+    this._reconcile();
++    return !this.enabled;
 +  },
 +
 +  observe(subject, topic, data) {
@@ -177,6 +397,30 @@ index 0000000..63d3629
 +      this._reconcile();
 +    }
 +  },
++
++  /**
++   * Puts back what enable() recorded, then drops the record.
++   */
++  _restore(saved) {
++    quietly(() => {
++      // The tracking protection half, only while the category, read behind
++      // any lock, is still the one Strict wrote: otherwise the user picked a
++      // level by hand, and the level's prefs are theirs.
++      let category = saved.etp[PREF_CATEGORY];
++      if (!category || sameUser(readUser(PREF_CATEGORY), category[1])) {
++        for (let [name, [before, after]] of Object.entries(saved.etp)) {
++          if (sameUser(readUser(name), after)) {
++            writeUser(name, before);
++          }
++        }
++      }
++      for (let [name, before] of Object.entries(saved.owned)) {
++        writeUser(name, before);
++      }
++      Services.prefs.clearUserPref(PREF_SAVED);
++    });
++  },
++
 +
 +  /**
 +   * The value privacy.resistFingerprinting.exemptedDomains has while Strict
@@ -213,26 +457,28 @@ index 0000000..63d3629
 +    if (this._reconciling) {
 +      return;
 +    }
++    let saved = this._saved();
++    if (!saved) {
++      // Strict set nothing: prefs the user set by hand stay as they are.
++      return;
++    }
++    if (!this.enabled) {
++      // Turned off another way than disable(): undo what Strict set.
++      this._restore(saved);
++      return;
++    }
 +    this._reconciling = true;
 +    try {
-+      if (this.enabled) {
-+        if (Services.prefs.getBoolPref(PREF_GLYPH_LETTERBOXING, false)) {
-+          Services.prefs.setBoolPref(PREF_LETTERBOXING, true);
-+        } else {
-+          Services.prefs.clearUserPref(PREF_LETTERBOXING);
-+        }
-+        let exempted = this._exemptedDomainsValue();
-+        if (exempted === null) {
-+          Services.prefs.clearUserPref(PREF_EXEMPTED);
-+        } else {
-+          Services.prefs.setStringPref(PREF_EXEMPTED, exempted);
-+        }
-+        return;
++      if (Services.prefs.getBoolPref(PREF_GLYPH_LETTERBOXING, false)) {
++        Services.prefs.setBoolPref(PREF_LETTERBOXING, true);
++      } else {
++        writeUser(PREF_LETTERBOXING, saved.owned[PREF_LETTERBOXING]);
 +      }
-+      Services.prefs.clearUserPref(PREF_LETTERBOXING);
-+      Services.prefs.clearUserPref(PREF_EXEMPTED);
-+      if (Services.prefs.getStringPref(PREF_CATEGORY, "") != "strict") {
-+        Services.prefs.clearUserPref(PREF_RFP);
++      let exempted = this._exemptedDomainsValue();
++      if (exempted === null) {
++        writeUser(PREF_EXEMPTED, saved.owned[PREF_EXEMPTED]);
++      } else {
++        Services.prefs.setStringPref(PREF_EXEMPTED, exempted);
 +      }
 +    } finally {
 +      this._reconciling = false;

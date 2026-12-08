@@ -240,6 +240,23 @@ jobs:
           EXE: ${{ steps.unpack.outputs.exe }}
         run: python tests/runtime/firstrun_check.py --browser "$EXE"
 
+      # The Strict mode card in Settings, clicked in about:preferences#privacy,
+      # with GlyphStrict's state and the prefs read back
+      # (patches/ui/080-strict-mode-settings.patch); a screenshot is kept.
+      - name: Strict mode in Settings
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: python tests/runtime/strict_settings_check.py --browser "$EXE" --out strict-settings-windows
+
+      - name: Upload Strict mode Settings screenshot
+        if: always() && steps.unpack.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: strict-settings-windows
+          path: strict-settings-windows/
+          retention-days: 14
+          if-no-files-found: warn
+
       # The full installer, silent (/S). It installs for the current user, into
       # %LOCALAPPDATA%\Programs\Glyph, even for an administrator (the runner's
       # account): InstallDir is $LOCALAPPDATA\Programs\${BrandFullName}

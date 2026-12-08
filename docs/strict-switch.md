@@ -265,37 +265,70 @@ A new module (working name `GlyphStrict.sys.mjs`, next to
 switch. It adds code, not settings, so it is one new file plus two
 registration lines in a patch:
 
-- **On:** write `browser.contentblocking.category` = "strict" (Firefox does
-  the blocking half), then set `privacy.resistFingerprinting` = true,
-  letterboxing if decision 1 says so, and copy Glyph's Strict exception list
-  into `privacy.resistFingerprinting.exemptedDomains` (section 4).
-- **Off:** clear the user values of the resistFingerprinting prefs it set
-  (`clearUserPref`), and set the category to "standard" **only if it is still
-  "strict"**. A user who moved to Custom while Strict was on keeps their
-  Custom choices.
-- **State:** derived, not stored. Strict is on when the category is "strict"
-  and `privacy.resistFingerprinting` is true. No new state pref can disagree
-  with the real prefs. A profile where only one half is set (for example ETP
-  Strict picked in Settings) shows Strict as off, and turning it on completes
-  it.
-- **One switch, one meaning:** the module observes the category. If it
-  leaves "strict" while resistFingerprinting is on, the user picked another
-  ETP level in Settings, so the module clears resistFingerprinting too.
-  Otherwise Strict would be half on with no switch showing it.
-- **Exceptions:** the list lives in a Glyph-owned pref (working name
-  `glyph.strict.exemptedDomains`; Glyph's own, not a Firefox pref) and is
+- **On:** record, in a Glyph pref (`glyph.strict.saved`), the user value of
+  the category, of every pref Firefox's Strict category governs
+  (`ContentBlockingPrefs.CATEGORY_PREFS.strict`,
+  `ContentBlockingPrefs.sys.mjs:279-304`) and of the three
+  resistFingerprinting prefs below; then write `browser.contentblocking.category`
+  = "strict" (Firefox does the blocking half), set `privacy.resistFingerprinting`
+  = true, letterboxing if decision 1 says so, and copy Glyph's Strict
+  exception list into `privacy.resistFingerprinting.exemptedDomains`
+  (section 4). For each tracking protection pref that changed, the record
+  keeps the value before and the value Strict gave it.
+- **Off: undo only what Strict set** (`docs/DECISIONS.md`, 2026-12-07). Each
+  tracking protection pref that still has the value Strict gave it gets its
+  earlier user value back, the category included, so Custom → Strict on →
+  off gives the Custom setup back; a pref the user changed while Strict was
+  on keeps the user's value. While it writes them, the module sets
+  `ContentBlockingPrefs.switchingCategory`, as Firefox does for its own
+  category switches, so Firefox neither re-derives nor re-applies a category
+  for each pref (`matchCBCategory` and `updateCBCategory` return early while
+  it is set, `:384-387`, `:413-418`). The three resistFingerprinting prefs
+  get their earlier values back. Then the record is dropped.
+- **State:** Strict is on when the record exists, the category is "strict"
+  and `privacy.resistFingerprinting` is true. A profile where only some of
+  this holds (for example ETP Strict picked in Settings, or
+  resistFingerprinting set by hand) shows Strict as off, and turning it on
+  records it as it is.
+- **One switch, one meaning:** the module observes the category and
+  resistFingerprinting. If either stops holding while the record exists (the
+  user picked another ETP level in Settings, cleared resistFingerprinting, or
+  either changed while the browser was closed), Strict turns off at once or
+  at the next start. When the category is no longer the one Strict wrote, the
+  level is the user's choice: only the resistFingerprinting prefs are put
+  back. Any `EnableTrackingProtection` policy without a `Category`, and any
+  `Cookies` policy, locked or not, makes Firefox pick Custom whenever it
+  matches the category (`matchCBCategory`, `ContentBlockingPrefs.sys.mjs:402-410`),
+  so it turns Strict off the same way. Policies are applied at startup, so
+  with an unlocked `Cookies` policy Strict turns itself off at the next
+  start, as Firefox's own Strict radio does under the same policy.
+- **Without a record, the module writes nothing:** prefs the user sets by
+  hand while Strict is off (letterboxing in `about:config`, say) stay as they
+  are, across restarts.
+- **Exceptions:** the list lives in a Glyph-owned pref
+  (`glyph.strict.exemptedDomains`; Glyph's own, not a Firefox pref) and is
   copied into Firefox's pref only while Strict is on. It has to be, because
   Firefox's exemption also switches off FPP (section 4): left in place after
   Strict is turned off, an excepted site would have weaker protection than in
   Standard.
+- **Locks:** `GlyphStrict.available` is false while the category or
+  resistFingerprinting is locked, and `enable()` then refuses. Once on,
+  Strict can be turned off unless resistFingerprinting is locked
+  (`canTurnOff`). libpref has no call that reads a locked pref's user value
+  (a locked pref reads its default, `Preferences.cpp:1290-1295`), so the
+  module unlocks the pref, reads it and locks it again, with
+  ContentBlockingPrefs and its own observer told to ignore the change. A
+  locked pref's hidden user value is compared and put back like any other,
+  so a category locked to "standard" while Strict is on still has Strict's
+  "strict" removed, and nothing Strict set is left for when the lock goes.
 
 What "clean" means here: after Strict is turned off, every pref Strict
-touched has no user value, so the profile reads exactly Glyph's defaults.
-Two things are not undone: canvas permissions the user granted while Strict
-was on (stored per site, `CanvasUtils.cpp:262-270`), which are harmless under
-Standard, and any Custom ETP settings the user had before turning Strict on.
-Firefox loses those too when Strict is picked from its own radio, because
-"strict" overwrites them (`ContentBlockingPrefs.sys.mjs:436-478`).
+changed has the user value it had before, or none, as it had before. One
+thing is not undone: canvas permissions the user granted while Strict was on
+(stored per site, `CanvasUtils.cpp:262-270`), which are harmless under
+Standard. A profile that turned Strict on from the Browser Console with the
+first version of the module (#56, before any UI) has no record, so it reads
+as off; turning it on and off again leaves the prefs as they were.
 
 **Alternatives considered.**
 
@@ -325,7 +358,14 @@ Firefox loses those too when Strict is picked from its own radio, because
   `Locked`, or with `Cookies` locked, disables Firefox's category controls
   (`config/privacy.mjs:302-309`). Glyph's `policies.json` uses none of them
   (`docs/DEFAULTS.md`, Philosophy). If an administrator does, the Strict
-  switch is disabled the same way, through the same helper.
+  switch cannot turn Strict on, through the same helper; while Strict is on
+  it can still turn it off unless resistFingerprinting is locked, and its
+  description says which.
+- Separately from the controls, any `EnableTrackingProtection` policy without
+  a `Category`, or any `Cookies` policy, locked or not, sets the category to
+  Custom (`ContentBlockingPrefs.sys.mjs:402-410`), which turns Strict off.
+  With an unlocked policy the switch stays usable but Strict does not
+  survive the next start, the same as Firefox's own Strict radio.
 
 ## 3. Where the UI lives
 
@@ -442,7 +482,7 @@ after the existing ones.
 |---|---|---|
 | 1. `feat: RFP window size and the Strict lock guard` | `defaultPref("privacy.window.maxInnerWidth", 1600)` (no effect until Strict); a `scripts/check.sh` check that `glyph.cfg` locks no pref in the Strict set; the Strict rows in `docs/DEFAULTS.md` | `settings/glyph.cfg`, `scripts/check.sh`, `docs/DEFAULTS.md` |
 | 2. `feat: Strict mode module` | The module from section 2.2: on, off, derived state, the category observer, the exception copy, startup reconciliation; no UI. Manual check: turn on and off from the Browser Console; `about:config` shows no user values after off | New patch in `patches/ui/` creating `browser/components/protections/GlyphStrict.sys.mjs`, adding it to `browser/components/protections/moz.build` (`MOZ_SRC_FILES`) and to `browser/components/BrowserComponents.manifest` (next to line 186); `tests/runtime/strict.md` |
-| 3. `feat: Strict mode in Settings` | The card after `etpStatus`: switch, one-line cost, letterboxing checkbox (decision 1), reload hint, disabled under a locking policy | New patch: `browser/components/preferences/config/privacy.mjs` (group and settings), `browser/components/preferences/preferences.js` (group id in the privacy pane list, `:444-458`), `browser/locales/en-US/browser/preferences/preferences.ftl` |
+| 3. `feat: Strict mode in Settings` | The card after `etpStatus`: switch, one-line cost, letterboxing checkbox (decision 1), reload hint, disabled under a locking policy | Done: `patches/ui/080-strict-mode-settings.patch`: `browser/components/preferences/config/privacy.mjs` (group and settings), `browser/components/preferences/preferences.js` (group id in the privacy pane list, `:444-458`), and Glyph's own Fluent file `browser/locales/en-US/browser/glyph/strict.ftl`, linked from `browser/components/preferences/preferences.xhtml`, rather than `preferences.ftl`. The module's `available` getter (in `040`) disables the card when a Strict pref is locked; `tests/runtime/strict_settings_check.py` |
 | 4. `feat: Strict mode exceptions in Settings` | The exception list with remove buttons | Same three files as PR 3, in their own patch |
 | 5. `feat: Strict mode in the shield panel` | State line, "Resist fingerprinting on this site" switch, link to Settings. After the M3 shield pull request, which changes the same files | New patch: `browser/components/controlcenter/content/protectionsPanel.inc.xhtml`, `browser/base/content/browser-siteProtections.js`, `browser/locales/en-US/browser/protectionsPanel.ftl` |
 | 6. `test: Strict mode compatibility pass` | Run the M2 top-sites smoke test and the manual checklist with Strict on: time zones, canvas apps, captchas, Netflix, Spotify, installs from addons.mozilla.org; record the results before Strict ships | `tests/compat/` and `tests/MANUAL.md`, coordinated with their owner |
