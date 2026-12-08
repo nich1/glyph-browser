@@ -407,6 +407,13 @@ Services.perms.addFromPrincipal(p, "desktop-notification", Services.perms.ALLOW_
 return Services.perms.testPermissionFromPrincipal(p, "desktop-notification");
 """
 
+# The push service's state (patches/privacy/push-connect-on-subscription.patch).
+READ_PUSH = r"""
+const { PushService } = ChromeUtils.importESModule("moz-src:///dom/push/PushService.sys.mjs");
+const svc = PushService._service;
+return {deferred: PushService._glyphDeferred, broadcasts: svc ? svc._broadcastListeners : null};
+"""
+
 READ_PREF = r"""
 const n = arguments[0];
 const t = Services.prefs.getPrefType(n);
@@ -517,6 +524,13 @@ def run_after_steps(rec, check, origin, timeout):
           f"({took}s): {', '.join(sorted(hosts)) or 'nothing'}")
     check("a push subscription connects to the push server",
           any(matches(h, {"push.services.mozilla.com"}) for h in hosts))
+    # Firefox's WebSocket code would connect for the request by itself
+    # (dom/push/PushServiceWebSocket.sys.mjs, _queueRequest), but without the
+    # broadcast listeners for its hello, and the service would keep ignoring
+    # broadcast subscriptions. The patch connects first, with them.
+    push = b.script("chrome", READ_PUSH)
+    check("... with the broadcast listeners, and no longer deferred",
+          push.get("deferred") is False and isinstance(push.get("broadcasts"), dict), json.dumps(push))
 
 
 def judge_startup(tag, proxy_seen, channels, check):
