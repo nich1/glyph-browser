@@ -48,6 +48,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # Full history: with the updater on, scripts/updater.sh numbers the
+          # build by its commit count and refuses a shallow clone.
+          fetch-depth: 0
 
       - name: Free disk space
         run: |
