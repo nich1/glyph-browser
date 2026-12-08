@@ -20,13 +20,37 @@ on:
       - "**/*.md"
       - ".claude/**"
       - "LICENSE"
+  # By hand, for either update channel.
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "Update channel (docs/release.md, section 2): nightly, or release for a release build"
+        type: choice
+        options: [nightly, release]
+        default: nightly
+      glyph_version:
+        description: "Release channel only: Glyph's version, like 0.1.1-161.0.1 (docs/DECISIONS.md, Versions). It names the MAR."
+        type: string
+        default: ""
+  # The release workflow builds its tag through this (docs/release.md, section 1.2).
+  workflow_call:
+    inputs:
+      channel:
+        description: "Update channel: nightly or release"
+        type: string
+        default: nightly
+      glyph_version:
+        description: "Release channel only: Glyph's version, like 0.1.1-161.0.1. It names the MAR."
+        type: string
+        default: ""
 
 # As in build-linux.yml: a newer push to a pull request replaces its running
 # build, but builds on main always finish (a macOS job takes about two hours,
 # so cancelling would leave main without one after a few merges).
+# A release build of main (called, or dispatched) has its own group, so main's
+# push builds never replace it while it waits.
 concurrency:
-  group: build-macos-${{ github.ref }}
+  group: build-macos-${{ github.ref }}-${{ inputs.channel || 'nightly' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -48,10 +72,19 @@ jobs:
       # build/mozconfig turns sccache on, but this job keeps no cache between
       # runs yet, so cap what it writes to the disk that also holds swap.
       SCCACHE_CACHE_SIZE: 2G
+      # The update channel scripts/apply.sh builds for (scripts/updater.sh):
+      # nightly for pushes and pull requests, release only when asked
+      # (docs/release.md, section 2). Inputs reach scripts only through env.
+      GLYPH_UPDATE_CHANNEL: ${{ inputs.channel || 'nightly' }}
+      GLYPH_VERSION: ${{ inputs.glyph_version }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # Full history: with the updater on, the update version's build
+          # number is the commit count, and apply.sh stops in a shallow clone
+          # (scripts/updater.sh).
+          fetch-depth: 0
 
       - name: Runner resources
         run: |
@@ -240,5 +273,45 @@ jobs:
         with:
           name: glyph-macos
           path: firefox-src/obj-glyph/dist/*.dmg
+          retention-days: 7
+          if-no-files-found: error
+
+      # The unsigned complete MAR, made from the Glyph.app in the disk image
+      # (what ships), as a .tar: mach repackage mar takes a .zip or a .tar
+      # with one top-level folder, not a .dmg (python/mozbuild/mozbuild/
+      # repackaging/mar.py:29-58). COPYFILE_DISABLE keeps macOS tar from adding
+      # ._ files, which would be a second top-level entry. Stamped with this
+      # build's channel and update version; with application.ini, which the
+      # feed reads (docs/release.md, sections 1.4, 1.5 and 1.7). With the
+      # updater gate off there is no MAR, only application.ini
+      # (scripts/ci/make-mar.sh).
+      - name: Make the unsigned MAR
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig.macos
+          OBJDIR: firefox-src/obj-glyph
+          COPYFILE_DISABLE: "1"
+        run: |
+          set -euo pipefail
+          # make_full_update.sh compresses each file with xz.
+          command -v xz > /dev/null || brew install xz
+          xz --version | head -1
+          dmg="$(scripts/ci/one-file.sh 'firefox-src/obj-glyph/dist/*.dmg')"
+          mnt="$RUNNER_TEMP/dmg-mar"
+          mkdir -p "$mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          app="$(scripts/ci/one-file.sh "$mnt/*.app")"
+          tar -cf "$RUNNER_TEMP/glyph-app.tar" -C "$mnt" "$(basename "$app")"
+          cp "$app/Contents/Resources/application.ini" "$RUNNER_TEMP/application.ini"
+          hdiutil detach "$mnt"
+          tar -tf "$RUNNER_TEMP/glyph-app.tar" | cut -d/ -f1 | sort -u
+          out="$RUNNER_TEMP/update"
+          bash scripts/ci/make-mar.sh macos-arm64 "$RUNNER_TEMP/glyph-app.tar" "$RUNNER_TEMP/application.ini" "$out"
+          ls -l "$out"
+
+      - name: Upload the MAR and application.ini
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-macos-update
+          path: ${{ runner.temp }}/update/
           retention-days: 7
           if-no-files-found: error

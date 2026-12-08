@@ -20,13 +20,39 @@ on:
       - "**/*.md"
       - ".claude/**"
       - "LICENSE"
+  # By hand, for either update channel.
   workflow_dispatch:
+    inputs:
+      channel:
+        description: "Update channel (docs/release.md, section 2): nightly, or release for a release build"
+        type: choice
+        options: [nightly, release]
+        default: nightly
+      glyph_version:
+        description: "Release channel only: Glyph's version, like 0.1.1-161.0.1 (docs/DECISIONS.md, Versions). It names the MAR."
+        type: string
+        default: ""
+  # The release workflow builds its tag through this (docs/release.md, section
+  # 1.2). A called run is not a run of this workflow, so test-windows.yml's
+  # workflow_run trigger does not follow it; the caller tests the build.
+  workflow_call:
+    inputs:
+      channel:
+        description: "Update channel: nightly or release"
+        type: string
+        default: nightly
+      glyph_version:
+        description: "Release channel only: Glyph's version, like 0.1.1-161.0.1. It names the MAR."
+        type: string
+        default: ""
 
 # As in build-linux.yml: a newer push to a pull request replaces its running
 # build, but builds on main always finish (a Windows build takes about two
 # hours, so cancelling would leave main without one after a few merges).
+# A release build of main (called, or dispatched) has its own group, so main's
+# push builds never replace it while it waits.
 concurrency:
-  group: build-windows-${{ github.ref }}
+  group: build-windows-${{ github.ref }}-${{ inputs.channel || 'nightly' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -44,10 +70,20 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    env:
+      # The update channel scripts/apply.sh builds for (scripts/updater.sh):
+      # nightly for pushes and pull requests, release only when asked
+      # (docs/release.md, section 2). Inputs reach scripts only through env.
+      GLYPH_UPDATE_CHANNEL: ${{ inputs.channel || 'nightly' }}
+      GLYPH_VERSION: ${{ inputs.glyph_version }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # Full history: with the updater on, the update version's build
+          # number is the commit count, and apply.sh stops in a shallow clone
+          # (scripts/updater.sh).
+          fetch-depth: 0
 
       - name: Free disk space
         run: |
@@ -257,6 +293,31 @@ jobs:
         with:
           name: glyph-windows-x64-installer
           path: firefox-src/obj-glyph-win64/dist/glyph-*.win64.installer.exe
+          retention-days: 7
+          if-no-files-found: error
+
+      # The unsigned complete MAR of the zip (not the installer, which mach
+      # repackage mar does not take), stamped with this build's channel and
+      # update version, and the package's application.ini, which the feed
+      # reads (docs/release.md, sections 1.4 and 1.7). With the updater gate
+      # off there is no MAR, only application.ini (scripts/ci/make-mar.sh).
+      - name: Make the unsigned MAR
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig.win64
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          zip="$(scripts/ci/one-file.sh "$OBJDIR/dist/glyph-*.win64.zip")"
+          out="$RUNNER_TEMP/update"
+          unzip -p "$zip" glyph/application.ini > "$RUNNER_TEMP/application.ini"
+          bash scripts/ci/make-mar.sh win64 "$zip" "$RUNNER_TEMP/application.ini" "$out"
+          ls -l "$out"
+
+      - name: Upload the MAR and application.ini
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-windows-x64-update
+          path: ${{ runner.temp }}/update/
           retention-days: 7
           if-no-files-found: error
 
