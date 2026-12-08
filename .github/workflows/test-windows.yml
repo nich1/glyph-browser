@@ -335,6 +335,13 @@ jobs:
           EXE: ${{ steps.unpack.outputs.exe }}
         run: python tests/runtime/accent_check.py --browser "$EXE" --out accent-windows
 
+      # The new tab and home pages reach no feed on the network
+      # (tests/runtime/newtab_network_check.py).
+      - name: New tab network
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: python tests/runtime/newtab_network_check.py --browser "$EXE"
+
       - name: Upload accent screenshot
         if: always() && steps.unpack.outcome == 'success'
         uses: actions/upload-artifact@v7
