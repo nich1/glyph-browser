@@ -77,6 +77,13 @@ jobs:
             echo "prev=$prev"
           } >> "$GITHUB_OUTPUT"
 
+      # Full history, for the commit's date (scripts/ci/make-mar.sh nightly-stem).
+      - uses: actions/checkout@v7
+        if: steps.pick.outputs.publish == 'true'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
       - name: Download the installer
         if: steps.pick.outputs.publish == 'true'
         env:
@@ -93,7 +100,10 @@ jobs:
             echo "Expected one installer in the artifact, found ${#found[@]}: ${found[*]:-none}" >&2
             exit 1
           fi
-          name="glyph-nightly-$(date -u +%Y%m%d)-${SHA:0:7}-win64-setup.exe"
+          # The stem the build gave this commit's MARs: its UTC commit date
+          # and short hash (scripts/ci/make-mar.sh nightly-stem), so every
+          # asset of the nightly shares it (docs/release.md, section 2).
+          name="glyph-$(bash scripts/ci/make-mar.sh nightly-stem "$SHA")-win64-setup.exe"
           mv "${found[0]}" "out/$name"
           (cd out && sha256sum "$name" > SHA256SUMS && cat SHA256SUMS)
           echo "NAME=$name" >> "$GITHUB_ENV"
@@ -135,6 +145,6 @@ jobs:
           gh release delete nightly --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
           gh release create nightly --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --prerelease --latest=false \
-            --title "Glyph Nightly $(date -u +%Y-%m-%d) (${SHA:0:7})" \
+            --title "Glyph Nightly $(TZ=UTC git log -1 --date=format-local:%Y-%m-%d --format=%cd "$SHA") (${SHA:0:7})" \
             --notes-file notes.md "out/$NAME" out/SHA256SUMS
           echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/nightly" >> "$GITHUB_STEP_SUMMARY"
