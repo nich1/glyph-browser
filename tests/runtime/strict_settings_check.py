@@ -25,7 +25,7 @@ Stock Firefox 161.0.1, or a Glyph build without patch 070, fails the first
 check: the privacy pane has no element #glyphStrictEnabled.
 
 With --out, a screenshot of the window with the card and Strict on is saved
-there as strict-settings.png.
+there as strict-settings.png; the script prints whether the switch was on.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
 start.
@@ -206,10 +206,24 @@ try {
 return results;
 """
 
-# Turns Strict on through the card again, for the screenshot.
+# Turns Strict on through the card again, for the screenshot. The pane is
+# reloaded first: it was last rendered with resistFingerprinting locked, and
+# the card reads the lock only when it renders.
 SCREENSHOT_STATE = """
-const doc = gBrowser.selectedBrowser.contentDocument;
+const before = gBrowser.selectedBrowser.contentDocument;
+gBrowser.selectedBrowser.reload();
+const end = Date.now() + 30000;
+let doc;
+while (Date.now() < end) {
+  doc = gBrowser.selectedBrowser.contentDocument;
+  if (doc && doc != before && doc.readyState == "complete" &&
+      doc.getElementById("glyphStrictEnabled")) {
+    break;
+  }
+  await new Promise(r => setTimeout(r, 100));
+}
 const toggle = doc.getElementById("glyphStrictEnabled");
+await toggle.updateComplete;
 toggle.closest("setting-group").scrollIntoView({ block: "center" });
 if (!toggle.disabled && !toggle.pressed) {
   toggle.click();
@@ -258,7 +272,8 @@ def main(argv=None):
                     out = Path(args.out)
                     out.mkdir(parents=True, exist_ok=True)
                     try:
-                        browser.script("chrome", "return (async () => {" + SCREENSHOT_STATE + "})();")
+                        on = browser.script("chrome", "return (async () => {" + SCREENSHOT_STATE + "})();")
+                        print(f"Screenshot taken with the switch {'on' if on else 'OFF'}.")
                         png = browser.send("WebDriver:TakeScreenshot", {"full": False})["value"]
                         (out / "strict-settings.png").write_bytes(base64.b64decode(png))
                         print(f"Screenshot: {out / 'strict-settings.png'}")
