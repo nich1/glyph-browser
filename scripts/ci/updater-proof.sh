@@ -4,6 +4,10 @@
 # updater trusts exactly those keys and the glyph-release channel, by making
 # complete MARs, signing them, and letting the built updater apply each one
 # to a fresh copy of the package. docs/spikes/updater.md, sections 2 and 6.
+# The MARs signed with the primary key are signed by the release's own
+# script, scripts/release/sign-mars.sh, which is also made to refuse a signed
+# MAR, a key the primary certificate does not match, a wrong passphrase and
+# a missing key.
 #
 #   scripts/ci/updater-proof.sh KEYS
 #
@@ -185,14 +189,58 @@ done
 sign() { # key in out
   "$signmar" -d "$db" -n "glyph-TEST-$1" -s "$2" "$3"
 }
-sign primary "$work/unsigned.mar" "$work/good.mar"
 sign secondary "$work/unsigned.mar" "$work/recovery.mar"
 sign unrelated "$work/unsigned.mar" "$work/wrongkey.mar"
-sign primary "$work/channel-unsigned.mar" "$work/channel.mar"
+
+# Every MAR signed with the primary key goes through the release's own
+# signing script, scripts/release/sign-mars.sh, given the TEST key the way
+# the signing job gets Glyph's (docs/keys.md, "What CI gets"): a PKCS#12
+# with nickname glyph-mar-1, base64, and its passphrase, in the two
+# variables. It verifies against keys/update/release_primary.der, which in
+# this checkout is the TEST primary certificate.
+mkdir "$work/to-sign" "$work/signed"
+cp "$work/unsigned.mar" "$work/to-sign/good.mar"
+cp "$work/channel-unsigned.mar" "$work/to-sign/channel.mar"
 for c in same older unnumbered downgrade; do
-  sign primary "$work/$c-unsigned.mar" "$work/$c.mar"
+  cp "$work/$c-unsigned.mar" "$work/to-sign/$c.mar"
+done
+P12_PASS="$(openssl rand -hex 16)"
+export P12_PASS
+for n in primary unrelated; do
+  openssl pkcs12 -export -inkey "$keys/glyph-TEST-$n.key.pem" -in "$keys/glyph-TEST-$n.crt.pem" \
+    -name glyph-mar-1 -passout env:P12_PASS -out "$work/glyph-mar-1-TEST-$n.p12"
+done
+release_sign() { # p12 passphrase out mar...
+  local p12="$1" pass="$2" out="$3"
+  shift 3
+  mkdir -p "$out"
+  GLYPH_MAR_SIGNING_P12="$(base64 -w0 "$p12")" GLYPH_MAR_SIGNING_P12_PASSWORD="$pass" SIGNMAR="$signmar" \
+    bash "$root/scripts/release/sign-mars.sh" --out "$out" "$@"
+}
+refused() { # out command...: the command fails and writes nothing to out
+  local out="$1"
+  shift
+  ! "$@" && [[ -z "$(ls -A "$out" 2>/dev/null)" ]]
+}
+check "sign-mars.sh signs and verifies the six primary-key MARs" \
+  release_sign "$work/glyph-mar-1-TEST-primary.p12" "$P12_PASS" "$work/signed" "$work"/to-sign/*.mar
+for c in good channel same older unnumbered downgrade; do
+  cp "$work/signed/$c.mar" "$work/$c.mar" 2>/dev/null || true
 done
 cp "$work/unsigned.mar" "$work/nosig.mar"
+check "sign-mars.sh refuses a MAR that already has a signature" \
+  refused "$work/refused-signed" release_sign "$work/glyph-mar-1-TEST-primary.p12" "$P12_PASS" "$work/refused-signed" "$work/good.mar"
+check "sign-mars.sh refuses a key that keys/update/release_primary.der does not match" \
+  refused "$work/refused-key" release_sign "$work/glyph-mar-1-TEST-unrelated.p12" "$P12_PASS" "$work/refused-key" "$work/to-sign/good.mar"
+check "sign-mars.sh refuses a wrong passphrase" \
+  refused "$work/refused-pass" release_sign "$work/glyph-mar-1-TEST-primary.p12" wrong "$work/refused-pass" "$work/to-sign/good.mar"
+check "sign-mars.sh refuses without the key" \
+  refused "$work/refused-nokey" env -u GLYPH_MAR_SIGNING_P12 SIGNMAR="$signmar" GLYPH_MAR_SIGNING_P12_PASSWORD="$P12_PASS" \
+  bash "$root/scripts/release/sign-mars.sh" --out "$work/refused-nokey" "$work/to-sign/good.mar"
+check "sign-mars.sh left no key material in ${RUNNER_TEMP:-/tmp}" \
+  bash -c '! compgen -G "$1/glyph-sign.*" > /dev/null' _ "${RUNNER_TEMP:-/tmp}"
+check "sign-mars.sh's good MAR verifies with the TEST primary key" \
+  "$signmar" -d "$db" -n glyph-TEST-primary -v "$work/good.mar"
 
 check "signmar verifies the good MAR with the primary key" \
   "$signmar" -d "$db" -n glyph-TEST-primary -v "$work/good.mar"

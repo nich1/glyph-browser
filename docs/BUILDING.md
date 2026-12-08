@@ -206,7 +206,9 @@ on the runner, opens the gate with two of them, builds and packages Linux x64
 `scripts/ci/updater-proof.sh`: it checks configure's record
 (`scripts/ci/check-updater-config.py`), the certificates compiled into the
 updater, `update-settings.ini` and the update URL; makes complete MARs with
-`./mach repackage mar`, signs them with `signmar`, and has the built updater
+`./mach repackage mar`, signs them with `signmar` (those for the primary key
+through the release's `scripts/release/sign-mars.sh`, which must also refuse
+a signed MAR, a wrong key and a wrong passphrase), and has the built updater
 apply each to a fresh copy of the package. Signed with the primary or the
 recovery key, the update installs; unsigned, signed with the unrelated key,
 stamped with Mozilla's channel, an older version, or Mozilla's own 161.0.1
