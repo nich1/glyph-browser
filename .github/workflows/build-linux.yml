@@ -304,6 +304,21 @@ jobs:
       - name: First-run choices runtime check
         run: python3 tests/runtime/firstrun_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
+      # The Strict mode card in Settings, clicked in about:preferences#privacy,
+      # with GlyphStrict's state and the prefs read back
+      # (patches/ui/080-strict-mode-settings.patch); a screenshot is kept.
+      - name: Strict mode in Settings
+        run: python3 tests/runtime/strict_settings_check.py --browser firefox-src/obj-glyph/dist/bin/glyph --out strict-settings-linux
+
+      - name: Upload Strict mode Settings screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: strict-settings-linux
+          path: strict-settings-linux/
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Memory diagnostics
         if: failure()
         run: |

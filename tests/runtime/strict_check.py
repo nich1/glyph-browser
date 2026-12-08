@@ -8,7 +8,9 @@ starts headless with a fresh profile, driven over Marionette by
 tests/compat/run.py's Browser, and a script in its chrome context turns Strict
 on and off through GlyphStrict
 (patches/ui/040-strict-mode-module.patch) and reads the prefs back: the
-steps of tests/runtime/strict.md, automated.
+steps of tests/runtime/strict.md, automated. The browser is then restarted
+twice on the same profile, to check that Strict and a hand-set pref survive
+a restart.
 
 --module FILE loads that copy of GlyphStrict.sys.mjs instead of the one built
 into the browser, to try a change to the module without a build.
@@ -66,9 +68,12 @@ try {
 }
 """
 
-# The checks. Every pref name is Firefox 161.0.1's, cited in
-# patches/ui/040-strict-mode-module.patch, except glyph.strict.*, Glyph's own.
-STRICT_CHECKS = """
+# Shared head of the check scripts. Every pref name is Firefox 161.0.1's,
+# cited in patches/ui/040-strict-mode-module.patch, except glyph.strict.*,
+# Glyph's own. network.cookie.cookieBehavior (firefox.js:2701, default 5) is
+# one of the prefs Firefox's strict list governs
+# (ContentBlockingPrefs.sys.mjs:280); 4 is a Custom value.
+HEAD = """
 const [url] = arguments;
 const results = [];
 function check(name, ok, detail = "") {
@@ -86,29 +91,44 @@ const CAT = "browser.contentblocking.category";
 const RFP = "privacy.resistFingerprinting";
 const LB = "privacy.resistFingerprinting.letterboxing";
 const EX = "privacy.resistFingerprinting.exemptedDomains";
+const SAVED = "glyph.strict.saved";
+const COOKIES = "network.cookie.cookieBehavior";
 // One of the prefs Firefox's strict list sets ("tp").
 const TP = "privacy.trackingprotection.enabled";
 const OWNED = [RFP, LB, EX];
 const str = n => P.getStringPref(n, "");
 const withUserValue = names => names.filter(n => P.prefHasUserValue(n));
-
+const D = P.getDefaultBranch("");
 // The built-in module starts at browser-first-window-ready; init() is
 // idempotent, and starts a copy loaded with --module.
 GlyphStrict.init();
+"""
 
+STRICT_CHECKS = HEAD + """
 check("starts off", !GlyphStrict.enabled, `category ${str(CAT)}`);
 check("no user value in the prefs Strict owns at start",
-      !withUserValue(OWNED).length, withUserValue(OWNED));
+      !withUserValue([...OWNED, SAVED]).length, withUserValue([...OWNED, SAVED]));
+
+// Turning Strict off undoes only what Strict set: with Strict off, prefs set
+// by hand stay.
+P.setBoolPref(LB, true);
+P.setBoolPref(RFP, true);
+check("Strict off: a hand-set letterboxing value stays", P.getBoolPref(LB, false));
+check("Strict off: a hand-set resistFingerprinting value stays", P.getBoolPref(RFP, false));
+check("Strict off: hand-set resistFingerprinting is not Strict", !GlyphStrict.enabled);
+P.clearUserPref(LB);
+P.clearUserPref(RFP);
 
 P.setStringPref("glyph.strict.exemptedDomains", "Example.com, *.example.com");
 check("exceptions are not copied while Strict is off",
       !P.prefHasUserValue(EX), str(EX));
 
-GlyphStrict.enable();
+check("enable() from Standard returns true", GlyphStrict.enable() === true);
 check("enable(): Strict is on", GlyphStrict.enabled);
 check("enable(): category strict", str(CAT) == "strict", str(CAT));
 check("enable(): resistFingerprinting on", P.getBoolPref(RFP));
 check("enable(): Firefox applied its strict list", P.getBoolPref(TP));
+check("enable(): what Strict changed is recorded", P.prefHasUserValue(SAVED));
 check("enable(): exceptions copied after Firefox's default entry",
       str(EX) == "*.example.invalid,example.com,*.example.com", str(EX));
 check("enable(): letterboxing off by default", !P.getBoolPref(LB, false));
@@ -121,35 +141,209 @@ check("a direct change to an owned pref is put back", P.getBoolPref(LB, false));
 // What Settings' Standard radio writes.
 P.setStringPref(CAT, "standard");
 check("another tracking protection level turns Strict off", !GlyphStrict.enabled);
-check("... and clears the prefs Strict owns",
-      !withUserValue(OWNED).length, withUserValue(OWNED));
+check("... and puts back the prefs Strict owns",
+      !withUserValue([...OWNED, SAVED]).length, withUserValue([...OWNED, SAVED]));
+P.clearUserPref("glyph.strict.letterboxing");
 
+// The Custom round trip: Custom, Strict on, Strict off gives Custom back.
+P.setIntPref(COOKIES, 4);
+check("Custom: a changed cookie setting makes the category custom",
+      str(CAT) == "custom", str(CAT));
+GlyphStrict.enable();
+check("Custom, then on: category strict", str(CAT) == "strict", str(CAT));
+check("Custom, then on: Firefox's strict cookie setting", P.getIntPref(COOKIES) == 5,
+      P.getIntPref(COOKIES));
+check("Custom, then on and off: disable() returns true", GlyphStrict.disable() === true);
+check("Custom round trip: category custom again", str(CAT) == "custom", str(CAT));
+check("Custom round trip: the user's cookie setting is back",
+      P.prefHasUserValue(COOKIES) && P.getIntPref(COOKIES) == 4, P.getIntPref(COOKIES));
+check("Custom round trip: no user value in the prefs Strict owns",
+      !withUserValue([...OWNED, SAVED]).length, withUserValue([...OWNED, SAVED]));
+P.clearUserPref(COOKIES);
+P.setStringPref(CAT, "standard");
+
+// A level picked in Settings while Strict is on is the user's choice.
 GlyphStrict.enable();
 P.setStringPref(CAT, "custom");
-check("Custom turns resistFingerprinting off", !P.prefHasUserValue(RFP));
-GlyphStrict.disable();
-check("disable() keeps a Custom category", str(CAT) == "custom", str(CAT));
+check("Custom picked while on: Strict off", !GlyphStrict.enabled);
+check("Custom picked while on: resistFingerprinting put back", !P.prefHasUserValue(RFP));
+check("Custom picked while on: the category stays custom", str(CAT) == "custom", str(CAT));
+check("Custom picked while on: the level's prefs stay as the user left them",
+      P.getBoolPref(TP), P.getBoolPref(TP));
+P.setStringPref(CAT, "standard");
 
-// What Settings' Strict radio writes: half of Strict.
+// ETP Strict picked in Settings, then Strict on and off: the category stays
+// strict, because Strict did not set it.
 P.setStringPref(CAT, "strict");
 check("ETP Strict alone reads as off", !GlyphStrict.enabled);
-check("ETP Strict alone leaves resistFingerprinting off", !P.prefHasUserValue(RFP));
+P.setBoolPref(RFP, true);
+check("ETP Strict and resistFingerprinting set by hand read as off: Strict set neither",
+      !GlyphStrict.enabled);
+P.clearUserPref(RFP);
+GlyphStrict.enable();
+check("ETP Strict, then on: Strict is on", GlyphStrict.enabled);
+GlyphStrict.disable();
+check("ETP Strict, then on and off: category still strict", str(CAT) == "strict", str(CAT));
+check("ETP Strict, then on and off: resistFingerprinting put back", !P.prefHasUserValue(RFP));
+P.setStringPref(CAT, "standard");
+
+// resistFingerprinting cleared by hand while on turns Strict off as a whole.
+GlyphStrict.enable();
+P.clearUserPref(RFP);
+check("resistFingerprinting cleared while on: Strict off", !GlyphStrict.enabled);
+check("... and the category Strict set is put back", str(CAT) == "standard", str(CAT));
+check("... and Firefox's strict list is gone", !P.prefHasUserValue(TP));
 
 GlyphStrict.enable();
-GlyphStrict.disable();
-check("disable(): Strict is off", !GlyphStrict.enabled);
+check("disable(): returns true", GlyphStrict.disable() === true);
 check("disable(): category standard", str(CAT) == "standard", str(CAT));
 check("disable(): no user value in the prefs Strict owns",
-      !withUserValue(OWNED).length, withUserValue(OWNED));
-check("disable(): Firefox cleared its strict list", !P.prefHasUserValue(TP));
-
-P.setBoolPref(RFP, true);
-check("resistFingerprinting outside Strict is cleared", !P.prefHasUserValue(RFP));
+      !withUserValue([...OWNED, SAVED]).length, withUserValue([...OWNED, SAVED]));
+check("disable(): Firefox's strict list is gone", !P.prefHasUserValue(TP));
+check("disable() with Strict off changes nothing", GlyphStrict.disable() === true &&
+      str(CAT) == "standard");
 
 P.clearUserPref("glyph.strict.exemptedDomains");
-P.clearUserPref("glyph.strict.letterboxing");
+
+// Ready for the restart: Custom, then Strict on.
+P.setIntPref(COOKIES, 4);
+GlyphStrict.enable();
+check("before the restart: Strict on from Custom", GlyphStrict.enabled);
 return results;
 """
+
+# After a restart in the middle: Strict is still on, and turning it off
+# gives the Custom setting back. Then a hand-set letterboxing value, for the
+# next restart.
+AFTER_RESTART = HEAD + """
+check("after a restart: Strict still on", GlyphStrict.enabled, str(CAT));
+check("after a restart: resistFingerprinting on", P.getBoolPref(RFP, false));
+GlyphStrict.disable();
+check("after a restart, off: category custom", str(CAT) == "custom", str(CAT));
+check("after a restart, off: the user's cookie setting is back",
+      P.prefHasUserValue(COOKIES) && P.getIntPref(COOKIES) == 4);
+check("after a restart, off: no user value in the prefs Strict owns",
+      !withUserValue([...OWNED, SAVED]).length, withUserValue([...OWNED, SAVED]));
+P.clearUserPref(COOKIES);
+P.setStringPref(CAT, "standard");
+P.setBoolPref(LB, true);
+return results;
+"""
+
+AFTER_SECOND_RESTART = HEAD + """
+check("Strict off across a restart: a hand-set letterboxing value stays",
+      P.getBoolPref(LB, false));
+check("... and Strict stays off", !GlyphStrict.enabled);
+P.clearUserPref(LB);
+
+// Last, because a locked category needs a default value, which stays for the
+// rest of this run.
+// A locked pref (an administrator's policy): Strict refuses rather than
+// turning on half (issue #60). The category has no default value; a policy
+// that locks it gives it one (Policies.sys.mjs:1623-1627), and so does this
+// test, since ContentBlockingPrefs cannot read a locked pref without one.
+D.setStringPref(CAT, "standard");
+check("available with nothing locked", GlyphStrict.available);
+for (const locked of [CAT, RFP]) {
+  P.lockPref(locked);
+  try {
+    check(`${locked} locked: not available`, !GlyphStrict.available);
+    // Not even for a moment: a refused enable() changes no pref, so neither
+    // Firefox's strict list nor resistFingerprinting reaches pages half on.
+    const changed = [];
+    const watcher = { observe(s, t, name) { changed.push(name); } };
+    P.addObserver("", watcher);
+    let returned;
+    try {
+      returned = GlyphStrict.enable();
+    } finally {
+      P.removeObserver("", watcher);
+    }
+    check(`${locked} locked: enable() returns false`, returned === false);
+    check(`${locked} locked: no pref changed, even for a moment`,
+          changed.length == 0, changed.join(", "));
+    check(`${locked} locked: nothing written`,
+          !P.prefHasUserValue(RFP) && !P.prefHasUserValue(TP) && !P.prefHasUserValue(SAVED));
+  } finally {
+    P.unlockPref(locked);
+  }
+}
+GlyphStrict.enable();
+D.setStringPref(CAT, "strict");
+P.lockPref(CAT);
+try {
+  check("category locked after Strict was on: can still turn off", GlyphStrict.canTurnOff);
+  check("... and disable() turns it off", GlyphStrict.disable() === true);
+} finally {
+  P.unlockPref(CAT);
+}
+P.setStringPref(CAT, "standard");
+// Locked to its default (false) while on: Strict is off at once, and nothing
+// it set is left behind the lock.
+GlyphStrict.enable();
+P.lockPref(RFP);
+try {
+  check("resistFingerprinting locked off while on: Strict off", !GlyphStrict.enabled);
+} finally {
+  P.unlockPref(RFP);
+}
+check("... and no user value is left for when the lock goes",
+      !P.prefHasUserValue(RFP) && !P.prefHasUserValue(SAVED) && str(CAT) == "standard",
+      str(CAT));
+// Locked on (a default of true) while on: Strict cannot be turned off.
+GlyphStrict.enable();
+D.setBoolPref(RFP, true);
+P.lockPref(RFP);
+try {
+  check("resistFingerprinting locked on while on: cannot turn off",
+        GlyphStrict.enabled && !GlyphStrict.canTurnOff);
+} finally {
+  P.unlockPref(RFP);
+  D.setBoolPref(RFP, false);
+  GlyphStrict.disable();
+}
+check("... and off once unlocked", !GlyphStrict.enabled && !P.prefHasUserValue(RFP));
+// The category locked to "standard" while Strict is on, as a policy
+// EnableTrackingProtection {Category: "standard", Locked: true} does
+// (Policies.sys.mjs:1620-1638): Strict turns off, and the user value
+// "strict" that Strict wrote behind the lock is put back too, so the user
+// is not back in ETP Strict once the policy goes.
+P.setStringPref(CAT, "standard");
+D.setStringPref(CAT, "standard");
+GlyphStrict.enable();
+check("before the category lock: Strict on", GlyphStrict.enabled);
+P.lockPref(CAT);
+try {
+  check("category locked to standard while on: Strict off", !GlyphStrict.enabled);
+  check("... and nothing Strict owns is left",
+        !P.prefHasUserValue(RFP) && !P.prefHasUserValue(SAVED));
+} finally {
+  P.unlockPref(CAT);
+}
+check("... and once the lock goes, the category is not Strict's 'strict'",
+      str(CAT) == "standard", str(CAT));
+return results;
+"""
+
+
+def _ready(browser, url, module):
+    """Waits for ContentBlockingPrefs and the module to start. Returns
+    whether the built-in module started (None with --module), or raises
+    TimeoutError."""
+    deadline = time.time() + 60
+    while not browser.script("chrome", CATEGORY_READY):
+        if time.time() > deadline:
+            raise TimeoutError("Firefox's ContentBlockingPrefs did not start within 60 seconds.")
+        time.sleep(0.5)
+    if module:
+        browser.script("chrome", MAP_MODULE_DIR, [module.parent.as_uri() + "/"])
+        return None
+    deadline = time.time() + 30
+    started = browser.script("chrome", STARTED, [url])
+    while not started and time.time() < deadline:
+        time.sleep(0.5)
+        started = browser.script("chrome", STARTED, [url])
+    return started
 
 
 def main(argv=None):
@@ -159,40 +353,35 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     url = MODULE_URL
+    module = None
     if args.module:
         module = Path(args.module).resolve()
         url = f"resource://glyph-strict-test/{module.name}"
     run = _load_run()
+    results = []
     with tempfile.TemporaryDirectory(prefix="glyph-strict-") as work:
         browser = run.Browser(args.browser, work)
-        try:
-            browser.start()
-        except run.BrowserDied as e:
-            print(f"The browser did not start: {e}", file=sys.stderr)
-            print(browser.log_tail(), file=sys.stderr)
-            browser.stop()
-            return 2
-        try:
-            deadline = time.time() + 60
-            while not browser.script("chrome", CATEGORY_READY):
-                if time.time() > deadline:
-                    print("FAIL: Firefox's ContentBlockingPrefs did not start within 60 seconds.")
-                    return 1
-                time.sleep(0.5)
-            started = None
-            if args.module:
-                browser.script("chrome", MAP_MODULE_DIR, [module.parent.as_uri() + "/"])
-            else:
-                deadline = time.time() + 30
-                started = browser.script("chrome", STARTED, [url])
-                while not started and time.time() < deadline:
-                    time.sleep(0.5)
-                    started = browser.script("chrome", STARTED, [url])
-            results = browser.script("chrome", STRICT_CHECKS, [url])
-            if started is not None:
-                results.insert(0, ["the built-in module started at browser startup", bool(started), ""])
-        finally:
-            browser.stop()
+        profile = None
+        # Three runs of one profile: the checks, then two restarts.
+        for n, script in enumerate([STRICT_CHECKS, AFTER_RESTART, AFTER_SECOND_RESTART]):
+            try:
+                browser.start(profile=profile)
+            except run.BrowserDied as e:
+                print(f"The browser did not start: {e}", file=sys.stderr)
+                print(browser.log_tail(), file=sys.stderr)
+                browser.stop()
+                return 2
+            profile = browser.profile
+            try:
+                started = _ready(browser, url, module)
+                if started is not None:
+                    results.append([f"start {n + 1}: the built-in module started", bool(started), ""])
+                results += browser.script("chrome", script, [url])
+            except TimeoutError as e:
+                print(f"FAIL: {e}")
+                return 1
+            finally:
+                browser.stop()
 
     failed = 0
     for name, ok, detail in results:
@@ -204,3 +393,6 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+

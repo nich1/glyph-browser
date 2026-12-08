@@ -128,7 +128,31 @@ zizmor) catch some of these; the rest only you can check.
 - **Grep the docs for what you changed.** When a change settles a path, file
   name, exit code or procedure that a document already describes (a spike, a
   README, a design), `git grep` `docs/` and the READMEs for the old wording
-  and update every hit in the same pull request (#33, #50, #55).
+  and update every hit in the same pull request (#33, #50, #55). The same
+  goes for what a change makes untrue: a patch's header, a comment or a test
+  saying something is "not yet" done or "no UI yet" (`git grep -n "yet"
+  patches/ tests/ docs/`) (#78).
+- **A change follows every decision about it, including later ones.** Read
+  the `docs/DECISIONS.md` lines the change touches as they are on `main`
+  today, not as the design quoted them, and check the code you build on
+  against them too: a merged module can predate a decision (#78).
+- **Locks and policies, before and after the user's choice.** For a control
+  that writes a pref, say what happens when that pref, or one it depends on,
+  is locked or set by a policy: while the feature is off, and after the user
+  has turned it on. Test each with the lock or the policy really in place
+  (a runtime test can lock a pref, or rewrite `distribution/policies.json`
+  and send `EnterprisePolicies:Restart`), and delete the guard to see the
+  test fail (#78). A locked pref reads its default, not its user value
+  (`Preferences.cpp:1290`): code that compares or restores user values must
+  read behind the lock, and the test must lock the pref at a value other
+  than the one the code wrote. Read the control's text in each of those
+  states too (#78).
+- **New UI is checked as assistive technology and the keyboard reach it.**
+  A runtime test reads each new control's accessible name and description
+  through `nsIAccessibilityService`, not the element's `.label`, and reaches
+  and operates it with the keyboard (`nsITextInputProcessor`). A control's
+  disabled reason is in its own description, and something focusable sits
+  beside it (#78).
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.
@@ -137,7 +161,9 @@ zizmor) catch some of these; the rest only you can check.
   where that condition decides it, in the function that decides, not the
   setting's name. Read that function to its first `if`. For each "because",
   "so" or explaining colon in your diff, name the line; a reason you cannot
-  point to is removed (#24, #33, #38, #45).
+  point to is removed (#24, #33, #38, #45). When the deciding `if` has
+  several branches (`A && !B || C`), the sentence covers every branch, not
+  the one the change met first (#78).
   This covers comments in workflows and scripts too, and a number carried
   over from an older file: re-measure it or cite where it came from (#4, #51).
 - **A line citation points at the line that does it.** Open each `file:line`
@@ -187,7 +213,10 @@ zizmor) catch some of these; the rest only you can check.
   cannot both merge as they are; read the file it names. Also run
   `scripts/check.sh` on a scratch merge of your branch and theirs when either
   touches `scripts/check.sh` or `.github/`. Say in the description which pull
-  requests touch the same files and which must merge first.
+  requests touch the same files and which must merge first. A new patch's
+  number (`patches/<area>/NNN-*.patch`) is one no open pull request's new
+  patch in the same folder uses: two patches with one number apply in an
+  order nobody chose (#78).
 
 ## When a step fails
 
