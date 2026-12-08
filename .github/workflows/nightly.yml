@@ -273,6 +273,7 @@ jobs:
           set -euo pipefail
           stage="$RUNNER_TEMP/stage"
           chmod +x "$stage"/mar-tools/signmar "$stage"/mar-tools/mar
+          mkdir -p "$RUNNER_TEMP/signed"
           export SIGNMAR="$stage/mar-tools/signmar" LD_LIBRARY_PATH="$stage/mar-tools"
           bash scripts/release/sign-mars.sh --cert keys/update/nightly_aurora_level3_primary.der \
             --out "$RUNNER_TEMP/signed" "$stage"/mars/*/*.complete.mar
@@ -319,6 +320,7 @@ jobs:
           export P12_PASS
           openssl pkcs12 -export -inkey "$keys/key.pem" -in "$keys/cert.pem" -name glyph-mar-1 \
             -passout env:P12_PASS -out "$keys/key.p12"
+          mkdir -p "$RUNNER_TEMP/signed"
           export SIGNMAR="$stage/mar-tools/signmar" LD_LIBRARY_PATH="$stage/mar-tools"
           GLYPH_MAR_SIGNING_P12="$(base64 -w0 "$keys/key.p12")" GLYPH_MAR_SIGNING_P12_PASSWORD="$P12_PASS" \
             bash scripts/release/sign-mars.sh --cert "$keys/cert.der" \
