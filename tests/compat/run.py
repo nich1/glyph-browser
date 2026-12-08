@@ -203,11 +203,19 @@ class Browser:
         self.log = None
         self.starts = 0
 
-    def start(self, wait=120, prefs=None):
-        """prefs: extra user prefs, {name: value}, for a test that needs them."""
+    def start(self, wait=120, prefs=None, profile=None):
+        """prefs: extra user prefs, {name: value}, for a test that needs them.
+        profile: an existing profile folder to start again (a restart), instead
+        of a fresh one."""
         self.starts += 1
-        profile = self.work / f"profile-{self.starts}"
-        profile.mkdir(parents=True)
+        if profile is None:
+            profile = self.work / f"profile-{self.starts}"
+            profile.mkdir(parents=True)
+        else:
+            profile = Path(profile)
+            # The previous run's port; Marionette writes the new one.
+            (profile / "MarionetteActivePort").unlink(missing_ok=True)
+        self.profile = profile
         # Port 0: Marionette picks a free port and writes it to the profile.
         # Nothing else is set unless the caller asks: the test runs Glyph's
         # own settings.

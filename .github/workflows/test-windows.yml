@@ -235,7 +235,7 @@ jobs:
 
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back
-      # (patches/ui/070-strict-mode-settings.patch); a screenshot is kept.
+      # (patches/ui/080-strict-mode-settings.patch); a screenshot is kept.
       - name: Strict mode in Settings
         env:
           EXE: ${{ steps.unpack.outputs.exe }}

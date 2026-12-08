@@ -258,7 +258,7 @@ jobs:
 
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back
-      # (patches/ui/070-strict-mode-settings.patch); a screenshot is kept.
+      # (patches/ui/080-strict-mode-settings.patch); a screenshot is kept.
       - name: Strict mode in Settings
         run: python3 tests/runtime/strict_settings_check.py --browser firefox-src/obj-glyph/dist/bin/glyph --out strict-settings-linux
 

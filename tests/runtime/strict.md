@@ -4,7 +4,7 @@ How to verify by hand, in a built Glyph, the module behind the Strict switch,
 [`patches/ui/040-strict-mode-module.patch`](../../patches/ui/040-strict-mode-module.patch)
 ([design](../../docs/strict-switch.md), section 2.2). The steps below turn
 Strict on and off from the Browser Console, to test the module apart from its
-Settings card ([`070-strict-mode-settings.patch`](../../patches/ui/070-strict-mode-settings.patch),
+Settings card ([`080-strict-mode-settings.patch`](../../patches/ui/080-strict-mode-settings.patch),
 checked by [`strict_settings_check.py`](strict_settings_check.py)). Stock Firefox 161.0.1
 has no such module: the import in step 1 fails with "Failed to load".
 
@@ -91,24 +91,29 @@ GlyphStrict.disable();
 Expect `false`, the category `"standard"` and no user value for the other
 four. In `about:config`, search for `resistFingerprinting`: none of
 `privacy.resistFingerprinting`, `.letterboxing` and `.exemptedDomains` is
-bold (bold marks a user value).
+bold (bold marks a user value), and `glyph.strict.saved` has no value.
 
 Clean up with `Services.prefs.clearUserPref("glyph.strict.exemptedDomains")`.
 
-## 6. Startup
+## 6. Off undoes only what Strict set
 
-Turn Strict on (step 2), restart, and check that `GlyphStrict.enabled` is
-still `true` and `show()` unchanged: the state is the prefs themselves.
-
-Then check that startup puts a half-set profile right. Turn Strict off (step
-5) and quit. In the profile folder (`about:profiles` shows it), add this line
-to `user.js`, which Firefox applies at every start:
+Pick **Custom** in Settings and change the cookie setting, or in the console:
 
 ```js
-user_pref("privacy.resistFingerprinting", true);
+Services.prefs.setIntPref("network.cookie.cookieBehavior", 4);
+Services.prefs.getStringPref("browser.contentblocking.category");
 ```
 
-Start Glyph and check
-`Services.prefs.prefHasUserValue("privacy.resistFingerprinting")` is `false`:
-the category is not "strict", so the module cleared it at startup. Remove the
-line from `user.js` afterwards.
+Expect `"custom"`. Turn Strict on and off (step 5): the category is
+`"custom"` again and `network.cookie.cookieBehavior` is 4. Clear it and pick
+Standard again.
+
+With Strict off, set `privacy.resistFingerprinting.letterboxing` to true in
+`about:config`: it stays true, also after a restart. Strict writes nothing
+while it is off. Reset it afterwards.
+
+## 7. Startup
+
+Turn Strict on (step 2), restart, and check that `GlyphStrict.enabled` is
+still `true` and `show()` unchanged. Turn it off: the prefs read as before
+step 2.

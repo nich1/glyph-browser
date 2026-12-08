@@ -123,7 +123,27 @@ zizmor) catch some of these; the rest only you can check.
 - **Grep the docs for what you changed.** When a change settles a path, file
   name, exit code or procedure that a document already describes (a spike, a
   README, a design), `git grep` `docs/` and the READMEs for the old wording
-  and update every hit in the same pull request (#33, #50, #55).
+  and update every hit in the same pull request (#33, #50, #55). The same
+  goes for what a change makes untrue: a patch's header, a comment or a test
+  saying something is "not yet" done or "no UI yet" (`git grep -n "yet"
+  patches/ tests/ docs/`) (#78).
+- **A change follows every decision about it, including later ones.** Read
+  the `docs/DECISIONS.md` lines the change touches as they are on `main`
+  today, not as the design quoted them, and check the code you build on
+  against them too: a merged module can predate a decision (#78).
+- **Locks and policies, before and after the user's choice.** For a control
+  that writes a pref, say what happens when that pref, or one it depends on,
+  is locked or set by a policy: while the feature is off, and after the user
+  has turned it on. Test each with the lock or the policy really in place
+  (a runtime test can lock a pref, or rewrite `distribution/policies.json`
+  and send `EnterprisePolicies:Restart`), and delete the guard to see the
+  test fail (#78).
+- **New UI is checked as assistive technology and the keyboard reach it.**
+  A runtime test reads each new control's accessible name and description
+  through `nsIAccessibilityService`, not the element's `.label`, and reaches
+  and operates it with the keyboard (`nsITextInputProcessor`). A control's
+  disabled reason is in its own description, and something focusable sits
+  beside it (#78).
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.
@@ -172,7 +192,10 @@ zizmor) catch some of these; the rest only you can check.
   cannot both merge as they are; read the file it names. Also run
   `scripts/check.sh` on a scratch merge of your branch and theirs when either
   touches `scripts/check.sh` or `.github/`. Say in the description which pull
-  requests touch the same files and which must merge first.
+  requests touch the same files and which must merge first. A new patch's
+  number (`patches/<area>/NNN-*.patch`) is one no open pull request's new
+  patch in the same folder uses: two patches with one number apply in an
+  order nobody chose (#78).
 
 ## When a step fails
 
