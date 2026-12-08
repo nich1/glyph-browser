@@ -115,6 +115,11 @@ zizmor) catch some of these; the rest only you can check.
   could make it false (a second check, a platform-specific path, a separate
   permission) and name what you searched. Otherwise write what you checked,
   not an absolute (#51, #54).
+- **A pref is a record on disk.** A value Glyph keeps in a pref, even
+  briefly, is saved to the profile's `prefs.js`: Firefox queues a save 500 ms
+  after any pref change (`modules/libpref/Preferences.cpp:4055-4067`). Never
+  write that such a value is "not stored" or "never recorded"; say where it
+  is written and until when it is cleared (#67, #77).
 - **"Everywhere" means every spelling.** When a change replaces a name or a
   value everywhere, search for the old one case-insensitively and in each
   form it takes (`#ff9565`, `#FF9565`, `rgb(255, 149, 101)`, a token name),

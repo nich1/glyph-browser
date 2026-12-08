@@ -12,9 +12,13 @@ which observes them, accepts only known values, writes Firefox's prefs and
 clears the input:
 
 - messaging-system-action.glyph.firstrun.use: "personal", "work" or
-  "shared", read only by the screens' targeting. The module writes nothing
-  for it, clears any other value at once, clears it when the DNS behaviour
-  is applied and at every startup, and never logs or records it.
+  "shared", read only by the screens' targeting. The module writes no
+  other pref for it and never logs or sends it. While it has a user value,
+  Firefox saves it to the profile's prefs.js on this device (a save is
+  queued 500 ms after any pref change, modules/libpref/Preferences.cpp:
+  4055-4067), so it is on disk until cleared. The module clears any other
+  value at once, clears it when a known DNS behaviour is applied, and clears
+  it at every startup.
 - messaging-system-action.glyph.firstrun.dnsMode: "always" sets
   network.trr.mode to 2, "network" to 5, "auto" clears its user value
   (network.trr.mode: modules/libpref/init/StaticPrefList.yaml:16456-16459,
@@ -62,10 +66,10 @@ index a96b576..b47e8bd 100644
  #endif
 diff --git a/browser/components/protections/GlyphFirstRun.sys.mjs b/browser/components/protections/GlyphFirstRun.sys.mjs
 new file mode 100644
-index 0000000..a71d59f
+index 0000000..a7a741f
 --- /dev/null
 +++ b/browser/components/protections/GlyphFirstRun.sys.mjs
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,249 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -81,11 +85,14 @@ index 0000000..a71d59f
 + *
 + * - glyph.firstrun.use: "personal", "work" or "shared". Where Glyph will
 + *   mostly be used. It is read only by the screens' own targeting, so the
-+ *   module writes nothing for it. It never leaves the device: the module
-+ *   never logs, records or sends it, clears any other value at once, clears
-+ *   it when the DNS behaviour is applied (the answer is not needed after
-+ *   that), and clears it at every startup in case the page was closed before
-+ *   that.
++ *   module writes no other pref for it and never logs or sends it. While it
++ *   has a user value, Firefox saves it with the other prefs to the profile's
++ *   prefs.js (a save is queued 500 ms after any pref change,
++ *   modules/libpref/Preferences.cpp:4055-4067), so it is on disk, on this
++ *   device only, until cleared. The module clears any other value at once,
++ *   clears it when a known DNS behaviour is applied (the answer is not
++ *   needed after that), and clears it at every startup in case the page was
++ *   closed before that.
 + * - glyph.firstrun.dnsMode: "always" (network.trr.mode 2, TRR first),
 + *   "network" (network.trr.mode 5, explicitly off) or "auto" (no user value
 + *   for network.trr.mode, so Glyph's default applies). These are the values
@@ -264,12 +271,13 @@ index 0000000..a71d59f
 +        } else {
 +          Services.prefs.setIntPref(PREF_TRR_MODE, mode);
 +        }
++        // The use answer only preselects the DNS behaviour; once that is
++        // chosen, it is not needed. An unknown value chose nothing, so the
++        // answer stays for the screen.
++        Services.prefs.clearUserPref(INPUT_PREFS.use);
 +      }
 +    } finally {
 +      Services.prefs.clearUserPref(INPUT_PREFS.dnsMode);
-+      // The use answer only preselects the DNS behaviour; once that is
-+      // chosen, it is not needed.
-+      Services.prefs.clearUserPref(INPUT_PREFS.use);
 +    }
 +  },
 +

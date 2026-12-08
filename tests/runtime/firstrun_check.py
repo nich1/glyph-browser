@@ -147,14 +147,21 @@ check("dnsMode network: network.trr.mode 5 (user value)",
 P.setStringPref(MODE, "auto");
 check("dnsMode auto: no user value for network.trr.mode", !user(TRR_MODE));
 P.setIntPref(TRR_MODE, 5);
+// An unknown dnsMode chose nothing, so the use answer stays for the screen.
+P.setStringPref(USE, "work");
 for (const bad of ["Always", "3", ""]) {
   P.setStringPref(MODE, bad);
   check(`dnsMode "${bad}" changes nothing and is cleared`,
         P.getIntPref(TRR_MODE) == 5 && !user(MODE));
+  check(`dnsMode "${bad}" leaves the use answer`,
+        P.getStringPref(USE, "") == "work", P.getStringPref(USE, ""));
 }
 P.setIntPref(MODE, 3);
 check("a dnsMode of the wrong type changes nothing and is cleared",
       P.getIntPref(TRR_MODE) == 5 && !user(MODE));
+check("a dnsMode of the wrong type leaves the use answer",
+      P.getStringPref(USE, "") == "work", P.getStringPref(USE, ""));
+P.clearUserPref(USE);
 resetOutputs();
 
 // Provider.
