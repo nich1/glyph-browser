@@ -210,8 +210,8 @@ are `signmar` and `mar` from this same run's Linux build, `certutil` and
   `ChannelPrefs` framework (`modules/libpref/Preferences.cpp:6175-6194`);
   `scripts/updater.sh` makes that framework return `nightly` for a nightly
   build (`toolkit/mozapps/macos-frameworks/ChannelPrefs/ChannelPrefs.mm:9-18`),
-  and `scripts/ci/make-mar.sh` fails a build whose packaged channel is not
-  its own. Until
+  and, with the updater on, `scripts/ci/make-mar.sh` fails a build whose
+  packaged channel is not its own. Until
   a macOS updater proof passes, the release still makes and signs the macOS
   MAR and attaches it, but the feed serves the macOS targets an empty
   `<updates></updates>`. macOS users install a new release from the `.dmg`.

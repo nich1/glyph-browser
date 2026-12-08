@@ -145,6 +145,6 @@ jobs:
           gh release delete nightly --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
           gh release create nightly --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --prerelease --latest=false \
-            --title "Glyph Nightly $(date -u +%Y-%m-%d) (${SHA:0:7})" \
+            --title "Glyph Nightly $(TZ=UTC git log -1 --date=format-local:%Y-%m-%d --format=%cd "$SHA") (${SHA:0:7})" \
             --notes-file notes.md "out/$NAME" out/SHA256SUMS
           echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/nightly" >> "$GITHUB_STEP_SUMMARY"
