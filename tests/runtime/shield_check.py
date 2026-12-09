@@ -250,11 +250,26 @@ PRIVATE_CHECKS = HEAD + """
 const glyphUserPrefs = () => Services.prefs.getChildList("glyph.")
   .filter(n => Services.prefs.prefHasUserValue(n)).sort().join(",");
 const prefsBefore = glyphUserPrefs();
-const win = OpenBrowserWindow({ private: true });
-await until(() => win.document?.readyState == "complete" && win.delayedStartupPromise, 30000);
-await win.delayedStartupPromise;
+// Resolves at the new window's browser-delayed-startup-finished
+// (browser/modules/BrowserWindowTracker.sys.mjs, promiseOpenWindow). Each
+// wait is bounded and recorded, so a stall names its step.
+const { BrowserWindowTracker } = ChromeUtils.importESModule(
+  "resource:///modules/BrowserWindowTracker.sys.mjs");
+const win = await Promise.race([
+  BrowserWindowTracker.promiseOpenWindow({ private: true }),
+  new Promise(r => setTimeout(() => r(null), 60000)),
+]);
+check("private: the window opened and finished its startup", !!win);
+if (!win) {
+  return results;
+}
 check("a private window opened", PrivateBrowsingUtils.isWindowPrivate(win));
-check("private: the page loaded", await load(win), win.gBrowser.currentURI.spec);
+const pageLoaded = await load(win);
+check("private: the page loaded", pageLoaded, win.gBrowser?.currentURI.spec);
+if (!pageLoaded) {
+  win.close();
+  return results;
+}
 win.focus();
 let popup = await openPanel(win);
 check("private: the trust panel opened", popup?.state == "open", popup?.state);
@@ -340,6 +355,10 @@ def main(argv=None):
             server.shutdown()
             return 2
         try:
+            # Each check script waits for windows, pages and panels in bounded
+            # steps of up to 30 seconds; Marionette's default script timeout
+            # is 30 seconds in all.
+            browser.send("WebDriver:SetTimeouts", {"script": 240000})
             deadline = time.time() + 120
             running = browser.script("chrome", UBO_RUNNING, [UBO_ID])
             while not running and time.time() < deadline:
@@ -364,8 +383,13 @@ def main(argv=None):
                         print(f"No screenshot: {e}")
                     browser.script("chrome", _async(SCREENSHOT_OFF), script_args)
             if any(name == "the trust panel has #glyph-shield-section" and ok for name, ok, _ in normal):
-                results += browser.script("chrome", _async(DISABLED_CHECKS), script_args)
-                results += browser.script("chrome", _async(PRIVATE_CHECKS), script_args)
+                for name, body in (("uBlock Origin disabled", DISABLED_CHECKS),
+                                   ("private window", PRIVATE_CHECKS)):
+                    try:
+                        results += browser.script("chrome", _async(body), script_args)
+                    except RuntimeError as e:
+                        # Keep the results so far; name the script that broke.
+                        results.append([f"{name}: the check script finished", False, str(e)])
         finally:
             browser.stop()
             server.shutdown()
