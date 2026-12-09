@@ -3,6 +3,7 @@
 
     tests/runtime/update_check.py --install DIR --mar FILE --newer V
         [--older V ...] [--plain-download]
+        [--feed FEED --channel C --target T]
 
 DIR is an installed or unpacked build with the updater, which this script
 changes: it adds an AppUpdateURL policy to DIR/distribution/policies.json, so
@@ -24,6 +25,19 @@ In the browser's chrome context it runs Firefox's own update check
 
 Each offer has a build ID the installed build does not have, as a replay of
 another build would.
+
+--feed FEED serves a feed as scripts/release/feed.py wrote it (FEED holds
+update/<channel>/<target>/update.xml) instead of a made-up offer, for the
+--newer check and the download, and the AppUpdateURL policy then keeps
+Glyph's own path, /update/%CHANNEL%/%BUILD_TARGET%/update.xml
+(patches/updater/010-update-url.patch). The browser must ask for
+update/C/T/update.xml exactly, its built-in update URL
+(Services.appinfo.updateURL, which an AppUpdateURL policy replaces,
+toolkit/mozapps/update/UpdateService.sys.mjs:5501-5509, before
+UpdateUtils.formatUpdateURL fills in the variables, :5524) must be
+feed.py's FEED_URL, and the feed's offer must be FILE, at its GitHub Releases
+address, for appVersion --newer. The MAR is served from 127.0.0.1 in place
+of that address. The --older offers stay made up, on the same path.
 
 --plain-download also checks that the MAR came through Firefox's own
 downloader, not Windows' Background Intelligent Transfer Service (BITS):
@@ -50,6 +64,7 @@ import argparse
 import http.server
 import importlib.util
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -61,6 +76,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 # A build ID no build has: each offer is "another build".
 OFFER_BUILD_ID = "20990101000000"
+# Where feed.py's MARs live, and the URL every build asks (feed.py, FEED_URL).
+RELEASES = "https://github.com/nich1/glyph-browser/releases"
+FEED_URL = "https://nich1.github.io/glyph-updates/update/%CHANNEL%/%BUILD_TARGET%/update.xml"
 
 
 def _load_run():
@@ -74,10 +92,15 @@ class Feed:
     """A static feed on 127.0.0.1: update.xml and the MAR, with byte ranges,
     which Firefox's incremental downloader asks for. Records each request."""
 
-    def __init__(self, mar):
+    def __init__(self, mar, feed_dir=None):
         self.mar = Path(mar).read_bytes()
         self.xml = b"<?xml version=\"1.0\"?><updates></updates>"
         self.requests = []
+        # --feed: update.xml files from feed.py, served at their own paths
+        # unless an offer() replaces them; the MAR at /download/<its name>.
+        self.feed_dir = Path(feed_dir) if feed_dir else None
+        self.override = None
+        self.mar_path = f"/download/{Path(mar).name}" if feed_dir else "/update.mar"
         feed = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -87,7 +110,7 @@ class Feed:
             def do_HEAD(self):
                 # BITS asks for the size first; the browser's downloader doesn't.
                 self._log("HEAD")
-                if self.path.split("?", 1)[0] == "/update.mar":
+                if self.path.split("?", 1)[0] == feed.mar_path:
                     self.send_response(200)
                     self.send_header("Content-Type", "application/octet-stream")
                     self.send_header("Content-Length", str(len(feed.mar)))
@@ -106,9 +129,18 @@ class Feed:
             def do_GET(self):
                 path = self.path.split("?", 1)[0]
                 self._log("GET")
-                if path == "/update.xml":
+                if feed.feed_dir is None and path == "/update.xml":
                     self._send(200, feed.xml, "text/xml")
-                elif path == "/update.mar":
+                elif feed.feed_dir is not None and path.startswith("/update/") and path.endswith("/update.xml"):
+                    if feed.override is not None:
+                        self._send(200, feed.override, "text/xml")
+                        return
+                    f = feed.feed_dir / path.lstrip("/")
+                    if ".." in path.split("/") or not f.is_file():
+                        self._send(404, b"", "text/plain")
+                        return
+                    self._send(200, feed.local(f.read_text(encoding="utf-8")).encode(), "text/xml")
+                elif path == feed.mar_path:
                     self._send_mar()
                 else:
                     self._send(404, b"", "text/plain")
@@ -147,14 +179,28 @@ class Feed:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def local(self, xml):
+        """A feed.py file with the MAR's GitHub Releases address replaced by
+        this server's."""
+        return re.sub(re.escape(RELEASES) + r"/download/[^/\"]+/", f"{self.url}/download/", xml)
+
     def offer(self, version):
-        self.xml = (
+        if self.feed_dir is not None:
+            self.override = self.made_up(version)
+            return
+        self.xml = self.made_up(version)
+
+    def made_up(self, version):
+        return (
             '<?xml version="1.0" encoding="UTF-8"?>\n<updates>\n'
             f'  <update type="minor" appVersion="{version}" displayVersion="{version}" '
             f'buildID="{OFFER_BUILD_ID}" detailsURL="{self.url}/details">\n'
-            f'    <patch type="complete" URL="{self.url}/update.mar" size="{len(self.mar)}"/>\n'
+            f'    <patch type="complete" URL="{self.url}{self.mar_path}" size="{len(self.mar)}"/>\n'
             "  </update>\n</updates>\n"
         ).encode()
+
+    def use_feed(self):
+        self.override = None
 
     def close(self):
         self.server.shutdown()
@@ -169,6 +215,7 @@ return (async () => {
     "resource://gre/modules/AppConstants.sys.mjs");
   const out = {
     appVersion: Services.appinfo.version,
+    baseURL: Services.appinfo.updateURL,
     buildID: Services.appinfo.appBuildID,
     updater: AppConstants.MOZ_UPDATER,
     bits: AppConstants.MOZ_BITS_DOWNLOAD,
@@ -263,11 +310,30 @@ def main(argv=None):
     ap.add_argument("--older", action="append", default=[])
     ap.add_argument("--plain-download", action="store_true")
     ap.add_argument("--timeout", type=int, default=300, help="seconds the download may take")
+    ap.add_argument("--feed", help="a feed as scripts/release/feed.py wrote it")
+    ap.add_argument("--channel", help="with --feed: the channel the build must ask for")
+    ap.add_argument("--target", help="with --feed: the build target it must ask for")
     args = ap.parse_args(argv)
+    if args.feed and not (args.channel and args.target):
+        ap.error("--feed needs --channel and --target")
+    want_path = f"/update/{args.channel}/{args.target}/update.xml" if args.feed else None
+    if args.feed:
+        served = Path(args.feed) / want_path.lstrip("/")
+        if not served.is_file():
+            raise SystemExit(f"{served} does not exist: the feed has no file for {args.channel} and {args.target}")
+        xml = served.read_text(encoding="utf-8")
+        want_url = f"{RELEASES}/download/"
+        if f'URL="{want_url}' not in xml or f'/{Path(args.mar).name}"' not in xml \
+                or f'appVersion="{args.newer}"' not in xml:
+            raise SystemExit(f"{served} does not offer {Path(args.mar).name} from {want_url} as appVersion {args.newer}:\n{xml}")
+        print(f"      feed file {want_path}:\n{xml}")
 
     run = _load_run()
-    feed = Feed(args.mar)
-    add_policy(args.install, f"{feed.url}/update.xml")
+    feed = Feed(args.mar, args.feed)
+    if args.feed:
+        add_policy(args.install, f"{feed.url}/update/%CHANNEL%/%BUILD_TARGET%/update.xml")
+    else:
+        add_policy(args.install, f"{feed.url}/update.xml")
     work = Path(tempfile.mkdtemp(prefix="glyph-update-check-"))
     browser = run.Browser(find_exe(args.install), work)
     try:
@@ -296,18 +362,32 @@ def main(argv=None):
             else:
                 fail(f"an update with appVersion {version} is chosen as newer")
 
-        feed.offer(args.newer)
+        if args.feed:
+            feed.use_feed()
+            before_check = len(feed.requests)
+        else:
+            feed.offer(args.newer)
         got = browser.script("chrome", CHECK)
         print(f"      offered {args.newer}: {json.dumps(got)}")
         if got["selected"] == args.newer:
             ok(f"an update with appVersion {args.newer} is chosen")
         else:
             fail(f"an update with appVersion {args.newer} is not chosen")
+        if args.feed:
+            asked = sorted({r["path"] for r in feed.requests[before_check:] if r["path"].endswith("/update.xml")})
+            if asked == [want_path]:
+                ok(f"the browser asked for {want_path}, the feed file for its channel and build target")
+            else:
+                fail(f"the browser asked for {asked}, not {want_path}")
+            if got.get("baseURL") == FEED_URL:
+                ok(f"the build's own update URL is {FEED_URL}")
+            else:
+                fail(f"the build's own update URL is {got.get('baseURL')!r}, not {FEED_URL}")
 
         before = len(feed.requests)
         dl = browser.script("chrome", DOWNLOAD, [args.timeout * 1000])
         print(f"      download: {json.dumps(dl)}")
-        mar_requests = [r for r in feed.requests[before:] if r["path"] == "/update.mar"]
+        mar_requests = [r for r in feed.requests[before:] if r["path"] == feed.mar_path]
         size = len(feed.mar)
         if dl.get("started") != dl.get("success"):
             fail(f"downloadUpdate did not start the download: {dl}")

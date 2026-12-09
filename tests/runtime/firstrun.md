@@ -9,6 +9,13 @@ do ([`firstrun_screens_check.py`](firstrun_screens_check.py) checks the
 screens themselves). Stock Firefox 161.0.1 has no such module: the import in
 step 1 fails with "Failed to load".
 
+`firstrun_screens_check.py`'s network assertion fails only requests
+attributed to the welcome page: its loading or triggering principal, or the
+page in its tab. A fetch the page causes in the parent process, such as
+`ms-action-allowlists` from `AboutWelcomeParent`, has the system principal
+and is only printed, not judged. Capturing those on the wire is first-run
+PR 5's scope ([design](../../docs/first-run.md), section 10).
+
 [`firstrun_check.py`](firstrun_check.py) runs the same steps, and more, over
 Marionette: `python3 tests/runtime/firstrun_check.py --browser <path to glyph>`.
 CI runs it after the Strict mode check, in the Linux build (`build-linux.yml`)

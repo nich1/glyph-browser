@@ -12,7 +12,10 @@ every problem the pull request had goes in its own ledger file,
 
 1. **Check it is ready.** An independent verifier passed it (no open *wrong
    behaviour* findings), every check is green on the head commit
-   (`gh pr checks <n>`), and it does not conflict with `main`.
+   (`gh pr checks <n>`), except the macOS ones (`Build (macOS arm64)` and
+   `Preflight / configure (macos)`), which do not gate a merge (owner,
+   2026-12-09: GitHub's macOS runners often take hours to start; the macOS
+   build still runs on `main` after the merge), and it does not conflict with `main`.
    *Check:* the verifier's verdict and the green checks are for the same
    head commit. A push after the verdict needs the changed part verified
    again, except a commit that only writes its ledger file (step 4).
@@ -46,7 +49,7 @@ every problem the pull request had goes in its own ledger file,
    build. Never rebase or force-push. A commit that only writes the pull
    request's own ledger file needs no new verdict; any other push after the
    verdict does (step 1).
-   *Check:* the checks on the new head are green.
+   *Check:* the checks on the new head are green (macOS ones aside, step 1).
 
 5. **Retarget anything stacked on it.** `gh pr list --base <branch>` lists
    pull requests whose base is this one's branch. Change each to `main`

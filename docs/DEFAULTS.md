@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 86 preferences (28 `lockPref`, 58 `defaultPref`) and 12 top-level policies.
+Totals: 86 preferences (28 `lockPref`, 58 `defaultPref`) and 13 top-level policies.
 
 ## Summary by decision
 
@@ -19,6 +19,7 @@ Totals: 86 preferences (28 `lockPref`, 58 `defaultPref`) and 12 top-level polici
 | Foundation | Build: GitHub Actions | Not a setting | Build track |
 | Foundation | Name and licence | Not a setting | Branding track |
 | Philosophy | Works by default, stricter on demand | Preferences, plus a patch for the UI | [Philosophy](#philosophy-works-by-default-stricter-on-demand) |
+| Philosophy | Shield: "Report broken site" hidden, because it reports to Mozilla | Policy | [Report broken site](#report-broken-site-hidden) |
 | Security | Updates: own auto-updater, key and feed; release and nightly channels; Windows per user; every 6 hours, background download, install on restart | Build options gated on Glyph's certificates, three patches, preferences | [Updates](#security-updates) |
 | Security | Safe Browsing: off; uBlock Origin's malware and phishing lists instead | Preferences; uBlock Origin's managed storage | [Safe Browsing](#security-safe-browsing-off), [uBlock Origin](#privacy-ublock-origin-bundled-and-security-its-malware-and-phishing-lists) |
 | Security | Certificate revocation: CRLite | Preferences (upstream default, pinned) | [CRLite](#security-certificate-revocation-crlite) |
@@ -46,6 +47,7 @@ Totals: 86 preferences (28 `lockPref`, 58 `defaultPref`) and 12 top-level polici
 | Usability | Theme: dark | Preference | [Theme](#usability-theme) |
 | Usability | New tab widgets that load from the network: hidden | Preferences | [New tab page](#background-connections-new-tab-page) |
 | Usability | Bookmarks toolbar: always shown | Preference | [Bookmarks toolbar](#usability-bookmarks-toolbar) |
+| Usability | First-run screen: Glyph's screens in about:welcome | Preferences, branding and a patch | [First-run screen](#usability-first-run-screen) |
 
 ## Philosophy: works by default, stricter on demand
 
@@ -54,6 +56,14 @@ The defaults below stay inside Firefox's "Standard" Enhanced Tracking Protection
 `policies.json` does not use the `Cookies` or `EnableTrackingProtection` policies, because either one forces the category to "Custom" (`ContentBlockingPrefs.sys.mjs:407`).
 
 The per-site shield and the Strict switch are new UI: see [Needs a patch](#needs-a-patch-or-later-track).
+
+### Report broken site: hidden
+
+Firefox's "Report broken site" sends the report to Mozilla: with `datareporting.healthreport.uploadEnabled` locked false (see [Telemetry](#privacy-telemetry)), `ReportBrokenSite.enabled` is false (`browser/components/reportbrokensite/ReportBrokenSite.sys.mjs:420-426`) and the command opens a tab on webcompat.com with the page's address and details instead (`:721-742`). The shield decision hides it ([design](shield.md), section 4). Firefox 161 shows it in the Help menu, the app menu's Help view and the protections panel. The protections panel is not what the address bar's shield opens by default in 161: `browser.urlbar.trustPanel.featureGate` is true (`browser/app/profile/firefox.js:518`), which hides the panel's icon (`browser/themes/shared/identity-block/identity-block.css:346-356`) and makes `showProtectionsPopup` return at once (`browser/base/content/browser-siteProtections.js:2683-2685`); the trust panel opens instead, and it has no Report broken site button (`browser/components/controlcenter/content/trustPanel.inc.xhtml`).
+
+| Policy | Value | What it hides | Verified at |
+|---|---|---|---|
+| `DisableFeedbackCommands` | true | Disallows the `feedbackCommands` feature. Hidden, each time the protections panel, the Help menu or the app menu opens (`ReportBrokenSite.sys.mjs:436-441`, `:574-578`; `browser/base/content/browser-siteProtections.js:1832`): the `cmd_reportBrokenSite` command (`ReportBrokenSite.sys.mjs:680-682`), and with it the protections panel's "Report broken site" button (when that panel is used) and the separator above it, which copy the command's attributes (`protectionsPanel.inc.xhtml:51-57`; `dom/xul/XULBroadcastManager.cpp:91-95`, `:432-452`), and Help > Report broken site (`ReportBrokenSite.sys.mjs:698-701`), which the app menu's Help view then leaves out (`browser/components/customizableui/content/panelUI.js:841-844`). Disabled, not hidden: Help > Share ideas and feedback (`browser/base/content/utilityOverlay.js:551-553`) and Help > Report deceptive site / This isn't a deceptive site (`browser/base/content/browser-safebrowsing.js:32-44`). Not covered: the About dialog's "Submit feedback" link, which only builds with the updater (`browser/base/content/aboutDialog.js:175-183`) | Schema `policies-schema.json:1423`; code `Policies.sys.mjs:1260-1266` |
 
 ## Security: Updates
 
@@ -546,6 +556,16 @@ All three are `defaultPref`, not locked, so the user can still pin, edit or remo
 **Why.** Starring a page saves it to the bookmarks toolbar (`browser.bookmarks.defaultLocation` defaults to `toolbar`, `browser/app/profile/firefox.js:1324`), so with Firefox's default a starred page is out of sight on every page but the new tab. Hiding the toolbar (Ctrl+Shift+B, or the toolbar's context menu) writes a user value that outranks this default (`browser/base/content/browser-places.js:1525-1531`).
 
 **Restore Defaults.** Customize's Restore Defaults sets each toolbar to its area's default visibility, and for the bookmarks toolbar writes it into this pref (`browser/components/customizableui/CustomizableUI.sys.mjs:4752-4760`, `browser/base/content/browser.js:3080-3093`). Firefox writes that default out as `newtab` (`CustomizableUI.sys.mjs:443`); `patches/ui/030-restore-defaults-bookmarks-toolbar.patch` takes it from the default branch of this pref instead, so Restore Defaults keeps the toolbar shown.
+
+## Usability: First-run screen
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.aboutwelcome.transitions` | `defaultPref` `false` | `true`: not defined in `firefox.js`; about:welcome reads it with `true` as the fallback | `browser/components/aboutwelcome/modules/AboutWelcomeDefaults.sys.mjs:45-48` |
+| `intl.multilingual.aboutWelcome.languageMismatchEnabled` | `defaultPref` `false` | `true` in release and beta builds, `false` otherwise | `browser/app/profile/firefox.js:3157-3168` |
+| `startup.homepage_welcome_url` | `about:welcome`, in Glyph's branding (`branding/glyph/pref/firefox-branding.js`), not `glyph.cfg` | `about:welcome` in the official branding, `""` in the unofficial one | `browser/branding/official/pref/firefox-branding.js:8`, `browser/branding/unofficial/pref/firefox-branding.js:8` |
+
+**Why.** A new profile opens about:welcome, where [`ui/120-first-run-screens.patch`](../patches/ui/120-first-run-screens.patch) shows Glyph's four screens ([design](first-run.md)). Transitions are off so the screens change without animation. The language pack offer is off because on a system whose language is not Glyph's, about:welcome would ask addons.mozilla.org for language packs to offer, and Glyph ships English only. The screens themselves are written by the patch's module to the default branch of `browser.aboutwelcome.screens` (default `""`, `browser/app/profile/firefox.js:2275`), not by `glyph.cfg`.
 
 ## Mozilla account and Sync
 
