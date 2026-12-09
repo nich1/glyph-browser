@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""Runtime check of Glyph's shield section in the trust panel, in a built browser.
+
+    tests/runtime/shield_check.py --browser PATH [--out DIR]
+
+PATH is the browser executable of a build (glyph, or glyph.exe). The browser
+starts headless with a fresh profile, driven over Marionette by
+tests/compat/run.py's Browser. It loads a page from a local HTTP server on
+127.0.0.1 and opens the panel the address bar's shield opens in Firefox 161,
+the trust panel (gTrustPanelHandler.showPopup), as a script in the browser
+window's chrome context, then reads back what
+patches/ui/090-shield-section.patch adds:
+
+- the section #glyph-shield-section is in the panel and shown, after the
+  tracking protection switch's #trustpanel-toggle-section;
+- the uBlock Origin row is shown while the bundled uBlock Origin runs; its
+  accessible name, read through nsIAccessibilityService, includes the host
+  the panel shows, and its accessible description says it opens uBlock
+  Origin;
+- Tab reaches the row and Return on it closes the panel and opens uBlock
+  Origin's own popup (keys through nsITextInputProcessor);
+- in a normal window there is no private-window note, and an element of
+  class glyph-shield-per-site (what the per-site fingerprinting switches of
+  later patches use), added for the test, is shown;
+- with uBlock Origin disabled (AddonManager), the row and the section are
+  hidden; enabled again, the row is back;
+- in a private window, on the same page, the note is shown, the
+  glyph-shield-per-site element is hidden, the uBlock Origin row is still
+  shown (Glyph's policy allows uBlock Origin in private windows), and no
+  glyph.* pref was written while the private window was used.
+
+uBlock Origin missing takes the same path as disabled (no WebExtensionPolicy)
+and is not run separately: Glyph's policy does not allow uninstalling it.
+
+Stock Firefox 161.0.1, or a Glyph build without patch 090, fails the first
+check: the trust panel has no #glyph-shield-section.
+
+With --out, a screenshot of the window with the panel open is saved there as
+shield.png.
+
+Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
+start.
+"""
+
+import argparse
+import base64
+import functools
+import http.server
+import importlib.util
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+
+UBO_ID = "uBlock0@raymondhill.net"
+
+
+def _load_run():
+    # Reuse the compatibility test's browser driver rather than a copy of it.
+    spec = importlib.util.spec_from_file_location("compat_run", ROOT / "tests" / "compat" / "run.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# uBlock Origin is installed from the package's distribution/ folder at the
+# first start and then starts; its WebExtensionPolicy exists while it runs.
+UBO_RUNNING = """
+return !!WebExtensionPolicy.getByID(arguments[0]);
+"""
+
+# Helpers shared by the check scripts, run in the first browser window.
+HEAD = """
+const [UBO_ID, URL] = arguments;
+const results = [];
+function check(name, ok, detail = "") {
+  results.push([name, !!ok, String(detail)]);
+}
+const tick = () => new Promise(r => setTimeout(r, 100));
+async function until(fn, ms = 10000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try {
+      if (await fn()) {
+        return true;
+      }
+    } catch (e) {}
+    await tick();
+  }
+  try {
+    return !!(await fn());
+  } catch (e) {
+    return false;
+  }
+}
+const a11y = Cc["@mozilla.org/accessibilityService;1"].getService(
+  Ci.nsIAccessibilityService);
+async function accessible(el) {
+  let acc = null;
+  await until(() => (acc = a11y.getAccessibleFor(el)));
+  return acc ? { name: acc.name, description: acc.description } : {};
+}
+const { ViewPopup } = ChromeUtils.importESModule(
+  "resource:///modules/ExtensionPopups.sys.mjs");
+
+// Loads URL in win's selected tab and waits until the trust panel's
+// handler knows the page (the allow list can handle it once its window
+// global has a content principal).
+async function load(win) {
+  win.gBrowser.loadURI(Services.io.newURI(URL), {
+    triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+  });
+  return until(() => {
+    const b = win.gBrowser.selectedBrowser;
+    return b.currentURI.spec == URL &&
+      b.browsingContext.currentWindowGlobal?.contentBlockingAllowListPrincipal
+        ?.isContentPrincipal;
+  }, 30000);
+}
+async function openPanel(win) {
+  const shown = new Promise(r => win.document.addEventListener("popupshown", function f(e) {
+    if (e.target.id == "trustpanel-popup") {
+      win.document.removeEventListener("popupshown", f);
+      r();
+    }
+  }));
+  await win.gTrustPanelHandler.showPopup();
+  await Promise.race([shown, new Promise(r => setTimeout(r, 10000))]);
+  return win.document.getElementById("trustpanel-popup");
+}
+async function closePanel(win) {
+  const popup = win.document.getElementById("trustpanel-popup");
+  if (popup && popup.state != "closed") {
+    const { PanelMultiView } = ChromeUtils.importESModule(
+      "moz-src:///browser/components/customizableui/PanelMultiView.sys.mjs");
+    PanelMultiView.hidePopup(popup);
+    await until(() => popup.state == "closed");
+  }
+}
+const $ = (win, id) => win.document.getElementById(id);
+const shown = el => !!el && !el.hidden && el.getBoundingClientRect().height > 0;
+"""
+
+NORMAL_CHECKS = HEAD + """
+check("the page loaded", await load(window), gBrowser.currentURI.spec);
+let popup = await openPanel(window);
+check("the trust panel opened", popup?.state == "open", popup?.state);
+const section = $(window, "glyph-shield-section");
+check("the trust panel has #glyph-shield-section", !!section);
+if (!section) {
+  await closePanel(window);
+  return results;
+}
+check("the section follows the tracking protection switch's section",
+      section.previousElementSibling?.id == "trustpanel-toggle-section",
+      section.previousElementSibling?.id);
+check("the section is shown on a web page", shown(section));
+
+const row = $(window, "glyph-shield-ublock");
+check("the uBlock Origin row is shown", shown(row));
+const host = $(window, "trustpanel-popup-host").getAttribute("value");
+await until(() => row.getAttribute("aria-label"));
+const acc = await accessible(row);
+check("the panel shows the page's host", host && host.includes("127.0.0.1"), host);
+check("the row's accessible name includes the host",
+      host && (acc.name || "").includes(host) && /uBlock Origin/.test(acc.name || ""),
+      acc.name);
+check("the row's accessible description says it opens uBlock Origin",
+      /Opens uBlock Origin/.test(acc.description || ""), acc.description);
+check("normal window: no private-window note",
+      !shown($(window, "glyph-shield-private-note")));
+
+// The per-site fingerprinting switches of later patches carry this class.
+const perSite = document.createXULElement("label");
+perSite.className = "glyph-shield-per-site";
+perSite.id = "glyph-test-per-site";
+perSite.setAttribute("value", "per-site test element");
+section.appendChild(perSite);
+await closePanel(window);
+popup = await openPanel(window);
+check("normal window: a per-site switch is shown", shown(perSite));
+
+// Keyboard: Tab reaches the row; Return closes the panel and opens uBlock
+// Origin's popup through its browser action.
+window.focus();
+const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(
+  Ci.nsITextInputProcessor);
+tip.beginInputTransactionForTests(window);
+function press(key, code, keyCode) {
+  const ev = new KeyboardEvent("", { key, code, keyCode });
+  tip.keydown(ev);
+  tip.keyup(ev);
+}
+let tabs = 0;
+while (document.activeElement != row && tabs < 30) {
+  press("Tab", "Tab", KeyboardEvent.DOM_VK_TAB);
+  tabs++;
+  await tick();
+}
+check("keyboard: Tab reaches the uBlock Origin row",
+      document.activeElement == row, `${tabs} presses, on ${document.activeElement?.id}`);
+const ext = WebExtensionPolicy.getByID(UBO_ID)?.extension;
+const action = gUnifiedExtensions.browserActionFor(WebExtensionPolicy.getByID(UBO_ID));
+if (document.activeElement == row) {
+  press("Enter", "Enter", KeyboardEvent.DOM_VK_RETURN);
+} else {
+  row.doCommand();
+}
+const opened = await until(() => ViewPopup.for(ext, window) || action?.pendingPopup);
+check("the row opens uBlock Origin's popup", opened);
+check("the row closes the trust panel",
+      await until(() => $(window, "trustpanel-popup").state == "closed"));
+const ubo = ViewPopup.for(ext, window);
+if (ubo) {
+  ubo.closePopup();
+  await tick();
+}
+perSite.remove();
+return results;
+"""
+
+DISABLED_CHECKS = HEAD + """
+const { AddonManager } = ChromeUtils.importESModule(
+  "resource://gre/modules/AddonManager.sys.mjs");
+const addon = await AddonManager.getAddonByID(UBO_ID);
+await addon.disable();
+check("uBlock Origin disabled", await until(() => !WebExtensionPolicy.getByID(UBO_ID)));
+let popup = await openPanel(window);
+check("disabled: the trust panel opened", popup?.state == "open", popup?.state);
+check("disabled: the uBlock Origin row is hidden",
+      !shown($(window, "glyph-shield-ublock")));
+check("disabled: the section is hidden in a normal window",
+      !shown($(window, "glyph-shield-section")));
+await closePanel(window);
+await addon.enable();
+check("uBlock Origin enabled again",
+      await until(() => WebExtensionPolicy.getByID(UBO_ID), 30000));
+popup = await openPanel(window);
+check("enabled again: the uBlock Origin row is back",
+      shown($(window, "glyph-shield-ublock")));
+await closePanel(window);
+return results;
+"""
+
+PRIVATE_CHECKS = HEAD + """
+const glyphUserPrefs = () => Services.prefs.getChildList("glyph.")
+  .filter(n => Services.prefs.prefHasUserValue(n)).sort().join(",");
+const prefsBefore = glyphUserPrefs();
+const win = OpenBrowserWindow({ private: true });
+await until(() => win.document?.readyState == "complete" && win.delayedStartupPromise, 30000);
+await win.delayedStartupPromise;
+check("a private window opened", PrivateBrowsingUtils.isWindowPrivate(win));
+check("private: the page loaded", await load(win), win.gBrowser.currentURI.spec);
+win.focus();
+let popup = await openPanel(win);
+check("private: the trust panel opened", popup?.state == "open", popup?.state);
+const section = $(win, "glyph-shield-section");
+const perSite = win.document.createXULElement("label");
+perSite.className = "glyph-shield-per-site";
+perSite.setAttribute("value", "per-site test element");
+section?.appendChild(perSite);
+await closePanel(win);
+popup = await openPanel(win);
+check("private: the section is shown", shown(section));
+check("private: the note is shown", shown($(win, "glyph-shield-private-note")));
+await until(() => $(win, "glyph-shield-private-note").textContent);
+check("private: the note says settings are not saved",
+      /not saved from private windows/.test($(win, "glyph-shield-private-note").textContent),
+      $(win, "glyph-shield-private-note").textContent);
+check("private: a per-site switch is hidden", !shown(perSite));
+check("private: the uBlock Origin row is shown (allowed in private windows)",
+      shown($(win, "glyph-shield-ublock")));
+await closePanel(win);
+check("private: no glyph.* pref was written",
+      glyphUserPrefs() == prefsBefore, `before [${prefsBefore}], after [${glyphUserPrefs()}]`);
+await BrowserTestUtils_close(win);
+return results;
+
+async function BrowserTestUtils_close(w) {
+  const closed = new Promise(r => w.addEventListener("unload", r, { once: true }));
+  w.close();
+  await Promise.race([closed, new Promise(r => setTimeout(r, 5000))]);
+}
+"""
+
+SCREENSHOT_STATE = HEAD + """
+const popup = await openPanel(window);
+await new Promise(r => setTimeout(r, 500));
+return popup?.state;
+"""
+
+SCREENSHOT_OFF = HEAD + """
+await closePanel(window);
+return true;
+"""
+
+
+def _async(body):
+    # ExecuteScript waits for the promise an async body returns.
+    return "return (async () => {" + body + "})();"
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--browser", required=True, help="browser executable")
+    ap.add_argument("--out", help="directory for shield.png")
+    args = ap.parse_args(argv)
+
+    run = _load_run()
+    results = []
+    with tempfile.TemporaryDirectory(prefix="glyph-shield-") as work:
+        site = Path(work) / "site"
+        site.mkdir()
+        (site / "index.html").write_text("<!doctype html><title>shield</title><p>test</p>\n")
+        server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), functools.partial(Quiet, directory=str(site))
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+
+        browser = run.Browser(args.browser, Path(work) / "browser")
+        try:
+            # Marionette's recommended prefs turn off distribution add-ons
+            # (remote/shared/RecommendedPreferences.sys.mjs); a user's profile
+            # installs them, as scripts/check-package.py's run does.
+            browser.start(prefs={"extensions.installDistroAddons": True})
+        except run.BrowserDied as e:
+            print(f"The browser did not start: {e}", file=sys.stderr)
+            print(browser.log_tail(), file=sys.stderr)
+            browser.stop()
+            server.shutdown()
+            return 2
+        try:
+            deadline = time.time() + 120
+            running = browser.script("chrome", UBO_RUNNING, [UBO_ID])
+            while not running and time.time() < deadline:
+                time.sleep(1)
+                running = browser.script("chrome", UBO_RUNNING, [UBO_ID])
+            results.append(["the bundled uBlock Origin is running", running, ""])
+            script_args = [UBO_ID, url]
+            normal = browser.script("chrome", _async(NORMAL_CHECKS), script_args)
+            results += normal
+            if all(ok for _, ok, _ in normal):
+                if args.out:
+                    out = Path(args.out)
+                    out.mkdir(parents=True, exist_ok=True)
+                    try:
+                        state = browser.script("chrome", _async(SCREENSHOT_STATE), script_args)
+                        print(f"Screenshot taken with the panel {state}.")
+                        png = browser.send("WebDriver:TakeScreenshot", {"full": False})["value"]
+                        (out / "shield.png").write_bytes(base64.b64decode(png))
+                        print(f"Screenshot: {out / 'shield.png'}")
+                    except RuntimeError as e:
+                        # Evidence only: the behaviour is checked above.
+                        print(f"No screenshot: {e}")
+                    browser.script("chrome", _async(SCREENSHOT_OFF), script_args)
+            if any(name == "the trust panel has #glyph-shield-section" and ok for name, ok, _ in normal):
+                results += browser.script("chrome", _async(DISABLED_CHECKS), script_args)
+                results += browser.script("chrome", _async(PRIVATE_CHECKS), script_args)
+        finally:
+            browser.stop()
+            server.shutdown()
+
+    failed = 0
+    for name, ok, detail in results:
+        print(f"{'PASS' if ok else 'FAIL'}: {name}" + (f" ({detail})" if detail else ""))
+        failed += not ok
+    print(f"{len(results) - failed} of {len(results)} checks passed.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,175 @@
+Add Glyph's shield section to the trust panel, with a uBlock Origin row.
+
+In Firefox 161 the address bar's shield opens the trust panel:
+browser.urlbar.trustPanel.featureGate is true (browser/app/profile/
+firefox.js:518), which hides the protections panel's icon
+(browser/themes/shared/identity-block/identity-block.css:346-356) and makes
+gProtectionsHandler.showProtectionsPopup return at once
+(browser/base/content/browser-siteProtections.js:2683-2685).
+
+The section, #glyph-shield-section, sits after the tracking protection
+switch's #trustpanel-toggle-section (trustPanel.inc.xhtml:65-71) and is
+updated each time the panel opens, at the end of #updateMainView
+(browser-trustPanel.js, called from showPopup through #updatePopup):
+
+- a "uBlock Origin" row whose accessible name names the site
+  (#displayHost, as the switch's own aria-label does). It closes the panel
+  and calls triggerAction(window) on uBlock Origin's browser action, the
+  same as a click on its toolbar button
+  (browser/components/extensions/parent/ext-browserAction.js:551-567),
+  found through gUnifiedExtensions.browserActionFor
+  (browser/base/content/browser-addons.js:2937-2943). Glyph reads and
+  changes none of uBlock Origin's state;
+- the row is hidden when uBlock Origin has no WebExtensionPolicy (missing,
+  or disabled), or in a private window it is not allowed in;
+- in private windows, a note that per-site fingerprinting settings are not
+  saved from them; elements of class glyph-shield-per-site (the switches
+  of later patches) are hidden there;
+- the section is hidden on pages Firefox's allow list cannot handle
+  (ContentBlockingAllowList.canHandle), where the switch above is disabled
+  (browser-trustPanel.js, #updateMainView).
+
+Strings are in a new Fluent file, browser/glyph/shield.ftl, packaged by the
+browser/**/*.ftl rule (browser/locales/jar.mn:16) and linked from
+browser.xhtml next to protectionsPanel.ftl (:80).
+---
+diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/browser-trustPanel.js
+--- a/browser/base/content/browser-trustPanel.js
++++ b/browser/base/content/browser-trustPanel.js
+@@ -140,6 +140,9 @@
+   MONITOR_OPENED: "monitorOpened",
+ };
+ 
++// Glyph: the bundled uBlock Origin, whose popup the shield section opens.
++const GLYPH_UBLOCK_ID = "uBlock0@raymondhill.net";
++
+ // Indexed by the HTTPS-Only menulist values, see #getHttpsOnlyPermission.
+ const HTTPS_ONLY_SETTINGS = ["on", "off", "off-temporarily"];
+ 
+@@ -392,6 +395,9 @@
+         .getElementById("trustpanel-toggle")
+         .addEventListener("click", () => this.#toggleTrackingProtection());
+       document
++        .getElementById("glyph-shield-ublock")
++        .addEventListener("command", () => this.#openGlyphUBlock());
++      document
+         .getElementById("identity-popup-remove-cert-exception")
+         .addEventListener("click", () => this.#removeCertException());
+       document
+@@ -886,6 +892,63 @@
+     this.#updateToolbarTrackerCount();
+ 
+     this.#updateBlockerView();
++
++    this.#updateGlyphShield();
++  }
++
++  /**
++   * Glyph's shield section: a row that opens uBlock Origin's own popup, shown
++   * while uBlock Origin is running and allowed in this window, and in private
++   * windows a note that per-site fingerprinting settings are not saved from
++   * them. Shown only on pages Firefox's allow list can handle, as the tracking
++   * protection switch above it is enabled only there.
++   */
++  #updateGlyphShield() {
++    const section = document.getElementById("glyph-shield-section");
++    const isPrivate = PrivateBrowsingUtils.isWindowPrivate(window);
++    const hasUBlock = !!this.#glyphUBlockAction();
++    const row = document.getElementById("glyph-shield-ublock");
++    document.l10n.setAttributes(row, "glyph-shield-ublock", {
++      host: this.#displayHost,
++    });
++    document.getElementById("glyph-shield-ublock-box").hidden = !hasUBlock;
++    // Per-site fingerprinting switches carry this class; their lists are
++    // prefs saved to disk that apply to every window, so private windows
++    // hide them and show the note instead (docs/DECISIONS.md, Shield).
++    for (const el of section.querySelectorAll(".glyph-shield-per-site")) {
++      el.hidden = isPrivate;
++    }
++    document.getElementById("glyph-shield-private-note").hidden = !isPrivate;
++    section.toggleAttribute("private", isPrivate);
++    section.hidden =
++      !ContentBlockingAllowList.canHandle(window.gBrowser.selectedBrowser) ||
++      (!hasUBlock && !isPrivate);
++  }
++
++  /**
++   * uBlock Origin's browser action in this window, or null when it is
++   * missing, disabled (a disabled extension has no WebExtensionPolicy) or
++   * not allowed in this private window.
++   */
++  #glyphUBlockAction() {
++    const policy = WebExtensionPolicy.getByID(GLYPH_UBLOCK_ID);
++    if (
++      !policy ||
++      (PrivateBrowsingUtils.isWindowPrivate(window) &&
++        !policy.privateBrowsingAllowed)
++    ) {
++      return null;
++    }
++    return gUnifiedExtensions.browserActionFor(policy) ?? null;
++  }
++
++  /**
++   * Closes the trust panel and opens uBlock Origin's popup, as a click on its
++   * toolbar button does (triggerAction, ext-browserAction.js).
++   */
++  async #openGlyphUBlock() {
++    await this.#hidePopup(CLOSING_REASONS.DISMISSED);
++    this.#glyphUBlockAction()?.triggerAction(window);
+   }
+ 
+   #computeTrackerCount(log) {
+diff --git a/browser/base/content/browser.xhtml b/browser/base/content/browser.xhtml
+--- a/browser/base/content/browser.xhtml
++++ b/browser/base/content/browser.xhtml
+@@ -78,6 +78,7 @@
+   <link rel="localization" href="browser/places.ftl"/>
+   <link rel="localization" href="browser/preferences/containers.ftl"/>
+   <link rel="localization" href="browser/protectionsPanel.ftl"/>
++  <link rel="localization" href="browser/glyph/shield.ftl"/>
+   <link rel="localization" href="browser/reportBrokenSite.ftl"/>
+   <link rel="localization" href="browser/screenshots.ftl"/>
+   <link rel="localization" href="browser/search.ftl"/>
+diff --git a/browser/components/controlcenter/content/trustPanel.inc.xhtml b/browser/components/controlcenter/content/trustPanel.inc.xhtml
+--- a/browser/components/controlcenter/content/trustPanel.inc.xhtml
++++ b/browser/components/controlcenter/content/trustPanel.inc.xhtml
+@@ -68,6 +68,20 @@
+             <html:moz-toggle data-l10n-attrs="label, description" id="trustpanel-toggle"></html:moz-toggle>
+           </hbox>
+           <label id="trustpanel-etp-description"></label>
++        </vbox>
++
++        <!-- Glyph's shield section, kept up to date by
++             gTrustPanelHandler.#updateGlyphShield (browser-trustPanel.js). -->
++        <vbox id="glyph-shield-section" hidden="true">
++          <toolbarseparator></toolbarseparator>
++          <vbox id="glyph-shield-ublock-box">
++            <toolbarbutton id="glyph-shield-ublock"
++                           class="subviewbutton subviewbutton-nav"
++                           data-l10n-id="glyph-shield-ublock"
++                           aria-describedby="glyph-shield-ublock-description"></toolbarbutton>
++            <label id="glyph-shield-ublock-description" class="trustpanel-section" data-l10n-id="glyph-shield-ublock-description"></label>
++          </vbox>
++          <label id="glyph-shield-private-note" class="trustpanel-section" data-l10n-id="glyph-shield-private-note" hidden="true"></label>
+         </vbox>
+ 
+         <vbox id="trustpanel-clear-cookies-footer">
+diff --git a/browser/locales/en-US/browser/glyph/shield.ftl b/browser/locales/en-US/browser/glyph/shield.ftl
+new file mode 100644
+--- /dev/null
++++ b/browser/locales/en-US/browser/glyph/shield.ftl
+@@ -0,0 +1,13 @@
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++## Glyph's shield section in the panel the address bar's shield opens.
++
++# Variables
++#  $host (String): the site shown in the panel.
++glyph-shield-ublock =
++    .label = uBlock Origin
++    .aria-label = uBlock Origin on { $host }
++glyph-shield-ublock-description = Blocks ads and trackers. Opens uBlock Origin, whose own switches decide what it blocks on this site.
++glyph-shield-private-note = Per-site fingerprinting settings are not saved from private windows.

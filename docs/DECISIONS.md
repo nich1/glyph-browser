@@ -16,7 +16,7 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 ## Philosophy
 
 - **Works by default, stricter on demand.** Mainstream sites (Claude, Netflix) must work on first launch. Spotify is not promised: in the owner's test on 2026-12-08, Spotify's license server refused about half of Glyph's audio license requests (HTTP 403), and LibreWolf has the same problem. Fixing it would need Google to verify Glyph's builds for Widevine, which Glyph does not pursue. A per-site shield lowers or raises protection, and a Strict switch adds resistFingerprinting.
-- **Shield** (chosen 2026-12-07; design in `docs/shield.md`): the per-site panel by the address bar.
+- **Shield** (chosen 2026-12-07; design in `docs/shield.md`): the per-site panel by the address bar. It is built into Firefox's trust panel, the panel the address bar opens in Firefox 161 (chosen 2026-12-09).
   - Raising protection on a site: a "Stricter fingerprinting protection" switch, and a row that opens uBlock Origin's own popup for its per-site switches. The row shows no uBlock Origin state of its own.
   - Lowering protection under Strict: two switches, Firefox's tracker switch and "Resist fingerprinting on this site", each with a line saying what it does.
   - "Report broken site" is hidden, because it reports to Mozilla. Sending reports to Glyph's GitHub issues instead is a later change.
