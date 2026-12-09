@@ -464,7 +464,9 @@ jobs:
           if-no-files-found: ignore
 
       # The new tab and home pages reach no feed on the network: no weather
-      # from Merino, no wallpaper downloads (settings/glyph.cfg). Every request
-      # goes to a local proxy that records and refuses it.
-      - name: New tab network
+      # from Merino, no wallpaper downloads (settings/glyph.cfg). A fresh
+      # profile reaches no push server, plugin download or region lookup at
+      # startup, and DRM, WebRTC and push still reach theirs once used. Every
+      # request goes to a local proxy that records and refuses it.
+      - name: New tab and startup network
         run: python3 tests/runtime/newtab_network_check.py --browser firefox-src/obj-glyph/dist/bin/glyph

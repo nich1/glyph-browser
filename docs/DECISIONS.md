@@ -1,6 +1,6 @@
 # Glyph: product decisions
 
-Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour, the cyan accents, the Windows install location, the version format, the shield and the first-run screen chosen on 2026-12-07; Spotify dropped from the sites that must work on 2026-12-08. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
+Decided on 2026-12-04; system add-on updates and the uninstall survey removed, and the new tab shortcuts chosen, on 2026-12-05; the shortcuts narrowed to Ground News, with its logo bundled, and the dark theme, the bookmarks toolbar, Glyph's own version and the nightly channel chosen, the updater's feed, install location, channels and key backup, and the Strict switch chosen, on 2026-12-06; the release workflow, the updater's replay fix, download and manual link, Strict's off behaviour, the cyan accents, the Windows install location, the version format, the shield and the first-run screen chosen on 2026-12-07; Spotify dropped from the sites that must work, and Strict's handling of hand changes, the new tab's network widgets, push, OpenH264, the region lookup and Widevine chosen, on 2026-12-08; OpenH264 and push after first use, and the DNS menu until first run, on 2026-12-09. Each line is a product decision; how it maps to Firefox preferences and patches goes in DEFAULTS.md, which is checked against the pinned Firefox source.
 
 ## Foundation
 
@@ -50,10 +50,11 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
   - It lives in Settings; the shield shows whether it is on and offers the per-site exception.
   - Turning Strict off undoes only the settings Strict itself changed; settings the user changed by hand stay.
   - Letterboxing is off under Strict, with a "Letterbox pages" checkbox to opt in.
+  - While Strict is on, a change made by hand to letterboxing or to the sites exempted from resistFingerprinting is put back by Strict (chosen 2026-12-08).
   - Websites keep the dark theme under Strict, accepting that dark-mode users stand out a little.
   - A per-site exception removes that site's fingerprinting protection, and the shield says so. A fallback to Standard's protection is a later improvement.
 - **Cookies:** partitioned per site (Total Cookie Protection). Clearing on exit is off by default.
-- **DNS:** DNS over HTTPS to a provider chosen at first run (Quad9 preselected), falling back to system DNS. The first-run screen offers Quad9, Mullvad, Cloudflare and a custom provider (chosen 2026-12-07).
+- **DNS:** DNS over HTTPS to a provider chosen at first run (Quad9 preselected), falling back to system DNS. The first-run screen offers Quad9, Mullvad, Cloudflare and a custom provider (chosen 2026-12-07). Until that screen ships, the provider menu in Settings offers only "Custom", showing Quad9 (chosen 2026-12-09).
   - Encrypted DNS is on from the first launch, before the choice, except on networks that signal they filter DNS (schools, workplaces, parental controls), where Glyph uses the network's DNS, as Firefox's own rollout does. The welcome screen says so, and Settings can override it (chosen 2026-12-07). Detection runs all of Firefox's own checks (canary domain, Google and YouTube SafeSearch, Zscaler, parental controls, enterprise policy, VPN, DNS proxy, NRPT). Each check sends 14 plain DNS queries to the network's own resolver, and only these names: `firefox.com`, `use-application-dns.net`, `mozilla.org`, `www.google.com`, `google.com`, `forcesafesearch.google.com`, `www.youtube.com`, `m.youtube.com`, `youtubei.googleapis.com`, `youtube.googleapis.com`, `www.youtube-nocookie.com`, `restrict.youtube.com`, `restrictmoderate.youtube.com` and `sitereview.zscaler.com`. Until a launch's check finishes, Glyph uses the last result, stored on the device only as a yes or no (chosen 2026-12-07).
   - The first-run screen's custom provider choice opens Settings to enter it (chosen 2026-12-07).
 - **First-run screen** (chosen 2026-12-07; design in `docs/first-run.md`): Glyph's pages inside Firefox's own welcome screen. Profiles made before the screen existed see it once, on the first launch after the update.
@@ -64,9 +65,9 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 
 - **Keep:** update checks to Glyph's feed, CRLite and blocklists from Mozilla (including its two site-fix lists, WebCompat interventions and Fingerprinting Protection overrides), extension update checks, uBlock Origin list updates, the captive portal check.
 - **On, with a first-run toggle:** search suggestions to DuckDuckGo.
-- **Only when needed:** the OpenH264 codec downloads when a site first needs it. Push notifications connect only once a site has permission.
+- **Only when needed:** the OpenH264 codec downloads when a site first needs it, never at startup (chosen 2026-12-08). Push notifications connect only once a site has permission: no connection to Mozilla's push server at startup, only once a site the user allowed uses push (chosen 2026-12-08). After that first use, both connect at startup as in Firefox: OpenH264 checks for updates and push reconnects (chosen 2026-12-09). Widevine updates and downloads only after the user turns DRM on (chosen 2026-12-08).
 - **Location:** use the operating system's location services, only after a site is given permission.
-- **Off:** link prefetch and speculative connections.
+- **Off:** link prefetch and speculative connections; the region lookup (chosen 2026-12-08).
 - **To remove:** Mozilla's Remote Settings collections `doh-config` and `doh-providers` (DNS over HTTPS configuration and provider list) and `ms-action-allowlists` (loaded by the welcome screen). Each gets an issue, what it fetches is confirmed on the wire, then it is patched out (chosen 2026-12-07).
 - **Removed:** telemetry, studies, crash upload, Pocket, sponsored content, Firefox Suggest, Mozilla account, VPN and Relay promotions, Mozilla's system add-on updates (Glyph's built-in add-ons update with each Glyph release instead), the Windows uninstaller's "Tell Mozilla why you uninstalled" survey.
 
@@ -77,4 +78,5 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Sync:** none.
 - **New tab shortcuts:** Ground News only, in every region, in place of Firefox's (in the US: Wikipedia, YouTube, AP News, Reddit). Its logo ships with Glyph, so the shortcut shows it from the first launch.
 - **Theme:** dark by default, for the browser and for websites that offer a dark version. Users can pick another theme. Glyph's accent ends in cyan: the toolbar gradient, the selected tab's border, the Firefox View button and menu lines. The owner confirmed on 2026-12-07 that the tab strip's violet-to-orange fade is what should be cyan (done in #65); the new tab page has no such background.
+- **New tab widgets:** widgets that load from the network (weather and the like) are hidden, not just turned off: neither the widget nor its entry in Settings or the new tab's customize panel shows (chosen 2026-12-08).
 - **Bookmarks toolbar:** always shown, so starred pages are in reach on every page. Users can hide it.

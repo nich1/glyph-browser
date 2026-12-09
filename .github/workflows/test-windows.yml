@@ -359,9 +359,10 @@ jobs:
           EXE: ${{ steps.unpack.outputs.exe }}
         run: python tests/runtime/accent_check.py --browser "$EXE" --out accent-windows
 
-      # The new tab and home pages reach no feed on the network
+      # The new tab and home pages reach no feed on the network, and a fresh
+      # profile no push server, plugin download or region lookup at startup
       # (tests/runtime/newtab_network_check.py).
-      - name: New tab network
+      - name: New tab and startup network
         env:
           EXE: ${{ steps.unpack.outputs.exe }}
         run: python tests/runtime/newtab_network_check.py --browser "$EXE"

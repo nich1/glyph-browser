@@ -183,6 +183,10 @@ zizmor) catch some of these; the rest only you can check.
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test
   of the behaviour.
+- **A runtime result names what it ran.** Build the browser, or the files
+  swapped into one, from the committed patches applied fresh to the pinned
+  source, never from files edited by hand. Give each runtime result with the
+  commit hash and the sha256 of every patch file it was built from.
 - **A Firefox component Glyph starts shipping is audited first.** Before a
   change ships a part of Firefox that Glyph did not ship before (the
   installer, the uninstaller, a helper program), grep all of its source for
