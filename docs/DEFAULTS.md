@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 84 preferences (28 `lockPref`, 56 `defaultPref`) and 12 top-level policies.
+Totals: 84 preferences (28 `lockPref`, 56 `defaultPref`) and 13 top-level policies.
 
 ## Summary by decision
 
@@ -19,6 +19,7 @@ Totals: 84 preferences (28 `lockPref`, 56 `defaultPref`) and 12 top-level polici
 | Foundation | Build: GitHub Actions | Not a setting | Build track |
 | Foundation | Name and licence | Not a setting | Branding track |
 | Philosophy | Works by default, stricter on demand | Preferences, plus a patch for the UI | [Philosophy](#philosophy-works-by-default-stricter-on-demand) |
+| Philosophy | Shield: "Report broken site" hidden, because it reports to Mozilla | Policy | [Report broken site](#report-broken-site-hidden) |
 | Security | Updates: own auto-updater, key and feed; release and nightly channels; Windows per user; every 6 hours, background download, install on restart | Build options gated on Glyph's certificates, three patches, preferences | [Updates](#security-updates) |
 | Security | Safe Browsing: off; uBlock Origin's malware and phishing lists instead | Preferences; uBlock Origin's managed storage | [Safe Browsing](#security-safe-browsing-off), [uBlock Origin](#privacy-ublock-origin-bundled-and-security-its-malware-and-phishing-lists) |
 | Security | Certificate revocation: CRLite | Preferences (upstream default, pinned) | [CRLite](#security-certificate-revocation-crlite) |
@@ -54,6 +55,14 @@ The defaults below stay inside Firefox's "Standard" Enhanced Tracking Protection
 `policies.json` does not use the `Cookies` or `EnableTrackingProtection` policies, because either one forces the category to "Custom" (`ContentBlockingPrefs.sys.mjs:407`).
 
 The per-site shield and the Strict switch are new UI: see [Needs a patch](#needs-a-patch-or-later-track).
+
+### Report broken site: hidden
+
+Firefox's "Report broken site" sends the report to Mozilla: with `datareporting.healthreport.uploadEnabled` locked false (see [Telemetry](#privacy-telemetry)), `ReportBrokenSite.enabled` is false (`browser/components/reportbrokensite/ReportBrokenSite.sys.mjs:420-426`) and the command opens a tab on webcompat.com with the page's address and details instead (`:720-741`). The shield decision hides it ([design](shield.md), section 4).
+
+| Policy | Value | What it hides | Verified at |
+|---|---|---|---|
+| `DisableFeedbackCommands` | true | Disallows the `feedbackCommands` feature. Hidden, each time the protections panel, the Help menu or the app menu opens (`ReportBrokenSite.sys.mjs:436-441`, `:574-578`; `browser/base/content/browser-siteProtections.js:1832`): the `cmd_reportBrokenSite` command (`ReportBrokenSite.sys.mjs:680-682`), and with it the protections panel's "Report broken site" button and the separator above it, which copy the command's attributes (`protectionsPanel.inc.xhtml:51-57`; `dom/xul/XULBroadcastManager.cpp:91-95`, `:432-452`), and Help > Report broken site (`ReportBrokenSite.sys.mjs:698-701`), which the app menu's Help view then leaves out (`browser/components/customizableui/content/panelUI.js:841-844`). Disabled, not hidden: Help > Share ideas and feedback (`browser/base/content/utilityOverlay.js:551-553`) and Help > Report deceptive site / This isn't a deceptive site (`browser/base/content/browser-safebrowsing.js:32-44`). Not covered: the About dialog's "Submit feedback" link, which only builds with the updater (`browser/base/content/aboutDialog.js:175-183`) | Schema `policies-schema.json:1423`; code `Policies.sys.mjs:1260-1266` |
 
 ## Security: Updates
 
