@@ -56,7 +56,7 @@ diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/b
          .getElementById("identity-popup-remove-cert-exception")
          .addEventListener("click", () => this.#removeCertException());
        document
-@@ -886,6 +892,63 @@
+@@ -886,6 +892,62 @@
      this.#updateToolbarTrackerCount();
  
      this.#updateBlockerView();
@@ -87,7 +87,6 @@ diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/b
 +      el.hidden = isPrivate;
 +    }
 +    document.getElementById("glyph-shield-private-note").hidden = !isPrivate;
-+    section.toggleAttribute("private", isPrivate);
 +    section.hidden =
 +      !ContentBlockingAllowList.canHandle(window.gBrowser.selectedBrowser) ||
 +      (!hasUBlock && !isPrivate);

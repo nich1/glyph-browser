@@ -24,10 +24,16 @@ patches/ui/090-shield-section.patch adds:
   later patches use), added for the test, is shown;
 - with uBlock Origin disabled (AddonManager), the row and the section are
   hidden; enabled again, the row is back;
-- in a private window, on the same page, the note is shown, the
-  glyph-shield-per-site element is hidden, the uBlock Origin row is still
-  shown (Glyph's policy allows uBlock Origin in private windows), and no
-  glyph.* pref was written while the private window was used.
+- on about:preferences, which the allow list cannot handle, the section is
+  hidden although uBlock Origin runs;
+- in a private window, on the same page, the note is shown and its
+  accessible name is its text, the glyph-shield-per-site element is hidden,
+  and the uBlock Origin row is still shown (Glyph's policy allows uBlock
+  Origin in private windows);
+- with uBlock Origin's private-browsing permission removed, the row is
+  hidden in the private window and the note still shows; with uBlock Origin
+  disabled, the private window's section shows only the note;
+- no glyph.* pref was written while the private window was used.
 
 uBlock Origin missing takes the same path as disabled (no WebExtensionPolicy)
 and is not run separately: Glyph's policy does not allow uninstalling it.
@@ -243,6 +249,27 @@ popup = await openPanel(window);
 check("enabled again: the uBlock Origin row is back",
       shown($(window, "glyph-shield-ublock")));
 await closePanel(window);
+
+// A page the allow list cannot handle (about:preferences has the system
+// principal): the section is hidden although uBlock Origin runs.
+const ABOUT = "about:preferences";
+gBrowser.loadURI(Services.io.newURI(ABOUT), {
+  triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+});
+check("about: page loaded", await until(() =>
+  gBrowser.currentURI.spec == ABOUT &&
+  gBrowser.selectedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec == ABOUT,
+  30000), gBrowser.currentURI.spec);
+const { ContentBlockingAllowList } = ChromeUtils.importESModule(
+  "resource://gre/modules/ContentBlockingAllowList.sys.mjs");
+check("about: page: the allow list cannot handle it",
+      !ContentBlockingAllowList.canHandle(gBrowser.selectedBrowser));
+popup = await openPanel(window);
+check("about: page: the trust panel opened", popup?.state == "open", popup?.state);
+check("about: page: uBlock Origin runs", !!WebExtensionPolicy.getByID(UBO_ID));
+check("about: page: the section is hidden", !shown($(window, "glyph-shield-section")));
+await closePanel(window);
+check("back on the web page", await load(window));
 return results;
 """
 
@@ -289,7 +316,47 @@ check("private: the note says settings are not saved",
 check("private: a per-site switch is hidden", !shown(perSite));
 check("private: the uBlock Origin row is shown (allowed in private windows)",
       shown($(win, "glyph-shield-ublock")));
+const note = await accessible($(win, "glyph-shield-private-note"));
+check("private: the note's accessible name is its text",
+      /not saved from private windows/.test(note.name || ""), note.name);
 await closePanel(win);
+
+// uBlock Origin running but not allowed in private windows: the row is
+// hidden there (the privateBrowsingAllowed guard), the note still shows.
+// The permission is the one ExtensionSettings' private_browsing grants
+// (toolkit/components/extensions/Extension.sys.mjs:177, :4329-4380);
+// removing it updates the policy at once (remove-permissions, :3561-3586).
+const { ExtensionPermissions } = ChromeUtils.importESModule(
+  "resource://gre/modules/ExtensionPermissions.sys.mjs");
+const PB = { permissions: ["internal:privateBrowsingAllowed"], origins: [], data_collection: [] };
+await ExtensionPermissions.remove(UBO_ID, PB, WebExtensionPolicy.getByID(UBO_ID).extension);
+check("private permission removed: the policy says so",
+      await until(() => !WebExtensionPolicy.getByID(UBO_ID).privateBrowsingAllowed));
+popup = await openPanel(win);
+check("private permission removed: the uBlock Origin row is hidden",
+      !shown($(win, "glyph-shield-ublock")));
+check("private permission removed: the section and the note still show",
+      shown(section) && shown($(win, "glyph-shield-private-note")));
+await closePanel(win);
+await ExtensionPermissions.add(UBO_ID, PB, WebExtensionPolicy.getByID(UBO_ID).extension);
+check("private permission restored",
+      await until(() => WebExtensionPolicy.getByID(UBO_ID).privateBrowsingAllowed));
+
+// No uBlock Origin at all: in a private window only the note shows.
+const { AddonManager } = ChromeUtils.importESModule(
+  "resource://gre/modules/AddonManager.sys.mjs");
+const addon = await AddonManager.getAddonByID(UBO_ID);
+await addon.disable();
+check("private: uBlock Origin disabled", await until(() => !WebExtensionPolicy.getByID(UBO_ID)));
+popup = await openPanel(win);
+check("private, no uBlock Origin: the section shows with only the note",
+      shown(section) && shown($(win, "glyph-shield-private-note")) &&
+      !shown($(win, "glyph-shield-ublock")));
+await closePanel(win);
+await addon.enable();
+check("private: uBlock Origin enabled again",
+      await until(() => WebExtensionPolicy.getByID(UBO_ID), 30000));
+
 check("private: no glyph.* pref was written",
       glyphUserPrefs() == prefsBefore, `before [${prefsBefore}], after [${glyphUserPrefs()}]`);
 await BrowserTestUtils_close(win);

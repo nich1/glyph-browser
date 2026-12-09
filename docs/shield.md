@@ -372,7 +372,7 @@ With Strict mode on, the Glyph section becomes:
 
 In a private window the fingerprinting switches are hidden and the section
 shows "Per-site fingerprinting settings are not saved from private windows."
-above the uBlock Origin row's place (decision 5).
+below the uBlock Origin row (decision 5).
 
 The Glyph section is one `vbox` (`#glyph-shield-section`) inserted after
 `#trustpanel-toggle-section` (`trustPanel.inc.xhtml:65-71`), starting with
@@ -449,9 +449,11 @@ glyph-shield-icon-stricter = Stricter fingerprinting protection is on for this s
   opens uBlock Origin, so users know focus will move to another popup.
 - **Contrast and motion.** Glyph uses Firefox's panel tokens, no new colours,
   and no animation beyond Firefox's `moz-toggle`.
-- **Test.** Each runtime check reads the new controls' accessible names and
-  descriptions through `nsIAccessibilityService`, and the manual checklist
-  adds one pass with a screen reader (NVDA on Windows).
+- **Test.** `tests/runtime/shield_check.py` reads, through
+  `nsIAccessibilityService`, the uBlock Origin row's accessible name and
+  description and the private-window note's accessible name; PRs 3 and 4
+  extend it to their switches. The manual checklist adds one pass with a
+  screen reader (NVDA on Windows).
 
 ## 8. Decisions for the owner
 
@@ -517,7 +519,7 @@ own. Patches go in `patches/ui/` with the next free numbers; PR 2's is
 | 2. `feat: shield section and uBlock Origin row` | The `#glyph-shield-section` box after the switch section; the uBlock Origin row calling `triggerAction` through `gUnifiedExtensions.browserActionFor`; hidden when uBlock Origin is disabled or missing; the new FTL file; the private-window rule (decision 5) | Done: `patches/ui/090-shield-section.patch`: `browser/components/controlcenter/content/trustPanel.inc.xhtml`, `browser/base/content/browser-trustPanel.js`, `browser/base/content/browser.xhtml` (FTL link), new `browser/locales/en-US/browser/glyph/shield.ftl`; `tests/runtime/shield_check.py` |
 | 3. `feat: per-site stricter fingerprinting protection` (decision 1) | `GlyphShield.sys.mjs`: keeps `glyph.shield.stricterSites`, merges it into `privacy.fingerprintingProtection.granularOverrides` as two entries per site (first party, and `thirdPartyDomain` `*`) without touching the user's own entries; checks each domain against the schema's pattern and hides the switch for sites that fail it; the Stricter switch, shown in Standard and normal windows only; icon state | New patch: new `browser/components/protections/GlyphShield.sys.mjs`, `browser/components/protections/moz.build`, `browser/components/BrowserComponents.manifest`, plus `trustPanel.inc.xhtml` and `browser-trustPanel.js`, `shield.ftl`, and the trust icon's styles (`browser/themes/shared/identity-block/identity-block.css`) |
 | 4. `feat: Strict mode in the shield` | The Strict line with its Settings link, the "Resist fingerprinting on this site" switch writing `glyph.strict.exemptedDomains`, the icon attribute. This is PR 5 of `docs/strict-switch.md`, built on this layout | `trustPanel.inc.xhtml`, `browser-trustPanel.js` and `shield.ftl`, in their own patch |
-| 5. `test: shield runtime checks` | A Marionette check like `tests/runtime/strict_check.py`: each switch writes the expected permission or pref and clears it again; nothing is written from a private window; accessible names include the host; stock Firefox 161.0.1 fails it (no Glyph section) | `tests/runtime/shield.md`, `tests/runtime/shield_check.py`, the two CI workflows that run runtime checks |
+| 5. `test: shield runtime checks` | Extends `tests/runtime/shield_check.py` (PR 2), which already checks the section, the uBlock Origin row's accessible name with the host, uBlock Origin disabled and the private-window rule: each switch writes the expected permission or pref and clears it again; nothing is written from a private window; the switches' accessible names include the host; stock Firefox 161.0.1 fails it (no Glyph section) | `tests/runtime/shield.md`, `tests/runtime/shield_check.py` |
 
 `docs/DEFAULTS.md`'s "Needs a patch" row for the shield is updated in PR 3,
 and the map's M3 status when PR 4 lands.
