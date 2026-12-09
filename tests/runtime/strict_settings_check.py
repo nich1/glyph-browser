@@ -26,12 +26,22 @@ GlyphStrict's state (patches/ui/040-strict-mode-module.patch) and the prefs:
 - with the category locked after Strict was turned on, the switch's
   description says it can turn Strict off, and it can, then not turn it on
   again;
+- the exception list (patches/ui/085-strict-mode-exceptions.patch) shows the
+  sites in glyph.strict.exemptedDomains, one row for "site" and "*.site";
+  with Strict off, removing a site changes only Glyph's pref; with Strict
+  on, removing one (by the keyboard: Tab, then Space) and "Remove all"
+  update Glyph's pref and Firefox's privacy.resistFingerprinting.
+  exemptedDomains; each remove button's accessible name names its site;
+  with either pref locked, the buttons are disabled, say why in their
+  accessible description, ignore clicks, and the policy message shows;
 - with a policy that locks tracking protection, written to the build's
   distribution/policies.json for the run and put back afterwards, Strict
-  turns off and the card is disabled with its reason.
+  turns off and the card, the exception list included, is disabled with its
+  reason.
 
 Stock Firefox 161.0.1, or a Glyph build without patch 080, fails the first
-check: the privacy pane has no element #glyphStrictEnabled.
+check: the privacy pane has no element #glyphStrictEnabled. A build without
+patch 085 fails the exception checks: the card has no #glyphStrictExceptions.
 
 With --out, a screenshot of the window with the card and Strict on is saved
 there as strict-settings.png; the script prints whether the switch was on.
@@ -107,6 +117,7 @@ const LB = "privacy.resistFingerprinting.letterboxing";
 const EX = "privacy.resistFingerprinting.exemptedDomains";
 const GLB = "glyph.strict.letterboxing";
 const SAVED = "glyph.strict.saved";
+const GEX = "glyph.strict.exemptedDomains";
 // One of the prefs Firefox's strict list sets ("tp").
 const TP = "privacy.trackingprotection.enabled";
 const OWNED = [RFP, LB, EX, GLB, SAVED];
@@ -159,6 +170,16 @@ async function accessible(el) {
   await until(() => (acc = a11y.getAccessibleFor(el)));
   return acc ? { name: acc.name, description: acc.description } : {};
 }
+
+// The exception list (patch 085): the moz-box-group, its site rows' labels,
+// a site's remove button and "Remove all".
+const list = () => doc.getElementById("glyphStrictExceptions");
+const listRows = () => [...(list()?.querySelectorAll("moz-box-item") ?? [])]
+  .filter(i => i.getAttribute("slot") != "header" && i.id != "glyphStrictExceptionsNone");
+const sitesShown = () => listRows().map(i => i.label).join(",");
+const removeButton = site =>
+  list()?.querySelector(`moz-button[action="remove"][value="${site}"]`);
+const removeAll = () => doc.getElementById("glyphStrictExceptionsRemoveAll");
 
 find();
 await settle();
@@ -323,6 +344,154 @@ await reloadPane();
 return results;
 """
 
+# The exception list, from a clean profile with Strict off (as SETTINGS_CHECKS
+# leaves it). GlyphStrict copies glyph.strict.exemptedDomains into
+# privacy.resistFingerprinting.exemptedDomains after Firefox's default entry
+# while Strict is on (patches/ui/040-strict-mode-module.patch).
+EXCEPTION_CHECKS = HEAD + """
+const D = P.getDefaultBranch("");
+const firefoxDefault = D.getStringPref(EX, "");
+check("the card has the exception list", !!list(), "no #glyphStrictExceptions");
+if (!list()) {
+  return results;
+}
+check("empty: the list says no site is excepted",
+      !!doc.getElementById("glyphStrictExceptionsNone") && sitesShown() == "",
+      sitesShown());
+check("empty: Remove all is disabled", removeAll()?.disabled === true);
+
+// What the shield adds for a site is "site" and "*.site"; the others are
+// entries written by hand, in another case and with spaces.
+P.setStringPref(GEX, "example.com,*.example.com, Other.TEST ,*.third.test");
+await until(() => sitesShown() == "example.com,other.test,third.test");
+check("the list shows the sites the pref holds, one row per site",
+      sitesShown() == "example.com,other.test,third.test", sitesShown());
+check("the list has no empty-state row", !doc.getElementById("glyphStrictExceptionsNone"));
+check("Remove all is enabled", removeAll()?.disabled === false);
+await until(() => removeButton("example.com")?.buttonEl);
+const rm = await accessible(removeButton("example.com").buttonEl);
+check("a remove button's accessible name names its site",
+      rm.name == "Remove example.com", rm.name);
+
+// Strict off: removing a site changes Glyph's list only.
+check("Strict off: the list is enabled", removeButton("other.test")?.disabled === false);
+removeButton("other.test").click();
+await until(() => !sitesShown().includes("other.test"));
+check("Strict off: remove takes the site out of Glyph's list",
+      str(GEX) == "example.com,*.example.com,*.third.test", str(GEX));
+check("Strict off: the row is gone", sitesShown() == "example.com,third.test", sitesShown());
+check("Strict off: Firefox's exempted domains are left alone",
+      !P.prefHasUserValue(EX), str(EX));
+
+// Strict on: GlyphStrict copies the list.
+toggle.click();
+await until(() => GlyphStrict.enabled);
+await settle();
+check("Strict on: Firefox's pref holds the list after its own entry",
+      str(EX) == `${firefoxDefault},example.com,*.example.com,*.third.test`, str(EX));
+
+// Keyboard: Tab from the switch reaches example.com's remove button, Space
+// removes the site, both of its entries.
+const win = gBrowser.selectedBrowser.contentWindow;
+const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(
+  Ci.nsITextInputProcessor);
+tip.beginInputTransactionForTests(win);
+function press(key, code, keyCode) {
+  const ev = new win.KeyboardEvent("", { key, code, keyCode });
+  tip.keydown(ev);
+  tip.keyup(ev);
+}
+const target = removeButton("example.com");
+win.focus();
+toggle.buttonEl.focus();
+let tabs = 0;
+while (doc.activeElement != target && tabs < 20) {
+  press("Tab", "Tab", win.KeyboardEvent.DOM_VK_TAB);
+  tabs++;
+  await tick();
+}
+check("keyboard: Tab reaches a site's remove button", doc.activeElement == target,
+      `${tabs} presses, at ${doc.activeElement?.localName}#${doc.activeElement?.id}`);
+press(" ", "Space", win.KeyboardEvent.DOM_VK_SPACE);
+await until(() => !str(GEX).includes("example.com"));
+await settle();
+check("keyboard: Space removes the site and its subdomains from Glyph's list",
+      str(GEX) == "*.third.test", str(GEX));
+check("Strict on: remove updates Firefox's pref",
+      str(EX) == `${firefoxDefault},*.third.test`, str(EX));
+check("Strict on: the row is gone", sitesShown() == "third.test", sitesShown());
+
+// Remove all.
+P.setStringPref(GEX, "a.test,*.a.test,*.third.test");
+await until(() => sitesShown() == "a.test,third.test");
+removeAll().click();
+await until(() => !P.prefHasUserValue(GEX));
+await settle();
+check("Remove all: Glyph's list has no user value", !P.prefHasUserValue(GEX), str(GEX));
+check("Remove all: Firefox's pref is back to its default", !P.prefHasUserValue(EX), str(EX));
+check("Remove all: the list says no site is excepted",
+      !!doc.getElementById("glyphStrictExceptionsNone") && sitesShown() == "");
+
+// A hand change to Firefox's pref while Strict is on is put back by Strict
+// (docs/DECISIONS.md, 2026-12-08).
+P.setStringPref(EX, "hand.test");
+await until(() => !P.prefHasUserValue(EX));
+check("Strict on: a hand change to Firefox's pref is put back", !P.prefHasUserValue(EX), str(EX));
+
+// Locks. Glyph's pref has no default, and a lock needs one: a locked pref
+// reads its default (modules/libpref/Preferences.cpp:1290).
+async function lockedChecks(label, site) {
+  await until(() => removeButton(site)?.buttonEl);
+  const btn = removeButton(site);
+  check(`${label}: the list shows the site`, sitesShown() == site, sitesShown());
+  check(`${label}: the remove button is disabled`, btn?.disabled === true);
+  check(`${label}: Remove all is disabled`, removeAll()?.disabled === true);
+  const d = btn ? await accessible(btn.buttonEl) : {};
+  check(`${label}: the button's name still names the site`, d.name == `Remove ${site}`, d.name);
+  check(`${label}: the button's description gives the reason`,
+        /organization/.test(d.description || ""), d.description);
+  check(`${label}: the policy message shows`, inGroup("glyphStrictLocked")?.hidden === false);
+  check(`${label}: the switch is still usable`, !toggle.disabled && toggle.pressed);
+  const before = str(GEX);
+  btn?.click();
+  removeAll()?.click();
+  await tick();
+  check(`${label}: clicks change nothing`, str(GEX) == before, str(GEX));
+}
+D.setStringPref(GEX, "locked.test");
+P.lockPref(GEX);
+try {
+  await reloadPane();
+  await lockedChecks("Glyph's list locked", "locked.test");
+} finally {
+  P.unlockPref(GEX);
+  // libpref cannot delete a default; an empty one reads as no exceptions.
+  D.setStringPref(GEX, "");
+}
+P.setStringPref(GEX, "free.test");
+P.lockPref(EX);
+try {
+  await reloadPane();
+  await lockedChecks("Firefox's exempted domains locked", "free.test");
+} finally {
+  P.unlockPref(EX);
+}
+await reloadPane();
+await until(() => removeButton("free.test"));
+check("unlocked: the remove button is enabled again",
+      removeButton("free.test")?.disabled === false);
+check("unlocked: the policy message is hidden", inGroup("glyphStrictLocked")?.hidden !== false);
+removeButton("free.test").click();
+await until(() => !P.prefHasUserValue(GEX));
+
+toggle.click();
+await until(() => !GlyphStrict.enabled);
+await settle();
+check("Strict off again: no user value left in the prefs Strict owns or the list",
+      !withUserValue([...OWNED, GEX]).length, withUserValue([...OWNED, GEX]));
+return results;
+"""
+
 # Where Firefox reads policies.json (XREAppDist,
 # toolkit/components/enterprisepolicies/EnterprisePoliciesParent.sys.mjs:797).
 POLICY_DIR = """
@@ -352,7 +521,20 @@ await until(() => !GlyphStrict.enabled);
 check("policy: Firefox's Custom level turns Strict off",
       !GlyphStrict.enabled && str(CAT) == "custom", str(CAT));
 check("policy: resistFingerprinting put back", !P.prefHasUserValue(RFP));
+P.setStringPref(GEX, "policy.test");
 await reloadPane();
+await until(() => removeButton("policy.test")?.buttonEl);
+const policyRemove = removeButton("policy.test");
+check("policy: the exception list shows the site", sitesShown() == "policy.test", sitesShown());
+check("policy: the remove button is disabled", policyRemove?.disabled === true);
+check("policy: Remove all is disabled", removeAll()?.disabled === true);
+const policyDesc = policyRemove ? await accessible(policyRemove.buttonEl) : {};
+check("policy: the remove button's description gives the reason",
+      /organization/.test(policyDesc.description || ""), policyDesc.description);
+policyRemove?.click();
+await tick();
+check("policy: a click on the remove button changes nothing", str(GEX) == "policy.test", str(GEX));
+P.clearUserPref(GEX);
 check("policy: Strict's own prefs are not locked, so the policy alone disables the card",
       GlyphStrict.available);
 check("policy: switch disabled", toggle.disabled && !toggle.pressed);
@@ -442,6 +624,7 @@ def main(argv=None):
             results.append(["the privacy pane has the Strict mode card", state == "card", state])
             if state == "card":
                 results += browser.script("chrome", _async(SETTINGS_CHECKS))
+                results += browser.script("chrome", _async(EXCEPTION_CHECKS))
                 if args.out:
                     out = Path(args.out)
                     out.mkdir(parents=True, exist_ok=True)

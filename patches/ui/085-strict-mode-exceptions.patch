@@ -1,0 +1,275 @@
+Add the list of Strict mode exceptions to Glyph's Strict mode card.
+
+Patch 080 added the card; this adds, under its switch, the sites in
+glyph.strict.exemptedDomains (Glyph's own pref, a comma-separated list),
+which GlyphStrict copies into privacy.resistFingerprinting.exemptedDomains
+while Strict is on (patches/ui/040-strict-mode-module.patch). Built like
+Firefox's own site lists in Settings: a moz-box-group of type "list" whose
+setting returns its rows from getControlConfig, each row a moz-box-item with
+a delete-icon moz-button in its actions slot, clicks handled by the group's
+onUserClick through the button's action and value attributes
+(browser/components/preferences/config/containers.mjs:275-355, :417-421,
+"site-containers-list"; a header row with actions as in translations.mjs:
+118-150; setting-group routes moz-button clicks to the setting,
+browser/components/preferences/widgets/setting-group/setting-group.mjs:
+35-44, :218-224).
+
+- One row per site: "site" and "*.site", the two entries an exception is
+  made of ("*." matches only subdomains, nsContentUtils::IsURIInList,
+  dom/base/nsContentUtils.cpp:13479-13554), show as one row, and its remove
+  button removes both. Entries are read as GlyphStrict reads them, trimmed
+  and in lower case.
+- A header row says what an exception costs (no fingerprinting protection
+  on that site while Strict is on) and holds "Remove all". An empty list
+  shows a row saying so. Emptying the list clears the pref.
+- The list writes only glyph.strict.exemptedDomains. While Strict is on,
+  GlyphStrict observes it and rewrites Firefox's pref; while Strict is off,
+  Firefox's pref is left alone. Removing a site while Strict is on shows
+  Firefox's reload-tabs hint (PrivacySettingHelpers.maybeNotifyUserToReload,
+  privacy.mjs:175-191).
+- Disabled when the letterboxing checkbox is (a policy locking the tracking
+  protection level, or a Strict pref locked: glyphStrictUnavailable), and
+  when glyph.strict.exemptedDomains or
+  privacy.resistFingerprinting.exemptedDomains is locked: a locked pref
+  reads its locked value (modules/libpref/Preferences.cpp:1290), so a change
+  would not take effect. The header's description and each disabled
+  button's tooltip, its accessible description, give the reason, and the
+  card's policy message, with its focusable "View policies" button, is shown
+  in those cases too. A click on a disabled button does nothing.
+- Each remove button's accessible name names the site (Fluent sets
+  aria-label, globally localizable, dom/l10n/L10nOverlays.cpp:42-46; moz-button
+  passes it to its inner button, toolkit/content/widgets/moz-button/
+  moz-button.mjs:343, :486).
+
+There is no field to add a site: adding one is planned for the shield panel
+(docs/strict-switch.md, section 4, in Glyph's repository).
+---
+diff --git a/browser/components/preferences/config/privacy.mjs b/browser/components/preferences/config/privacy.mjs
+index aa5429f..69c42e9 100644
+--- a/browser/components/preferences/config/privacy.mjs
++++ b/browser/components/preferences/config/privacy.mjs
+@@ -352,6 +352,9 @@ Preferences.addAll([
+   { id: "glyph.strict.letterboxing", type: "bool" },
+   // GlyphStrict's record of what it set; set while Strict is on.
+   { id: "glyph.strict.saved", type: "string" },
++  // Glyph's Strict mode exceptions, copied by GlyphStrict into
++  // privacy.resistFingerprinting.exemptedDomains while Strict is on.
++  { id: "glyph.strict.exemptedDomains", type: "string" },
+ 
+   // Social tracking
+   { id: "privacy.trackingprotection.socialtracking.enabled", type: "bool" },
+@@ -1258,6 +1261,13 @@ SettingGroupManager.registerGroups({
+           },
+         ],
+       },
++      {
++        id: "glyphStrictExceptions",
++        control: "moz-box-group",
++        controlAttrs: {
++          type: "list",
++        },
++      },
+       {
+         id: "glyphStrictLocked",
+         control: "moz-message-bar",
+@@ -4154,11 +4164,157 @@ Preferences.addSetting({
+   },
+ });
+ 
++// Glyph's Strict mode exceptions: the sites in glyph.strict.exemptedDomains,
++// a comma-separated list read as GlyphStrict reads it (trimmed, lower case).
++// An entry starting with "*." matches only subdomains
++// (nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13479-13554), so
++// a site is excepted as "site" and "*.site". The list shows the two as one
++// row, and removing the row removes both.
++const GLYPH_STRICT_EXEMPTED = "glyph.strict.exemptedDomains";
++
++function glyphStrictExceptionEntries(value) {
++  return (value || "")
++    .split(",")
++    .map(entry => entry.trim().toLowerCase())
++    .filter(entry => entry);
++}
++
++function glyphStrictExceptionSites(entries) {
++  let sites = new Set(
++    entries.map(entry => (entry.startsWith("*.") ? entry.slice(2) : entry))
++  );
++  return [...sites].sort();
++}
++
++// Whether a lock keeps the exceptions from changing here: on Glyph's list,
++// or on Firefox's pref it is copied into, which then reads its locked value
++// whatever GlyphStrict writes.
++function glyphStrictExceptionsLocked() {
++  return (
++    Services.prefs.prefIsLocked(GLYPH_STRICT_EXEMPTED) ||
++    Services.prefs.prefIsLocked("privacy.resistFingerprinting.exemptedDomains")
++  );
++}
++
++// Disabled when the letterboxing checkbox is (glyphStrictUnavailable), or
++// when a lock keeps the exceptions from changing.
++function glyphStrictExceptionsDisabled({ glyphStrictUnavailable }) {
++  return !!glyphStrictUnavailable.value || glyphStrictExceptionsLocked();
++}
++
++Preferences.addSetting({
++  id: "glyphStrictExceptions",
++  pref: GLYPH_STRICT_EXEMPTED,
++  deps: ["glyphStrictUnavailable"],
++  // An emptied list clears the pref, so it leaves no user value.
++  set(value) {
++    return value || undefined;
++  },
++  // A header with "Remove all", then one row per site with its remove
++  // button, or a row saying there are none. When the list is disabled, the
++  // header's description and each button's tooltip give the reason.
++  getControlConfig(config, deps, setting) {
++    let disabled = glyphStrictExceptionsDisabled(deps);
++    let sites = glyphStrictExceptionSites(
++      glyphStrictExceptionEntries(setting.value)
++    );
++    let header = {
++      key: "header",
++      control: "moz-box-item",
++      l10nId: disabled
++        ? "glyph-strict-exceptions-managed"
++        : "glyph-strict-exceptions",
++      slot: "header",
++      controlAttrs: {
++        class: "box-header-bold",
++      },
++      options: [
++        {
++          key: "remove-all",
++          control: "moz-button",
++          l10nId: disabled
++            ? "glyph-strict-exceptions-remove-all-managed"
++            : "glyph-strict-exceptions-remove-all",
++          disabled: disabled || !sites.length,
++          controlAttrs: {
++            id: "glyphStrictExceptionsRemoveAll",
++            slot: "actions",
++            size: "small",
++            action: "remove-all",
++          },
++        },
++      ],
++    };
++    let rows = sites.map(site => ({
++      key: `site-${site}`,
++      control: "moz-box-item",
++      controlAttrs: {
++        label: site,
++        value: site,
++      },
++      options: [
++        {
++          key: `remove-${site}`,
++          control: "moz-button",
++          iconSrc: "chrome://global/skin/icons/delete.svg",
++          l10nId: disabled
++            ? "glyph-strict-exception-remove-managed"
++            : "glyph-strict-exception-remove",
++          l10nArgs: { site },
++          disabled,
++          controlAttrs: {
++            slot: "actions",
++            type: "icon",
++            action: "remove",
++            value: site,
++          },
++        },
++      ],
++    }));
++    if (!rows.length) {
++      rows = [
++        {
++          key: "none",
++          control: "moz-box-item",
++          l10nId: "glyph-strict-exceptions-none",
++          controlAttrs: {
++            id: "glyphStrictExceptionsNone",
++            class: "description-deemphasized",
++          },
++        },
++      ];
++    }
++    return { ...config, options: [header, ...rows] };
++  },
++  // Clicks on the buttons reach the group's setting (setting-group's onClick).
++  onUserClick(e, deps, setting) {
++    let action = e.target.getAttribute("action");
++    if (action != "remove" && action != "remove-all") {
++      return;
++    }
++    if (e.target.disabled || glyphStrictExceptionsDisabled(deps)) {
++      return;
++    }
++    let site = e.target.getAttribute("value");
++    let rest =
++      action == "remove-all"
++        ? []
++        : glyphStrictExceptionEntries(setting.value).filter(
++            entry => entry != site && entry != `*.${site}`
++          );
++    // GlyphStrict copies the list into Firefox's pref while Strict is on.
++    setting.value = rest.join(",");
++    if (lazy.GlyphStrict.enabled) {
++      PrivacySettingHelpers.maybeNotifyUserToReload();
++    }
++  },
++});
++
+ Preferences.addSetting({
+   id: "glyphStrictLocked",
+   deps: ["glyphStrictUnavailable"],
+   visible({ glyphStrictUnavailable }) {
+-    return glyphStrictUnavailable.value;
++    return glyphStrictUnavailable.value || glyphStrictExceptionsLocked();
+   },
+ });
+ 
+diff --git a/browser/locales/en-US/browser/glyph/strict.ftl b/browser/locales/en-US/browser/glyph/strict.ftl
+index 153a3ec..e933a81 100644
+--- a/browser/locales/en-US/browser/glyph/strict.ftl
++++ b/browser/locales/en-US/browser/glyph/strict.ftl
+@@ -38,3 +38,37 @@ glyph-strict-locked =
+     .message = Your organization manages tracking protection or fingerprinting settings in this browser.
+ glyph-strict-locked-policies =
+     .label = View policies
++
++## The list of sites excepted from Strict mode, in the same card.
++
++glyph-strict-exceptions =
++    .label = Exceptions
++    .description = While Strict mode is on, these sites get no protection against fingerprinting.
++
++# Replaces glyph-strict-exceptions when a policy or a locked setting keeps the
++# exceptions from being changed.
++glyph-strict-exceptions-managed =
++    .label = Exceptions
++    .description = Your organization manages these settings, so exceptions can’t be removed here.
++
++glyph-strict-exceptions-none =
++    .label = No sites are excepted.
++
++glyph-strict-exceptions-remove-all =
++    .label = Remove all
++
++glyph-strict-exceptions-remove-all-managed =
++    .label = Remove all
++    .title = Managed by your organization
++
++# Variables:
++#   $site (String) - The excepted site, for example "example.com".
++glyph-strict-exception-remove =
++    .title = Remove { $site }
++    .aria-label = Remove { $site }
++
++# Variables:
++#   $site (String) - The excepted site, for example "example.com".
++glyph-strict-exception-remove-managed =
++    .title = Managed by your organization
++    .aria-label = Remove { $site }
