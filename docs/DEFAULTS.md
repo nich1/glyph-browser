@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 84 preferences (28 `lockPref`, 56 `defaultPref`) and 13 top-level policies.
+Totals: 86 preferences (28 `lockPref`, 58 `defaultPref`) and 13 top-level policies.
 
 ## Summary by decision
 
@@ -47,6 +47,7 @@ Totals: 84 preferences (28 `lockPref`, 56 `defaultPref`) and 13 top-level polici
 | Usability | Theme: dark | Preference | [Theme](#usability-theme) |
 | Usability | New tab widgets that load from the network: hidden | Preferences | [New tab page](#background-connections-new-tab-page) |
 | Usability | Bookmarks toolbar: always shown | Preference | [Bookmarks toolbar](#usability-bookmarks-toolbar) |
+| Usability | First-run screen: Glyph's screens in about:welcome | Preferences, branding and a patch | [First-run screen](#usability-first-run-screen) |
 
 ## Philosophy: works by default, stricter on demand
 
@@ -240,7 +241,7 @@ All three are upstream defaults, pinned.
 
 `network.trr.mode` takes precedence over the DoH rollout's `doh-rollout.mode` whenever it is not 0 (`netwerk/dns/TRRServiceBase.cpp:128-143`), and a non-empty `network.trr.uri` takes precedence over the rollout URI and the default provider (`TRRServiceBase.cpp:98-111`). Quad9 is not in Firefox's built-in provider list, so the settings page shows it as a custom provider. `default_provider_uri` is set as well so that the "default" choice is also Quad9. The `DNSOverHTTPS` policy is not used because the user must be able to change the provider.
 
-The first-run provider choice is a later track.
+The first-run screens offer the DNS behaviour and the provider ([`ui/120-first-run-screens.patch`](../patches/ui/120-first-run-screens.patch)); a user who skips them keeps these defaults.
 
 ## Privacy: Default search and Background connections: search suggestions
 
@@ -255,7 +256,7 @@ The engine name matches Firefox's built-in search configuration, where DuckDuckG
 | `browser.search.suggest.enabled` | `defaultPref` true | true | `modules/libpref/init/all.js:3436` |
 | `browser.urlbar.suggest.searches` | `defaultPref` true | true | `browser/app/profile/firefox.js:500` |
 
-The `SearchSuggestEnabled` policy is not used because it locks both prefs (`Policies.sys.mjs:3519`), and the decision wants a user toggle. The first-run toggle itself is a later track.
+The `SearchSuggestEnabled` policy is not used because it locks both prefs (`Policies.sys.mjs:3519`), and the decision wants a user toggle. The toggle is the first-run screens' last screen ([`ui/120-first-run-screens.patch`](../patches/ui/120-first-run-screens.patch)).
 
 ## Privacy: uBlock Origin, bundled, and Security: its malware and phishing lists
 
@@ -556,6 +557,16 @@ All three are `defaultPref`, not locked, so the user can still pin, edit or remo
 
 **Restore Defaults.** Customize's Restore Defaults sets each toolbar to its area's default visibility, and for the bookmarks toolbar writes it into this pref (`browser/components/customizableui/CustomizableUI.sys.mjs:4752-4760`, `browser/base/content/browser.js:3080-3093`). Firefox writes that default out as `newtab` (`CustomizableUI.sys.mjs:443`); `patches/ui/030-restore-defaults-bookmarks-toolbar.patch` takes it from the default branch of this pref instead, so Restore Defaults keeps the toolbar shown.
 
+## Usability: First-run screen
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.aboutwelcome.transitions` | `defaultPref` `false` | `true`: not defined in `firefox.js`; about:welcome reads it with `true` as the fallback | `browser/components/aboutwelcome/modules/AboutWelcomeDefaults.sys.mjs:45-48` |
+| `intl.multilingual.aboutWelcome.languageMismatchEnabled` | `defaultPref` `false` | `true` in release and beta builds, `false` otherwise | `browser/app/profile/firefox.js:3157-3168` |
+| `startup.homepage_welcome_url` | `about:welcome`, in Glyph's branding (`branding/glyph/pref/firefox-branding.js`), not `glyph.cfg` | `about:welcome` in the official branding, `""` in the unofficial one | `browser/branding/official/pref/firefox-branding.js:8`, `browser/branding/unofficial/pref/firefox-branding.js:8` |
+
+**Why.** A new profile opens about:welcome, where [`ui/120-first-run-screens.patch`](../patches/ui/120-first-run-screens.patch) shows Glyph's four screens ([design](first-run.md)). Transitions are off so the screens change without animation. The language pack offer is off because on a system whose language is not Glyph's, about:welcome would ask addons.mozilla.org for language packs to offer, and Glyph ships English only. The screens themselves are written by the patch's module to the default branch of `browser.aboutwelcome.screens` (default `""`, `browser/app/profile/firefox.js:2275`), not by `glyph.cfg`.
+
 ## Mozilla account and Sync
 
 Sync needs a Mozilla account; `identity.fxaccounts.enabled` locked false (see [Mozilla account](#mozilla-account)) removes both.
@@ -568,8 +579,8 @@ Sync needs a Mozilla account; `identity.fxaccounts.enabled` locked false (see [M
 | Philosophy: Strict switch that adds resistFingerprinting | New UI | In progress ([design](strict-switch.md)). Done: the module behind the switch, [`ui/040-strict-mode-module.patch`](../patches/ui/040-strict-mode-module.patch). `GlyphStrict.enable()` turns on Firefox's Strict tracking protection category and `privacy.resistFingerprinting` together, recording in `glyph.strict.saved` what each pref it changes was before; while Strict is on it turns on letterboxing only if `glyph.strict.letterboxing` is true (off by default) and copies `glyph.strict.exemptedDomains` into `privacy.resistFingerprinting.exemptedDomains`. Turning Strict off undoes only what Strict set: each pref still as Strict left it gets its earlier value back (Custom tracking protection comes back as it was), prefs the user changed stay, and with Strict off the module writes nothing. Picking another tracking protection level in Settings turns Strict off and keeps that level. Checked by [tests/runtime/strict.md](../tests/runtime/strict.md) and `tests/runtime/strict_check.py`, across restarts. Done: the Settings card, [`ui/080-strict-mode-settings.patch`](../patches/ui/080-strict-mode-settings.patch), after Enhanced Tracking Protection's card in Privacy & Security: the switch, its cost, the "Letterbox pages" checkbox and Firefox's reload hint. Under a policy that locks the tracking protection level, or with the category or `privacy.resistFingerprinting` locked, the switch cannot turn Strict on, says why in its description and shows a message with a "View policies" button; while Strict is on it can still turn it off unless `privacy.resistFingerprinting` is locked. Any `Cookies` policy, or an `EnableTrackingProtection` policy without a category, sets the level to Custom, which turns Strict off at the next start, as it does Firefox's own Strict level. Its strings are in Glyph's own Fluent file, `browser/glyph/strict.ftl`. Checked by `tests/runtime/strict_settings_check.py`, with a real policy, locks, accessible names and the keyboard. Done: the exception list in the same card, [`ui/085-strict-mode-exceptions.patch`](../patches/ui/085-strict-mode-exceptions.patch): the sites in `glyph.strict.exemptedDomains`, one row for a site and its subdomains (`site` and `*.site`), each with a remove button, and "Remove all". It changes only Glyph's list; while Strict is on the module copies it into Firefox's pref. It is disabled, saying why, when the card is, or when `glyph.strict.exemptedDomains` or `privacy.resistFingerprinting.exemptedDomains` is locked. Sites cannot be added there. Checked by the same test. Still needed: the shield panel, where sites are to be added (design, section 6, PR 5). |
 | Security: updates with Glyph's own key and feed | The update URL is not a preference since Firefox 70 (`browser/app/profile/firefox.js:164`); the signing key is compiled in. | Done on the build side ([Updates](#security-updates)), gated on the owner's certificates in `keys/update/`. Still to come: the `glyph-updates` feed and the release workflow that makes, signs and publishes MARs. |
 | Privacy: crash reports stay local, with a button to copy one for a GitHub issue | The crash reporter client and `about:crashes` submit to the URL compiled into `application.ini` (`build/application.ini.in:50`). | Build with an empty `MOZ_CRASHREPORTER_URL` or patch out submission in the client and in `about:crashes`, then add the copy button. Note that `build/mozconfig` currently has `--disable-crashreporter`, which stops crash dumps being written at all; that would conflict with "crash reports stay local". |
-| Privacy: DNS provider chosen at first run | First-run UI | In progress ([design](first-run.md)). Done: the module that applies the screens' choices, [`ui/070-first-run-choices-module.patch`](../patches/ui/070-first-run-choices-module.patch): it sets `network.trr.mode` and `network.trr.uri` / `network.trr.custom_uri` from the screens' input prefs, accepting only known values. Checked by [tests/runtime/firstrun.md](../tests/runtime/firstrun.md). Still needed: the screens (design, section 10, PR 3). Quad9 is the default until then. |
-| Background connections: search suggestions first-run toggle | First-run UI | In progress: the same module sets `browser.search.suggest.enabled` from the screens' input pref. Still needed: the screens. |
+| Privacy: DNS provider chosen at first run | First-run UI | In progress ([design](first-run.md)). Done: the module that applies the screens' choices, [`ui/070-first-run-choices-module.patch`](../patches/ui/070-first-run-choices-module.patch): it sets `network.trr.mode` and `network.trr.uri` / `network.trr.custom_uri` from the screens' input prefs, accepting only known values. Checked by [tests/runtime/firstrun.md](../tests/runtime/firstrun.md). Done: the screens in about:welcome, [`ui/120-first-run-screens.patch`](../patches/ui/120-first-run-screens.patch), with `startup.homepage_welcome_url` set to `about:welcome` in Glyph's branding and `browser.aboutwelcome.transitions` and `intl.multilingual.aboutWelcome.languageMismatchEnabled` false in `glyph.cfg`; checked by `tests/runtime/firstrun_screens_check.py`. Still needed: detection of filtering networks (design, PR 2), which the "Encrypted, except on networks that filter" choice describes; until it ships that choice keeps Glyph's default, mode 2. |
+| Background connections: search suggestions first-run toggle | First-run UI | Done: the same module sets `browser.search.suggest.enabled` from the screens' input pref, and the first-run screens' last screen is the toggle ([`ui/120-first-run-screens.patch`](../patches/ui/120-first-run-screens.patch)). |
 | Default search: DuckDuckGo | Works as a policy. DuckDuckGo receives Firefox's partner code `ffab` from the built-in search configuration (`search-config-v2.json:757-768`). | Decide whether Glyph should send Firefox's partner code; changing it needs a search configuration patch. |
 
 ## How the files get installed (later track)

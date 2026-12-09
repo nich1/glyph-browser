@@ -41,11 +41,11 @@ exist at the tag.
 
 ## Summary
 
-- **Today Glyph shows no first-run page.** Glyph's branding sets
-  `startup.homepage_welcome_url` to `""`
-  (`branding/glyph/pref/firefox-branding.js:9`), so a new profile opens the
-  new tab page. DNS is Quad9 in mode 2 and suggestions are on, from
-  `settings/glyph.cfg:125-128`.
+- **Before PR 3 Glyph showed no first-run page.** Glyph's branding set
+  `startup.homepage_welcome_url` to `""`, so a new profile opened the new
+  tab page. PR 3 sets it to `about:welcome`
+  (`branding/glyph/pref/firefox-branding.js`). Without an answer, DNS is
+  Quad9 in mode 2 and suggestions are on, from `settings/glyph.cfg`.
 - **Home: Firefox's about:welcome with Glyph's screens** (decided). Its
   content is a JSON pref, `browser.aboutwelcome.screens`; it does not need
   Nimbus. Four short screens: where Glyph will be used, the recommended DNS
@@ -193,7 +193,7 @@ names on its allow list (`:412-456`) or already starting with
 
 **Targeting.** Each time the screen index changes, the page asks the parent
 to evaluate the `targeting` of the screens still to come and drops those that
-fail (`aboutwelcome.bundle.js:217-230`, effect re-run on `[index]` at `:288`;
+fail (`aboutwelcome.bundle.js:224-234`, effect re-run on `[index]` at `:288`;
 parent `evaluateTargetingAndRemoveScreens`,
 `browser/components/asrouter/modules/ASRouterScreenUtils.sys.mjs:76-94`).
 The same pass filters single items of a `multiselect` tile by their own
@@ -207,8 +207,10 @@ first answer without a second page or a patch (section 2.2). Two limits:
 
 - Only whole screens and the items of a tile can be targeted
   (`ASRouterScreenUtils.sys.mjs:76-91`, `:124-148`); a screen's title or
-  subtitle cannot. So screen 2 has one fixed heading, and only its items
-  vary.
+  subtitle cannot. So screen 2 has one fixed heading. Item targeting turned
+  out not to work for screen 2 either: the page renders the next screen
+  before it evaluates targeting again, and a multiselect keeps the items it
+  first rendered (section 2.2). PR 3 uses whole-screen variants instead.
 - A button's action is awaited before the page moves on only when the action
   has `needsAwait: true` (`aboutwelcome.bundle.js:887-891`); the page
   navigates after that point (`:925-926`); otherwise the next screen's targeting can run
@@ -309,21 +311,28 @@ answer is the network's DNS.
 | Skipped, or no answer | Encrypted, except on networks that filter | none (Glyph's defaults) | Shown, Quad9 preselected |
 | Tab closed before screen 2 | nothing is shown | none: filtering detection stays on, as decided | not shown |
 
-How screen 2 varies without storing the answer: it is **one** screen with one
-fixed id. Its radio list holds, for each of the three behaviours, a
-preselected item with the "recommended for this use" line and a plain item
-without it, each with `targeting` on
-`'messaging-system-action.glyph.firstrun.use'|preferenceValue`; the
-targeting pass keeps exactly one item per behaviour (section 1.2). Screen 2's
-heading is the same for every answer ("Recommended settings"), because a
-heading cannot be targeted; only the items and their reason lines vary.
+How screen 2 varies without storing the answer: it has **one** fixed id,
+`GLYPH_FIRSTRUN_PRESETS`, in four variants (one per answer, and one for no
+answer), each with screen `targeting` on
+`'messaging-system-action.glyph.firstrun.use'|preferenceValue`. Item
+targeting on a single screen, planned first, does not work in 161: the page
+renders the next screen before it evaluates targeting again
+(`aboutwelcome.bundle.js:224-234`), and a multiselect keeps the items and
+preselection it first rendered (`:6243-6258`, `:6303-6315`), so it would
+show the items for no answer. PR 3 therefore lists screen 1 twice: the copy
+has screen 1's id, so at index 1 the page shows a screen identical to the
+one just left; the next targeting pass drops it, because a visited id is not
+evaluated again (`:224-225`), and puts in the variant for the answer. The
+provider screen is preceded by a copy of screen 2 the same way.
+`GlyphFirstRunScreens.sys.mjs` (PR 3's patch) explains this in full. Screen
+2's heading is the same for every answer ("Recommended settings").
 Screen 2's button runs the chosen item's `SET_PREF` for `dnsMode`, then a
 `SET_PREF` with no value for `…glyph.firstrun.use`, which clears it
 (`SpecialMessageActions.sys.mjs:510-512`), all with `needsAwait: true`.
 
 Screen 3 cannot be targeted on `…glyph.firstrun.dnsMode`: the module reads
 and clears that input as soon as it is written, before the page's next
-targeting pass (`aboutwelcome.bundle.js:217-230`) runs. It is targeted on
+targeting pass (`aboutwelcome.bundle.js:224-234`) runs. It is targeted on
 the result instead, `'network.trr.mode'|preferenceValue != 5`, which the
 module has written by the time the awaited action returns.
 
@@ -558,13 +567,17 @@ Both are outside this design's choices: decision 8.
 | Older profile whose user changed DoH in Settings | Its user value of `network.trr.mode` wins (`TRRServiceBase.cpp:136-138`); screen 2 preselects what Settings shows (below) |
 | User opens about:welcome by hand | The same screens. Screen 1 has nothing preselected (the answer is not kept); screens 2 to 4 preselect from the current prefs, so pressing through changes nothing |
 
-Preselecting from the current prefs: the screens JSON comes from `glyph.cfg`
-as a default value. At startup the module parses it, sets `defaultValue` on
-screen 2 (from the user value of `network.trr.mode`, when there is one and no
-use answer is set), screen 3 (the provider matching `network.trr.uri`, Quad9
-if none matches) and screen 4 (from `browser.search.suggest.enabled`), and
-writes the result back to the **default** branch, so no user value is
-created and a later `glyph.cfg` change still takes effect.
+Preselecting from the current prefs: the screens JSON is written at startup
+by `GlyphFirstRunScreens.sys.mjs` (PR 3's patch) to the **default** branch of
+`browser.aboutwelcome.screens`, so no user value is created and a new Glyph
+version's screens take effect. It is fixed; the preselection is done by
+targeting when the page opens. Each preselectable item comes in two copies
+with the same id, one with `defaultValue` true and one false, each targeted
+on the current pref: screen 2 (with no use answer) on `network.trr.mode`
+(the network's DNS for a user value of 5, always for a user value of 2,
+Glyph's default otherwise), screen 3 on `network.trr.uri` (Quad9 when it is
+Quad9's address or empty, otherwise the provider whose address it is) and
+screen 4 on `browser.search.suggest.enabled`.
 
 ## 5. Mockup
 
@@ -683,7 +696,7 @@ the device in Glyph:**
 |---|---|---|
 | about:welcome telemetry | The ids of the selected items on each button press (`SELECT_CHECKBOX`, `aboutwelcome.bundle.js:1001-1004`), screen impressions (`:257-268`), the session end (`AboutWelcomeParent.sys.mjs:234-241`); typed text (`:1047-1049`). The selected item id would reveal the answer | All of these go through `AWSendEventTelemetry` (`AboutWelcomeChild.sys.mjs:281-290`) to the parent (`AboutWelcomeParent.sys.mjs:266-267`) and into `AboutWelcomeTelemetry.sendTelemetry`, which returns at once unless `browser.newtabpage.activity-stream.telemetry` is true (`browser/components/aboutwelcome/modules/AboutWelcomeTelemetry.sys.mjs:47-52`, `:101-104`). Glyph locks that pref false (`settings/glyph.cfg:32`). `parseAndSubmitPing`, the only place this module hands data to Glean, is called only from there (`:107`) |
 | Glean | Any Glean metric or ping | `patches/privacy/telemetry-glean-upload-off.patch` makes glean-core report upload as disabled, so it neither records nor uploads; Glyph also locks `datareporting.healthreport.uploadEnabled` false (`settings/glyph.cfg:17`) and sets `DisableTelemetry` (`settings/policies.json`) |
-| Messaging system impressions | Each shown screen's **id** and time, kept in the profile by ASRouter for frequency capping (`window.AWAddScreenImpression`, `aboutwelcome.bundle.js:276`; stored at `browser/components/asrouter/modules/ASRouter.sys.mjs:1813-1824`) | Local only. Glyph's screen ids are fixed and do not depend on the answer (screen 2 is one screen whose items vary, section 2.2), so the stored ids never reveal it. Screen 3 is skipped for "Use the network's DNS", which `network.trr.mode` = 5 records anyway |
+| Messaging system impressions | Each shown screen's **id** and time, kept in the profile by ASRouter for frequency capping (`window.AWAddScreenImpression`, `aboutwelcome.bundle.js:276`; stored at `browser/components/asrouter/modules/ASRouter.sys.mjs:1813-1824`) | Local only. Glyph's screen ids are fixed and do not depend on the answer (screen 2's four variants share one id, `GLYPH_FIRSTRUN_PRESETS`, section 2.2), so the stored ids never reveal it. Screen 3 is skipped for "Use the network's DNS", which `network.trr.mode` = 5 records anyway |
 | Targeting | Errors and timeouts of targeting getters go to a Glean event, with the getter's name only (`Targeting.sys.mjs:90-97`, `:107-113`) | Glean records nothing (above); and Glyph's expressions read a pref, which has no getter timeout |
 | Nimbus | Enrollment and exposure for the `aboutwelcome` feature | Nimbus is off in Glyph (section 1.2, `ExperimentAPI.sys.mjs:503-505`), so there is no enrollment; neither about:welcome actor nor the page bundle records an exposure (no `exposure` in `AboutWelcomeParent.sys.mjs`, `AboutWelcomeChild.sys.mjs` or `aboutwelcome.bundle.js`) |
 | `SET_PREF` | Writes the pref (`SpecialMessageActions.sys.mjs:499-526`) | No telemetry in that path; the only Glean ping in `SpecialMessageActions.sys.mjs` is the onboarding opt-out ping of a different action (`submitOnboardingOptOutPing`, `:831-853`), which Glyph's screens do not use |
@@ -889,7 +902,7 @@ PR #65, so 070 onwards).
 |---|---|---|
 | 1. `feat: first-run choices module` | `GlyphFirstRun.sys.mjs`: watches the four `messaging-system-action.glyph.firstrun.*` prefs, accepts only known values, writes the real prefs (section 2), clears its inputs, clears `…firstrun.use` at startup; the provider table (ids, names, URLs checked against each provider's documentation). No UI. Manual check from the Browser Console, as `tests/runtime/strict.md` does | New patch: new `browser/components/protections/GlyphFirstRun.sys.mjs` (or a new `browser/components/glyph/` folder, decided in review), `moz.build`, `browser/components/BrowserComponents.manifest`; `tests/runtime/firstrun.md` |
 | 2. `feat: encrypted DNS except on filtering networks` (decisions 4, 5, 7) | `glyph.cfg`: drop `defaultPref("network.trr.mode", 2)`, add `defaultPref("doh-rollout.mode", 2)` and `defaultPref("doh-rollout.provider-steering.enabled", false)`; the detection module (section 3.4), with the remembered result if decision 7 is (a); `docs/DEFAULTS.md` DNS rows. Runtime test: a local resolver that answers the canary with NXDOMAIN makes the effective mode 0 without a restart and back to 2 when it stops; a user value of `network.trr.mode` stops the checks; `doh-rollout.mode` never gets a user value; the list of names queried equals section 3.3's; stock Firefox 161.0.1 with Glyph's current `glyph.cfg` fails (mode stays 2) | New patch for the module (or PR 1's module), `settings/glyph.cfg`, `docs/DEFAULTS.md`, `tests/runtime/dns_filtering_check.py`, the CI workflows that run runtime checks |
-| 3. `feat: first-run screens in about:welcome` | `browser.aboutwelcome.screens` (four screens, sections 2.2 and 5, with item targeting on screen 2 and screen targeting on screen 3) and `defaultPref("browser.aboutwelcome.transitions", false)` and `defaultPref("intl.multilingual.aboutWelcome.languageMismatchEnabled", false)` in `glyph.cfg`; `needsAwait: true` on screens 1 and 2's actions; neutral item ids on screen 1; `startup.homepage_welcome_url` = `about:welcome`; the Fluent file and its link; preselection from current prefs (section 4) in the module; "Custom…" as decision 6 says | `settings/glyph.cfg`, `branding/glyph/pref/firefox-branding.js`, new patch: `browser/components/aboutwelcome/content/aboutwelcome.html` (one `<link>`), new `browser/locales/en-US/browser/glyph/firstrun.ftl` |
+| 3. `feat: first-run screens in about:welcome` | `browser.aboutwelcome.screens` (four screens, sections 2.2 and 5, with screen targeting on screens 2 and 3; screen 2 is four variants of one id, section 2.2) and `defaultPref("browser.aboutwelcome.transitions", false)` and `defaultPref("intl.multilingual.aboutWelcome.languageMismatchEnabled", false)` in `glyph.cfg`; `needsAwait: true` on screens 1 and 2's actions; neutral item ids on screen 1; `startup.homepage_welcome_url` = `about:welcome`; the Fluent file and its link; preselection from current prefs (section 4) by item targeting in the screens JSON, written by a new module, `GlyphFirstRunScreens.sys.mjs`; "Custom…" as decision 6 says | `settings/glyph.cfg`, `branding/glyph/pref/firefox-branding.js`, new patch: `browser/components/aboutwelcome/content/aboutwelcome.html` (one `<link>`), new `browser/locales/en-US/browser/glyph/firstrun.ftl` |
 | 4. `feat: first-run screen for existing profiles` (decision 3 (b)) | The module opens about:welcome once, on a launch that is not a new profile and where `trailhead.firstrun.didSeeAboutWelcome` is unset | The PR 1 module, in its own patch |
 | 5. `test: first-run runtime check` | Marionette: a new profile opens about:welcome with Glyph's screens (not Firefox's defaults); each answer preselects the row in section 5 and writes the prefs in section 2.2; "School or work" skips screen 3; choosing the defaults leaves no user values; `…firstrun.use` is gone after screen 2 and after a restart; ASRouter's `screenImpressions` holds only Glyph's fixed screen ids; the session file holds no radio state for about:welcome, with the tab open and after it is closed (section 6); the parent process and the page make no network request except `ms-action-allowlists` while all four screens are shown and used, under an English and a non-English system locale; the accessible tree has the radiogroups and the note; stock Firefox 161.0.1 with the unofficial branding fails (no welcome page) | `tests/runtime/firstrun_check.py`, the CI workflows that run runtime checks |
 | 6. `docs: first-run rows` | `docs/DEFAULTS.md`'s search and "Needs a patch" rows; the map's M3 status | `docs/DEFAULTS.md`, `docs/map.md` |
