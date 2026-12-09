@@ -41,11 +41,11 @@ exist at the tag.
 
 ## Summary
 
-- **Today Glyph shows no first-run page.** Glyph's branding sets
-  `startup.homepage_welcome_url` to `""`
-  (`branding/glyph/pref/firefox-branding.js:9`), so a new profile opens the
-  new tab page. DNS is Quad9 in mode 2 and suggestions are on, from
-  `settings/glyph.cfg:125-128`.
+- **Before PR 3 Glyph showed no first-run page.** Glyph's branding set
+  `startup.homepage_welcome_url` to `""`, so a new profile opened the new
+  tab page. PR 3 sets it to `about:welcome`
+  (`branding/glyph/pref/firefox-branding.js`). Without an answer, DNS is
+  Quad9 in mode 2 and suggestions are on, from `settings/glyph.cfg`.
 - **Home: Firefox's about:welcome with Glyph's screens** (decided). Its
   content is a JSON pref, `browser.aboutwelcome.screens`; it does not need
   Nimbus. Four short screens: where Glyph will be used, the recommended DNS
@@ -193,7 +193,7 @@ names on its allow list (`:412-456`) or already starting with
 
 **Targeting.** Each time the screen index changes, the page asks the parent
 to evaluate the `targeting` of the screens still to come and drops those that
-fail (`aboutwelcome.bundle.js:217-230`, effect re-run on `[index]` at `:288`;
+fail (`aboutwelcome.bundle.js:224-234`, effect re-run on `[index]` at `:288`;
 parent `evaluateTargetingAndRemoveScreens`,
 `browser/components/asrouter/modules/ASRouterScreenUtils.sys.mjs:76-94`).
 The same pass filters single items of a `multiselect` tile by their own
@@ -309,21 +309,28 @@ answer is the network's DNS.
 | Skipped, or no answer | Encrypted, except on networks that filter | none (Glyph's defaults) | Shown, Quad9 preselected |
 | Tab closed before screen 2 | nothing is shown | none: filtering detection stays on, as decided | not shown |
 
-How screen 2 varies without storing the answer: it is **one** screen with one
-fixed id. Its radio list holds, for each of the three behaviours, a
-preselected item with the "recommended for this use" line and a plain item
-without it, each with `targeting` on
-`'messaging-system-action.glyph.firstrun.use'|preferenceValue`; the
-targeting pass keeps exactly one item per behaviour (section 1.2). Screen 2's
-heading is the same for every answer ("Recommended settings"), because a
-heading cannot be targeted; only the items and their reason lines vary.
+How screen 2 varies without storing the answer: it has **one** fixed id,
+`GLYPH_FIRSTRUN_PRESETS`, in four variants (one per answer, and one for no
+answer), each with screen `targeting` on
+`'messaging-system-action.glyph.firstrun.use'|preferenceValue`. Item
+targeting on a single screen, planned first, does not work in 161: the page
+renders the next screen before it evaluates targeting again
+(`aboutwelcome.bundle.js:224-234`), and a multiselect keeps the items and
+preselection it first rendered (`:6243-6258`, `:6303-6315`), so it would
+show the items for no answer. PR 3 therefore lists screen 1 twice: the copy
+has screen 1's id, so at index 1 the page shows a screen identical to the
+one just left; the next targeting pass drops it, because a visited id is not
+evaluated again (`:224-225`), and puts in the variant for the answer. The
+provider screen is preceded by a copy of screen 2 the same way.
+`GlyphFirstRunScreens.sys.mjs` (PR 3's patch) explains this in full. Screen
+2's heading is the same for every answer ("Recommended settings").
 Screen 2's button runs the chosen item's `SET_PREF` for `dnsMode`, then a
 `SET_PREF` with no value for `…glyph.firstrun.use`, which clears it
 (`SpecialMessageActions.sys.mjs:510-512`), all with `needsAwait: true`.
 
 Screen 3 cannot be targeted on `…glyph.firstrun.dnsMode`: the module reads
 and clears that input as soon as it is written, before the page's next
-targeting pass (`aboutwelcome.bundle.js:217-230`) runs. It is targeted on
+targeting pass (`aboutwelcome.bundle.js:224-234`) runs. It is targeted on
 the result instead, `'network.trr.mode'|preferenceValue != 5`, which the
 module has written by the time the awaited action returns.
 

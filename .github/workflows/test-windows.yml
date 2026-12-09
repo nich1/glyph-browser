@@ -240,6 +240,23 @@ jobs:
           EXE: ${{ steps.unpack.outputs.exe }}
         run: python tests/runtime/firstrun_check.py --browser "$EXE"
 
+      # Glyph's first-run screens in about:welcome on a new profile, each
+      # answer clicked or typed through and the prefs read back
+      # (patches/ui/120-first-run-screens.patch); screenshots are kept.
+      - name: First-run screens runtime check
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: python tests/runtime/firstrun_screens_check.py --browser "$EXE" --out firstrun-screens-windows
+
+      - name: Upload first-run screens screenshots
+        if: always() && steps.unpack.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: firstrun-screens-windows
+          path: firstrun-screens-windows/
+          retention-days: 14
+          if-no-files-found: warn
+
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back
       # (patches/ui/080-strict-mode-settings.patch); a screenshot is kept.
