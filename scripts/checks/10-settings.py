@@ -14,7 +14,9 @@ In the running browser:
   - the enterprise policy engine is active and every top-level policy in
     policies.json was accepted, and if DisableFirefoxStudies is set, studies
     (the "Shield" feature) are disallowed; if DisableSystemAddonUpdate is
-    set, system add-on updates ("SysAddonUpdate") are disallowed.
+    set, system add-on updates ("SysAddonUpdate") are disallowed; if
+    DisableFeedbackCommands is set, "feedbackCommands" (Report broken site
+    and the Help menu's feedback items) is disallowed.
 
 A settings file missing from settings/ is not checked.
 """
@@ -91,6 +93,7 @@ out.policyActive = Services.policies.ACTIVE;
 out.policies = Object.keys(Services.policies.getActivePolicies() || {});
 out.shieldAllowed = Services.policies.isAllowed("Shield");
 out.sysAddonUpdateAllowed = Services.policies.isAllowed("SysAddonUpdate");
+out.feedbackAllowed = Services.policies.isAllowed("feedbackCommands");
 """
 
 
@@ -139,3 +142,8 @@ def check_read_back(got, core):
                 fail("DisableSystemAddonUpdate is set but system add-on updates are still allowed")
             else:
                 ok("DisableSystemAddonUpdate took effect: system add-on updates are disallowed")
+        if wanted.get("DisableFeedbackCommands"):
+            if got["feedbackAllowed"]:
+                fail("DisableFeedbackCommands is set but feedbackCommands is still allowed")
+            else:
+                ok("DisableFeedbackCommands took effect: feedbackCommands is disallowed")
