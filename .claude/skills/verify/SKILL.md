@@ -84,7 +84,7 @@ zizmor) catch some of these; the rest only you can check.
   Checkout sets `persist-credentials: false`.
 - **Platform paths.** macOS: the app is `<Name>.app`, the executable is in
   `Contents/MacOS/`, Glyph's files (`glyph.cfg`, `distribution/`) in
-  `Contents/Resources/` (`scripts/apply.sh`, step 3). Windows: executables
+  `Contents/Resources/` (`scripts/apply.d/60-settings.sh`). Windows: executables
   end in `.exe`, the package zip holds a `glyph/` folder with `glyph.exe`,
   and the installer is `glyph-*.win64.installer.exe` beside it
   (`build-windows.yml`, smoke test). Linux: files sit in the package's top
