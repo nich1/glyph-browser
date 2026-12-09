@@ -351,11 +351,13 @@ keys/update/nightly_aurora_level3_primary.der`), `feed-files`
 (`scripts/release/feed.py`, no secrets), `feed-empty`, `publish` and `feed`
 (environment `feed`, `GLYPH_FEED_DEPLOY_KEY`, `scripts/release/push-feed.sh`).
 The `feed` job first checks that every MAR address answers with the size the
-feed states. The MAR tools come from the Linux build of the same commit, so
-a night without one signs nothing and its feed offers nothing. Until the
-owner steps of section 5 are done (the feed repository, Pages, the deploy
-key and the environments), `feed-empty` fails, and so nothing is published:
-the workflow must not reach main before them.
+feed states (`scripts/release/check-feed-urls.sh`). The MAR tools come from
+the Linux build of the same commit, so a night without one signs nothing and
+its feed offers nothing; the check passes such a feed. `publish` waits 630
+seconds before it replaces the release, longer than the 600 seconds Pages
+lets caches keep the old feed, so no installed build is still offered a MAR
+that is about to go. The owner steps of section 5 (the feed repository,
+Pages, the deploy key and the environments) were done on 2026-12-09.
 
 On a pull request that changes the pipeline, the workflow runs as a dry
 run: `sign-test` signs with a TEST key made on the runner, nothing is
@@ -450,8 +452,9 @@ deleted. The key script changes to upload with `gh secret set --env`.
 **Fork safety:**
 
 - `release.yml` runs on tag pushes and `workflow_dispatch`; `nightly.yml`
-  on its schedule and `workflow_dispatch`. All need write access to this
-  repository. Neither uses `pull_request_target` or `workflow_run` on pull
+  on its schedule and `workflow_dispatch`, and as a dry run, with no
+  secrets and nothing published, on pull requests that change it. The
+  publishing runs need write access to this repository. Neither uses `pull_request_target` or `workflow_run` on pull
   requests.
 - Environment secrets are only given to jobs on the allowed refs, and
   workflows run for a fork's pull request receive no secrets at all.
@@ -586,7 +589,7 @@ touch builds prove themselves on a CI run.
 | 4 | `test-windows.yml` callable on the calling run's artifacts | `.github/workflows/test-windows.yml` | 3 |
 | 5 | `scripts/release/sign-mars.sh`, and `updater-proof.yml` signs through it so the proof covers it | `scripts/release/sign-mars.sh`, `.github/workflows/updater-proof.yml`, `scripts/ci/updater-proof.sh` | #57 |
 | 6 | `release.yml` with notes and the feed job; first real run is `v0.1.0-beta.2` | `.github/workflows/release.yml`, `scripts/release/notes.md`, `scripts/release/publish.sh`, `docs/release.md` (status), `docs/map.md` (`.github/` row) | 1 to 5, owner steps 4 to 7 |
-| 7 | The nightly signs and feeds the nightly channel, all three platforms (built; waits for owner steps 1 to 6 of section 5) | `.github/workflows/nightly.yml` | #49, 3, 5, 6 |
+| 7 | The nightly signs and feeds the nightly channel, all three platforms (built; owner steps 1 to 6 of section 5 done 2026-12-09) | `.github/workflows/nightly.yml` | #49, 3, 5, 6 |
 | 8 | macOS updater proof on a Mac runner; then the feed serves Darwin (decision 3) | `.github/workflows/updater-proof.yml`, `scripts/ci/updater-proof.sh` | 3 |
 | 9 | M5 bump: trial dispatches the bump pull request and its builds | `.github/workflows/upstream-bump.yml`, `.github/workflows/upstream-trial.yml`, `.github/workflows/checks.yml`, `scripts/upstream-bump.sh`, `docs/upstream.md` | 6, #52 |
 | 10 | M5 security lane: security detection, the label, release dispatch on merge | `.github/workflows/upstream-watch.yml`, `.github/workflows/upstream-bump.yml`, `docs/upstream.md` | 9 |

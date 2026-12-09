@@ -571,6 +571,21 @@ check_push_feed() {
   fi
 }
 
+# scripts/release/check-feed-urls.sh, which the nightly's feed job runs before
+# it publishes: every MAR a feed names answers with the size it states, and a
+# feed that offers nothing passes (#85: grep's exit 1 on an empty feed had
+# failed the job). Its selftest uses file:// in place of GitHub.
+check_feed_urls() {
+  local name="scripts/release/check-feed-urls.sh selftest" out
+  if out="$(bash scripts/release/check-feed-urls.sh selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 # No script checks a whole string with .match( and a regex anchored ^...$,
 # which also accepts a trailing newline (#52, #66): it uses fullmatch. The
 # selftest first proves each form is still found.
@@ -711,6 +726,7 @@ check_patch_issues
 check_feed
 check_sign_mars
 check_push_feed
+check_feed_urls
 check_regex_guard
 check_unnumbered
 check_private_keys

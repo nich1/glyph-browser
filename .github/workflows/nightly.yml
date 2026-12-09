@@ -421,11 +421,18 @@ jobs:
     needs: [pick, feed-files, feed-empty]
     if: always() && github.event_name != 'pull_request' && needs.feed-empty.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       # Create and delete the nightly release and its tag.
       contents: write
     steps:
+      - name: Wait out the cache of the old feed
+        # feed-empty saw Pages serve the empty feed through cache-busting
+        # addresses, but installed builds ask for the plain address, which
+        # Pages lets caches keep for up to 600 seconds (Cache-Control:
+        # max-age=600). Waiting that long before the old release goes means
+        # no client is still offered a MAR that is about to disappear.
+        run: sleep 630
       - uses: actions/download-artifact@v7
         with:
           name: nightly-staged
@@ -506,20 +513,10 @@ jobs:
           name: nightly-feed
           path: ${{ runner.temp }}/feed
       - name: Check that every MAR the feed names is published
-        run: |
-          set -euo pipefail
-          # Each patch's URL must answer with a file of the patch's size, so
-          # the feed never points at a missing file (docs/release.md, 1.7).
-          grep -rhoE '<patch [^>]*>' "$RUNNER_TEMP/feed" | sort -u | while read -r patch; do
-            url="$(sed -nE 's/.* URL="([^"]+)".*/\1/p' <<<"$patch")"
-            size="$(sed -nE 's/.* size="([0-9]+)".*/\1/p' <<<"$patch")"
-            got="$(curl -sSIL --max-time 60 "$url" | tr -d '\r' | awk 'tolower($1) == "content-length:" {n = $2} END {print n}')"
-            if [ "$got" != "$size" ]; then
-              echo "$url answers with ${got:-no} bytes, the feed says $size." >&2
-              exit 1
-            fi
-            echo "$url: $size bytes"
-          done
+        # Each patch's URL must answer with a file of the patch's size, so
+        # the feed never points at a missing file (docs/release.md, 1.7). A
+        # feed that offers nothing passes.
+        run: bash scripts/release/check-feed-urls.sh "$RUNNER_TEMP/feed"
       - name: Publish the nightly feed
         env:
           GLYPH_FEED_DEPLOY_KEY: ${{ secrets.GLYPH_FEED_DEPLOY_KEY }}
