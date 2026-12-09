@@ -6,7 +6,10 @@
 // (browser/branding/branding-common.mozbuild).
 
 pref("startup.homepage_override_url", "");
-pref("startup.homepage_welcome_url", "");
+// A new profile opens about:welcome, which shows Glyph's first-run screens
+// (patches/ui/120-first-run-screens.patch), as Firefox's official branding
+// does.
+pref("startup.homepage_welcome_url", "about:welcome");
 pref("startup.homepage_welcome_url.additional", "");
 
 // Number of usages of the web console.

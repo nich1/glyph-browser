@@ -3,10 +3,18 @@
 How to verify by hand, in a built Glyph, the module that applies the
 first-run screen's choices,
 [`patches/ui/070-first-run-choices-module.patch`](../../patches/ui/070-first-run-choices-module.patch)
-([design](../../docs/first-run.md), section 2). There are no screens yet, so
-the steps write the input prefs from the Browser Console, as about:welcome's
-`SET_PREF` action will. Stock Firefox 161.0.1 has no such module: the import
-in step 1 fails with "Failed to load".
+([design](../../docs/first-run.md), section 2). The steps write the input
+prefs from the Browser Console, as the first-run screens' `SET_PREF` actions
+do ([`firstrun_screens_check.py`](firstrun_screens_check.py) checks the
+screens themselves). Stock Firefox 161.0.1 has no such module: the import in
+step 1 fails with "Failed to load".
+
+`firstrun_screens_check.py`'s network assertion fails only requests
+attributed to the welcome page: its loading or triggering principal, or the
+page in its tab. A fetch the page causes in the parent process, such as
+`ms-action-allowlists` from `AboutWelcomeParent`, has the system principal
+and is only printed, not judged. Capturing those on the wire is first-run
+PR 5's scope ([design](../../docs/first-run.md), section 10).
 
 [`firstrun_check.py`](firstrun_check.py) runs the same steps, and more, over
 Marionette: `python3 tests/runtime/firstrun_check.py --browser <path to glyph>`.

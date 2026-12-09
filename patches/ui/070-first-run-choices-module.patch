@@ -1,5 +1,5 @@
 Add GlyphFirstRun, the module that applies the first-run screen's choices
-(no screens yet).
+(the screens are 120-first-run-screens.patch).
 
 The first-run screens are about:welcome screens (docs/first-run.md in
 Glyph's repository, section 2.1). Their buttons can write prefs only through

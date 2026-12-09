@@ -1,0 +1,438 @@
+Glyph's first-run screens in about:welcome (docs/first-run.md in Glyph's
+repository, sections 2.2 and 5).
+
+GlyphFirstRunScreens.sys.mjs writes four screens to the default branch of
+browser.aboutwelcome.screens at browser-before-ui-startup, unless that pref
+is locked. about:welcome shows them in place of Firefox's own: the
+aboutwelcome feature's "screens" variable falls back to that pref
+(toolkit/components/nimbus/FeatureManifest.yaml:1018-1021; default "" at
+browser/app/profile/firefox.js:2275), and AboutWelcomeChild uses it when set
+(browser/components/aboutwelcome/actors/AboutWelcomeChild.sys.mjs:250-259).
+The screens' buttons write only the namespaced input prefs that
+GlyphFirstRun (070-first-run-choices-module.patch) checks and applies.
+
+1. Where Glyph will mostly be used, with the note that the answer stays on
+   the device.
+2. Recommended settings: the DNS behaviour for that answer, preselected,
+   with the reason. One screen id, four variants chosen by targeting on the
+   answer.
+3. The encrypted DNS provider, unless the behaviour is the network's DNS.
+   "Custom…" opens Settings (OPEN_PREFERENCES_PAGE "privacy-doh",
+   toolkit/components/messaging-system/lib/SpecialMessageActions.sys.mjs:
+   963-969; browser/components/preferences/config/LegacyPaneMappings.mjs:22).
+4. Search suggestions.
+
+A screen that would write a locked pref is not shown. The module's comment
+explains why screens 1 and 2 are each listed twice (about:welcome renders the
+next screen before it re-evaluates targeting,
+browser/components/aboutwelcome/content/aboutwelcome.bundle.js:224-234).
+
+Strings are in a new Fluent file, browser/glyph/firstrun.ftl, packaged by the
+browser/**/*.ftl rule (browser/locales/jar.mn:16) and linked from
+aboutwelcome.html next to its other Fluent files.
+---
+diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
+--- a/browser/components/BrowserComponents.manifest
++++ b/browser/components/BrowserComponents.manifest
+@@ -25,6 +25,7 @@
+ category browser-before-ui-startup moz-src:///browser/components/AccountsGlue.sys.mjs AccountsGlue.init
+ category browser-before-ui-startup moz-src:///browser/modules/ObserverForwarder.sys.mjs ObserverForwarder.init
+ category browser-before-ui-startup moz-src:///browser/components/protections/GlyphFirstRun.sys.mjs GlyphFirstRun.init
++category browser-before-ui-startup moz-src:///browser/components/protections/GlyphFirstRunScreens.sys.mjs GlyphFirstRunScreens.init
+ #ifdef XP_WIN
+ category browser-before-ui-startup moz-src:///browser/components/shell/StartupOSIntegration.sys.mjs StartupOSIntegration.applyCustomIconOnStartup
+ #endif
+diff --git a/browser/components/aboutwelcome/content/aboutwelcome.html b/browser/components/aboutwelcome/content/aboutwelcome.html
+--- a/browser/components/aboutwelcome/content/aboutwelcome.html
++++ b/browser/components/aboutwelcome/content/aboutwelcome.html
+@@ -30,6 +30,7 @@
+     <link rel="localization" href="browser/migrationWizard.ftl" />
+     <link rel="localization" href="toolkit/branding/brandings.ftl" />
+     <link rel="localization" href="toolkit/global/theme-picker.ftl" />
++    <link rel="localization" href="browser/glyph/firstrun.ftl" />
+   </head>
+   <body>
+     <div
+diff --git a/browser/components/protections/GlyphFirstRunScreens.sys.mjs b/browser/components/protections/GlyphFirstRunScreens.sys.mjs
+new file mode 100644
+--- /dev/null
++++ b/browser/components/protections/GlyphFirstRunScreens.sys.mjs
+@@ -0,0 +1,312 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Glyph's first-run screens, shown in Firefox's about:welcome.
++ *
++ * about:welcome shows the screens in browser.aboutwelcome.screens, a JSON
++ * pref, in place of Firefox's own. init() writes Glyph's screens to that
++ * pref's default branch at every startup, so the value is never saved to the
++ * profile, a user value still wins, and an administrator's lock is left
++ * alone. The screens' buttons write only the namespaced input prefs that
++ * GlyphFirstRun (GlyphFirstRun.sys.mjs) checks and applies.
++ *
++ * 1. GLYPH_FIRSTRUN_USE: where Glyph will mostly be used, with the note that
++ *    the answer stays on the device. Its radio ids are neutral.
++ * 2. GLYPH_FIRSTRUN_PRESETS: the recommended DNS behaviour for that answer,
++ *    preselected, with the reason. One screen id in four variants, one per
++ *    answer and one for no answer, chosen by screen targeting on the answer.
++ * 3. GLYPH_FIRSTRUN_DNS: the provider, unless the DNS behaviour is the
++ *    network's DNS (network.trr.mode 5). "Custom…" opens Settings.
++ * 4. GLYPH_FIRSTRUN_SUGGEST: search suggestions.
++ *
++ * How about:welcome 161 runs these, which the layout below relies on
++ * (browser/components/aboutwelcome/content/aboutwelcome.bundle.js):
++ *
++ * - When the screen index changes, the page first renders the screen at
++ *   the new index from the list filtered on the previous pass, then
++ *   evaluates the targeting of the screens not yet visited and swaps in the
++ *   result (:224-234, run on each index change, :288). A screen's selection
++ *   is kept per screen id (:384-392, :474-497), and a multiselect tile keeps
++ *   the items it first rendered (:6243-6258). So a screen whose content
++ *   depends on the answer just given would first show, and keep, the
++ *   content for the old answer. To avoid that, the screen just left is
++ *   listed twice, the copy ("hold") right after it with the same id: at the
++ *   new index the page shows the hold, which looks the same and shares its
++ *   selection; the next pass drops the hold, because a screen whose id was
++ *   visited is not evaluated again (:224-225), and swaps in the screen for
++ *   the new answer.
++ * - Radio and checkbox items preselect with defaultValue (:6303-6315) and
++ *   their checkedAction or uncheckedAction runs when the primary button is
++ *   pressed, before the button's own actions (:872-874, :942-1000). Items
++ *   of one tile that stand for the same choice share an id, so a later pass
++ *   that picks another variant keeps the user's selection.
++ * - Screen and item targeting is evaluated in the parent and can read any
++ *   pref (toolkit/components/utils/FilterExpressions.sys.mjs:37-41).
++ */
++
++const INPUT = "messaging-system-action.glyph.firstrun.";
++const USE = INPUT + "use";
++
++const TRR_MODE = "network.trr.mode";
++const TRR_URI = "network.trr.uri";
++const SUGGEST = "browser.search.suggest.enabled";
++
++// The providers, with the URLs GlyphFirstRun's PROVIDERS writes.
++const PROVIDERS = Object.freeze([
++  ["quad9", "Quad9", "https://dns.quad9.net/dns-query"],
++  ["mullvad", "Mullvad", "https://dns.mullvad.net/dns-query"],
++  ["cloudflare", "Cloudflare", "https://cloudflare-dns.com/dns-query"],
++]);
++
++const str = id => ({ string_id: `glyph-firstrun-${id}` });
++
++/** A SET_PREF action; with no value, it clears the pref's user value. */
++const setPref = (name, value) => ({
++  type: "SET_PREF",
++  data: { pref: value === undefined ? { name } : { name, value } },
++});
++
++const not = expr => `!(${expr})`;
++const and = (...exprs) => exprs.map(e => `(${e})`).join(" && ");
++const isLocked = pref => `'${pref}'|preferenceIsLocked`;
++const isUserSet = pref => `'${pref}'|preferenceIsUserSet`;
++const value = pref => `'${pref}'|preferenceValue`;
++
++// A locked pref cannot be changed from the screens, so the screens that
++// would write it are not shown.
++const DNS_MODE_FREE = not(isLocked(TRR_MODE));
++const PROVIDER_FREE = and(not(isLocked(TRR_URI)), `${value(TRR_MODE)} != 5`);
++const SUGGEST_FREE = not(isLocked(SUGGEST));
++
++const useIs = use =>
++  use ? `${value(USE)} == '${use}'` : not(isUserSet(USE));
++
++// The DNS behaviour each answer recommends (docs/first-run.md, section 2.2).
++const RECOMMENDED = Object.freeze({
++  personal: "always",
++  work: "network",
++  shared: "auto",
++});
++
++// With no answer, the screen preselects the behaviour the prefs already
++// have, so pressing through it changes nothing: "auto" while
++// network.trr.mode has no user value (or the user chose Default, 0).
++// Mode 3 matches no item and preselects none.
++const CURRENT_MODE = Object.freeze({
++  always: and(isUserSet(TRR_MODE), `${value(TRR_MODE)} == 2`),
++  auto: `${not(isUserSet(TRR_MODE))} || ${value(TRR_MODE)} == 0`,
++  network: and(isUserSet(TRR_MODE), `${value(TRR_MODE)} == 5`),
++});
++
++const next = (actions = []) => ({
++  label: str("next"),
++  action: {
++    type: "MULTI_ACTION",
++    collectSelect: true,
++    needsAwait: true,
++    navigate: true,
++    data: { orderedExecution: true, actions },
++  },
++});
++
++const skip = (actions = []) => ({
++  label: str("skip"),
++  action: {
++    type: "MULTI_ACTION",
++    needsAwait: true,
++    navigate: true,
++    data: { orderedExecution: true, actions },
++  },
++});
++
++/** A choice that is preselected exactly when `when` is true. */
++function preselectedWhen(item, when) {
++  return [
++    { ...item, defaultValue: true, targeting: when },
++    { ...item, defaultValue: false, targeting: not(when) },
++  ];
++}
++
++const USE_SCREEN = {
++  id: "GLYPH_FIRSTRUN_USE",
++  targeting: DNS_MODE_FREE,
++  force_hide_steps_indicator: true,
++  content: {
++    position: "center",
++    title: str("title"),
++    subtitle: str("use-note"),
++    tiles: {
++      type: "multiselect",
++      label: str("use-heading"),
++      data: [
++        ["glyph-use-a", "personal"],
++        ["glyph-use-b", "work"],
++        ["glyph-use-c", "shared"],
++      ].map(([id, use]) => ({
++        id,
++        type: "radio",
++        group: "glyph-use",
++        label: str(`use-${use}`),
++        checkedAction: setPref(USE, use),
++      })),
++    },
++    primary_button: { ...next(), disabled: "hasActiveMultiSelect" },
++    // Skipping clears an answer given before (the user came back).
++    secondary_button: skip([setPref(USE)]),
++  },
++};
++
++function presetsScreen(use) {
++  const data = [];
++  for (const mode of ["always", "auto", "network"]) {
++    const item = {
++      id: `glyph-dnsmode-${mode}`,
++      type: "radio",
++      group: "glyph-dnsmode",
++      label: str(`dnsmode-${mode}`),
++      checkedAction: setPref(INPUT + "dnsMode", mode),
++    };
++    if (use) {
++      const recommended = RECOMMENDED[use] == mode;
++      data.push({
++        ...item,
++        description: str(
++          recommended ? `reason-${use}` : `dnsmode-${mode}-description`
++        ),
++        defaultValue: recommended,
++      });
++    } else {
++      item.description = str(
++        mode == "auto" ? "reason-default" : `dnsmode-${mode}-description`
++      );
++      data.push(...preselectedWhen(item, CURRENT_MODE[mode]));
++    }
++  }
++  return {
++    id: "GLYPH_FIRSTRUN_PRESETS",
++    targeting: and(DNS_MODE_FREE, useIs(use)),
++    force_hide_steps_indicator: true,
++    content: {
++      position: "center",
++      title: str("presets-heading"),
++      subtitle: str("presets-subtitle"),
++      tiles: { type: "multiselect", label: str("dnsmode-label"), data },
++      // The answer is not needed once the behaviour is chosen.
++      primary_button: next([setPref(USE)]),
++      secondary_button: skip([setPref(USE)]),
++    },
++  };
++}
++
++const PRESETS_SCREENS = [null, "personal", "work", "shared"].map(presetsScreen);
++
++const DNS_SCREEN = {
++  id: "GLYPH_FIRSTRUN_DNS",
++  targeting: PROVIDER_FREE,
++  force_hide_steps_indicator: true,
++  content: {
++    position: "center",
++    title: str("dns-heading"),
++    subtitle: str("dns-description"),
++    tiles: {
++      type: "multiselect",
++      label: str("dns-label"),
++      data: [
++        // Preselected: the provider network.trr.uri names, Quad9 when it
++        // is empty; none for another URL, so pressing through keeps it.
++        ...PROVIDERS.flatMap(([id, name, uri]) =>
++          preselectedWhen(
++            {
++              id: `glyph-dns-${id}`,
++              type: "radio",
++              group: "glyph-dns",
++              label: { raw: name },
++              checkedAction: setPref(INPUT + "dns", id),
++            },
++            id == "quad9"
++              ? `${value(TRR_URI)} == '${uri}' || ${value(TRR_URI)} == ''`
++              : `${value(TRR_URI)} == '${uri}'`
++          )
++        ),
++        {
++          id: "glyph-dns-custom",
++          type: "radio",
++          group: "glyph-dns",
++          label: str("dns-custom"),
++          description: str("dns-custom-description"),
++          // docs/DECISIONS.md, DNS: the custom provider is entered in
++          // Settings. "privacy-doh" opens its DNS over HTTPS section
++          // (browser/components/preferences/config/LegacyPaneMappings.mjs:22).
++          checkedAction: {
++            type: "OPEN_PREFERENCES_PAGE",
++            data: { category: "privacy-doh" },
++          },
++        },
++      ],
++    },
++    primary_button: next(),
++    secondary_button: skip(),
++  },
++};
++
++const SUGGEST_SCREEN = {
++  id: "GLYPH_FIRSTRUN_SUGGEST",
++  targeting: SUGGEST_FREE,
++  force_hide_steps_indicator: true,
++  content: {
++    position: "center",
++    title: str("suggest-heading"),
++    tiles: {
++      type: "multiselect",
++      label: str("suggest-group"),
++      data: preselectedWhen(
++        {
++          id: "glyph-suggest",
++          type: "checkbox",
++          label: str("suggest-label"),
++          description: str("suggest-description"),
++          checkedAction: setPref(INPUT + "suggest", true),
++          uncheckedAction: setPref(INPUT + "suggest", false),
++        },
++        value(SUGGEST)
++      ),
++    },
++    primary_button: { ...next(), label: str("start") },
++  },
++};
++
++/**
++ * The screens in the order about:welcome gets them. The holds are the
++ * copies described at the top of this file: the first stands in for the
++ * presets screen until the use answer is known, the second for the provider
++ * screen until the DNS behaviour is.
++ */
++export const SCREENS = [
++  USE_SCREEN,
++  USE_SCREEN,
++  ...PRESETS_SCREENS,
++  ...PRESETS_SCREENS,
++  DNS_SCREEN,
++  SUGGEST_SCREEN,
++];
++
++const SCREENS_PREF = "browser.aboutwelcome.screens";
++
++export const GlyphFirstRunScreens = {
++  /**
++   * Writes the screens to the default branch of browser.aboutwelcome.screens,
++   * unless an administrator locked that pref. Called at
++   * browser-before-ui-startup (BrowserComponents.manifest), before the first
++   * window, so before about:welcome can read it.
++   */
++  init() {
++    if (Services.prefs.prefIsLocked(SCREENS_PREF)) {
++      return;
++    }
++    Services.prefs
++      .getDefaultBranch("")
++      .setStringPref(SCREENS_PREF, JSON.stringify(SCREENS));
++  },
++};
+diff --git a/browser/components/protections/moz.build b/browser/components/protections/moz.build
+--- a/browser/components/protections/moz.build
++++ b/browser/components/protections/moz.build
+@@ -11,6 +11,7 @@
+ MOZ_SRC_FILES += [
+     "ContentBlockingPrefs.sys.mjs",
+     "GlyphFirstRun.sys.mjs",
++    "GlyphFirstRunScreens.sys.mjs",
+     "GlyphStrict.sys.mjs",
+     "PrivacyMetricsService.sys.mjs",
+ ]
+diff --git a/browser/locales/en-US/browser/glyph/firstrun.ftl b/browser/locales/en-US/browser/glyph/firstrun.ftl
+new file mode 100644
+--- /dev/null
++++ b/browser/locales/en-US/browser/glyph/firstrun.ftl
+@@ -0,0 +1,50 @@
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++## Glyph's first-run screens, shown in about:welcome.
++## Provider names (Quad9, Mullvad, Cloudflare) are not translated.
++
++glyph-firstrun-title = Welcome to { -brand-short-name }
++glyph-firstrun-skip = Skip
++glyph-firstrun-next = Next
++
++## Screen 1: where Glyph will mostly be used.
++
++glyph-firstrun-use-heading = Where will you mostly use { -brand-short-name }?
++glyph-firstrun-use-note = Your answer is only used to suggest settings. It stays on this device and is never sent anywhere.
++glyph-firstrun-use-personal = Personal device
++glyph-firstrun-use-work = School or work
++glyph-firstrun-use-shared = Shared or family computer
++
++## Screen 2: the settings recommended for that use.
++
++glyph-firstrun-presets-heading = Recommended settings
++glyph-firstrun-presets-subtitle = You can change this here or later in Settings.
++glyph-firstrun-dnsmode-label = DNS (how { -brand-short-name } looks up websites)
++glyph-firstrun-dnsmode-always = Always use encrypted DNS
++glyph-firstrun-dnsmode-always-description = Your lookups are encrypted on every network. Some school, work or family filters may not work.
++glyph-firstrun-dnsmode-auto = Encrypted, except on networks that filter
++glyph-firstrun-dnsmode-auto-description = On networks that ask browsers to use their DNS, such as schools, workplaces or parental controls, { -brand-short-name } uses the network’s DNS.
++glyph-firstrun-dnsmode-network = Use the network’s DNS
++glyph-firstrun-dnsmode-network-description = Lookups go to your network’s DNS service, unencrypted.
++glyph-firstrun-reason-personal = Recommended: your lookups stay private on every network you join.
++glyph-firstrun-reason-work = Recommended: school and work networks often need their own DNS for filters and internal sites.
++glyph-firstrun-reason-shared = Recommended: private lookups, while family filters on your network keep working.
++glyph-firstrun-reason-default = { -brand-short-name }’s default: private lookups, except on networks that ask browsers to use their DNS.
++
++## Screen 3: the encrypted DNS provider.
++
++glyph-firstrun-dns-heading = Encrypted DNS provider
++glyph-firstrun-dns-description = { -brand-short-name } sends your lookups, encrypted, to this service. If it cannot be reached, your network’s DNS is used.
++glyph-firstrun-dns-label = Provider
++glyph-firstrun-dns-custom = Custom…
++glyph-firstrun-dns-custom-description = Opens Settings in a new tab, where you enter your provider’s address.
++
++## Screen 4: search suggestions.
++
++glyph-firstrun-suggest-heading = Search suggestions
++glyph-firstrun-suggest-group = Address bar
++glyph-firstrun-suggest-label = Show suggestions from DuckDuckGo as you type
++glyph-firstrun-suggest-description = What you type in the address bar is sent to DuckDuckGo.
++glyph-firstrun-start = Start browsing
