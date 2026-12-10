@@ -274,6 +274,24 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+      # Glyph's shield section in the trust panel, on a local page: the
+      # uBlock Origin row, its accessible name, uBlock Origin disabled, and a
+      # private window (patches/ui/090-shield-section.patch); a screenshot is
+      # kept.
+      - name: Shield in the trust panel
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: python tests/runtime/shield_check.py --browser "$EXE" --out shield-windows
+
+      - name: Upload shield screenshot
+        if: always() && steps.unpack.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: shield-windows
+          path: shield-windows/
+          retention-days: 14
+          if-no-files-found: warn
+
       # The full installer, silent (/S). It installs for the current user, into
       # %LOCALAPPDATA%\Programs\Glyph, even for an administrator (the runner's
       # account): InstallDir is $LOCALAPPDATA\Programs\${BrandFullName}

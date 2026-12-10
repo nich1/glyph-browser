@@ -334,6 +334,22 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # Glyph's shield section in the trust panel, on a local page: the
+      # uBlock Origin row, its accessible name, uBlock Origin disabled, and a
+      # private window (patches/ui/090-shield-section.patch); a screenshot is
+      # kept.
+      - name: Shield in the trust panel
+        run: python3 tests/runtime/shield_check.py --browser firefox-src/obj-glyph/dist/bin/glyph --out shield-linux
+
+      - name: Upload shield screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: shield-linux
+          path: shield-linux/
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Memory diagnostics
         if: failure()
         run: |

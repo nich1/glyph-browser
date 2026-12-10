@@ -28,10 +28,12 @@ merged, so this design depends on it as proposed.
 
 ## Summary
 
-- **Keep Firefox's panel and its switch.** The protections panel
-  (`browser/components/controlcenter/content/protectionsPanel.inc.xhtml`) and
-  its per-site Enhanced Tracking Protection switch stay. Glyph adds one
-  section to the main view and changes no Firefox behaviour.
+- **Keep Firefox's panel and its switch.** The trust panel, which the
+  address bar opens in Firefox 161
+  (`browser/components/controlcenter/content/trustPanel.inc.xhtml`), and its
+  per-site Enhanced Tracking Protection switch stay. Glyph adds one section
+  to the main view and changes no Firefox behaviour (`docs/DECISIONS.md`,
+  Shield, chosen 2026-12-09).
 - **Lowering protection is Firefox's switch.** It writes the
   `trackingprotection` permission for the site, which unblocks trackers,
   tracking cookies, query stripping and the referrer tightening, and in
@@ -58,49 +60,59 @@ merged, so this design depends on it as proposed.
 
 ### 1.1 The panel and its icon
 
-The shield icon is `#tracking-protection-icon-container` in the address bar
-(`browser/base/content/navigator-toolbox.inc.xhtml:204-214`), a `role="button"`
-box. Click, Enter or Space opens the panel
-(`gProtectionsHandler.handleProtectionsButtonEvent`,
-`browser/base/content/browser-siteProtections.js:1782-1794`). The icon is
-hidden for pages the allow list cannot handle (`about:`, `file:` and other
-non-content principals; `browser-siteProtections.js:1897-1905`, using
-`ContentBlockingAllowList.canHandle`,
-`toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs:68-70`), so
-the shield exists only on web pages.
+Firefox 161 has two per-site panels, and the address bar opens the newer
+one, the **trust panel**. `browser.urlbar.trustPanel.featureGate` is true
+(`browser/app/profile/firefox.js:518`, under no `#ifdef`), Glyph does not
+change it, and with it on:
 
-The panel is `#protections-popup`, a `panelmultiview` with a main view and
-one sub-view per category (`protectionsPanel.inc.xhtml:5-283`). The main view
-has, top to bottom:
+- the older protections panel's icon, `#tracking-protection-icon-container`,
+  is not displayed
+  (`browser/themes/shared/identity-block/identity-block.css:346-356`), and
+  `gProtectionsHandler.showProtectionsPopup` returns at once
+  (`browser/base/content/browser-siteProtections.js:2683-2685`), so the
+  protections panel (`protectionsPanel.inc.xhtml`) never opens;
+- the icon is `#trust-icon-container`
+  (`browser/base/content/navigator-toolbox.inc.xhtml:179-200`), a
+  `role="button"` box; click, Enter or Space opens the trust panel
+  (`navigator-toolbox.js:289-291`, `gTrustPanelHandler.handleProtectionsButtonEvent`,
+  `browser/base/content/browser-trustPanel.js:302-317`). With the feature
+  gate on, the identity icon opens it too (`navigator-toolbox.js:297-301`).
+
+The panel is `#trustpanel-popup`, a `panelmultiview`
+(`trustPanel.inc.xhtml:5-143`), filled in each time it opens by
+`#updateMainView` (`browser-trustPanel.js:777-889`, from `showPopup`,
+`:406-459`). The main view has, top to bottom:
 
 | Part | Element | Lines |
 |---|---|---|
-| Header "Protections for {host}" | `protections-popup-main-header-label`; string `protections-header` (`browser/locales/en-US/browser/siteProtections.ftl:50`) | `protectionsPanel.inc.xhtml:21-39` |
-| The per-site switch | `moz-toggle#protections-popup-tp-switch` | `:43-49` |
-| Report broken site | `#protections-popup-report-broken-site-button`, command `cmd_reportBrokenSite` | `:51-57` |
-| Blocked / allowed / not found lists | category buttons opening the sub-views | `:59-114` |
-| Footer: Protection settings (with the category, Standard/Strict/Custom), Protections dashboard, milestones | `#protections-popup-footer` | `:117-147` |
+| Header: the site's icon and host, and the connection button (opens the security sub-view) | `#trustpanel-popup-host`, `#trustpanel-popup-connection` | `trustPanel.inc.xhtml:21-31` |
+| Breach alert, or the graphic with the blocked-tracker count and "See all" (opens the blocker sub-view) | `#trustpanel-breach-alert-section`, `#trustpanel-graphic-section` | `:34-63` |
+| The per-site switch, its label and description | `#trustpanel-toggle-section`, `moz-toggle#trustpanel-toggle` | `:65-71` |
+| Clear cookies and site data (hidden in private windows, `browser-trustPanel.js:859-864`) | `#trustpanel-clear-cookies-footer` | `:73-76` |
+| Privacy settings link | `#trustpanel-privacy-link` | `:78-79` |
+
+It has no "Report broken site" button (section 4).
 
 ### 1.2 The switch and what it changes
 
-The switch is labelled "Enhanced Tracking Protection", described "On for this
-site" or "Off for this site", with an accessible name that includes the host
-(`browser/locales/en-US/browser/protectionsPanel.ftl:29-36`, set in
-`updateProtectionsToggle`, `browser-siteProtections.js:2299-2312`).
+The switch's accessible name includes the host: "Enhanced Tracking
+Protection: On for {host}" or "Off for {host}"
+(`browser/locales/en-US/browser/browser.ftl:1708-1715`, set in
+`#updateMainView`, `browser-trustPanel.js:816-824`, with `#displayHost`,
+the base domain, `:1486-1494`). It is disabled on pages the allow list cannot
+handle (`about:`, `file:` and other non-content principals; `:878-882`, using
+`ContentBlockingAllowList.canHandle`,
+`toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs:68-70`).
 
-Turning it off (`onTPSwitchCommand`, `:2518-2577`) marks the panel and the
-icon `hasException`, calls `disableForCurrentPage(false)` (`:2502-2508`),
-waits up to 500 ms (or until the tab changes), closes the panel and reloads
-the tab. After the reload a short "toast" version of the panel confirms the
-change (`_showToastAfterRefresh`, `:2549`; CSS at
-`browser/themes/shared/controlcenter/panel.css:668-669`). The icon changes to
-the crossed-out shield
-(`browser/themes/shared/identity-block/identity-block.css:336-338`). The
-switch also records two Glean events (`:2555`, `:2558`), which go nowhere in
-Glyph (`patches/privacy/telemetry-glean-upload-off.patch`).
+Clicking it (`#toggleTrackingProtection`, `browser-trustPanel.js:1339-1351`)
+calls `ContentBlockingAllowList.add` (or `remove`), records a Glean event,
+which goes nowhere in Glyph (`patches/privacy/telemetry-glean-upload-off.patch`),
+closes the panel and reloads the tab. The trust icon then has the class
+`inactive` (`#updateUrlbarIcon`, `:677-687`, from `#trackingProtectionEnabled`,
+`:1233-1238`).
 
-`disableForCurrentPage` calls `ContentBlockingAllowList.add`
-(`ContentBlockingAllowList.sys.mjs:75-88`), which writes a **permission**, not
+`ContentBlockingAllowList.add`
+(`ContentBlockingAllowList.sys.mjs:75-88`) writes a **permission**, not
 a pref:
 
 - type `trackingprotection` in normal windows, `trackingprotection-pb` in
@@ -131,9 +143,9 @@ the permission.
 ### 1.3 What the panel does not do
 
 - It has **no "stricter" direction**. The switch only removes protection; the
-  global level (Standard, Strict, Custom) is changed in Settings
-  (`openPreferences("privacy-trackingprotection")`,
-  `browser-siteProtections.js:1713-1715`).
+  global level (Standard, Strict, Custom) is changed in Settings (the
+  privacy link opens `about:preferences#privacy`,
+  `browser-trustPanel.js:371-377`).
 - It knows nothing about **uBlock Origin**, which blocks through its own
   `webRequest` listeners, outside Firefox's URL classifier.
 - It knows nothing about **resistFingerprinting exceptions**
@@ -276,8 +288,8 @@ exception returns when Strict is turned on again; it is listed in the
 Settings card (strict-switch PR 4).
 
 **One site, one answer.** The shield's icon reflects the strongest
-lowering: crossed out when Firefox's switch is off (Firefox's existing
-`hasException`), and a Glyph attribute (working name `glyph-rfp-exempt`) when
+lowering: Firefox's `inactive` state when its switch is off (section 1.2),
+and a Glyph attribute (working name `glyph-rfp-exempt`) when
 only the RFP exception applies, with its own tooltip. "Stricter" gets a third
 attribute and icon.
 
@@ -295,8 +307,8 @@ settings are not saved from private windows."
 
 ## 4. Report broken site
 
-The panel's "Report broken site" button runs `cmd_reportBrokenSite`
-(`protectionsPanel.inc.xhtml:51-57`). Firefox sends a report in its own panel
+The protections panel's "Report broken site" button and Help > Report
+broken site run `cmd_reportBrokenSite` (`protectionsPanel.inc.xhtml:51-57`). Firefox sends a report in its own panel
 only when `datareporting.healthreport.uploadEnabled` is true
 (`ReportBrokenSite.enabled`,
 `browser/components/reportbrokensite/ReportBrokenSite.sys.mjs:420-426`).
@@ -304,7 +316,9 @@ Glyph locks that pref to false (`settings/glyph.cfg`, Telemetry), so the
 button instead opens a tab on `https://webcompat.com/issues/new` (`:7`) and
 passes the page's address and compatibility details to it
 (`#onReportBrokenSiteHandler`, `:720-741`; `#openWebCompatTab`,
-`:1120-1165`). webcompat.com is Mozilla's site-compatibility tracker; a
+`:1120-1165`). The trust panel the address bar opens in 161 has no such
+button (section 1.1); the command stays in the Help menu and the app menu's
+Help view. webcompat.com is Mozilla's site-compatibility tracker; a
 report there goes to Mozilla, about a browser that is not Firefox, and Glyph
 never sees it. The button and the menu items are hidden when the
 `DisableFeedbackCommands` policy disallows `feedbackCommands`
@@ -313,33 +327,31 @@ never sees it. The button and the menu items are hidden when the
 
 ## 5. Mockup
 
-Main view in Standard, normal window, on `example.com`. Firefox's parts are
-unchanged; Glyph's section sits between the switch and "Report broken site".
+Main view of the trust panel in Standard, normal window, on `example.com`.
+Firefox's parts are unchanged; Glyph's section sits between the switch and
+"Clear cookies and site data".
 
 ```
 +------------------------------------------------------+
-| Protections for example.com                      (i) |
+| [icon] example.com                Connection secure > |
 |------------------------------------------------------|
-| Enhanced Tracking Protection                  [ON ]  |
-| On for this site                                     |
+|  (graphic) N trackers blocked            [See all]   |
 |------------------------------------------------------|
-| Stricter fingerprinting protection            [OFF]  |  <- Glyph
+| Enhanced Tracking Protection is on            [ON ]  |
+| If something looks broken on this site, try turning  |
+| off protections.                                     |
+|------------------------------------------------------|
+| Stricter fingerprinting protection            [OFF]  |  <- Glyph (PR 3)
 | Hides more about your device from this site.         |
 | It may break features like maps or video calls.      |
 |                                                      |
-| uBlock Origin                                     >  |  <- Glyph
-| Blocks ads and trackers. Its own switches decide     |
-| what it blocks on this site.                         |
+| uBlock Origin                                     >  |  <- Glyph (PR 2)
+| Blocks ads and trackers. Opens uBlock Origin, whose  |
+| own switches decide what it blocks on this site.     |
 |------------------------------------------------------|
-| Report broken site                                >  |  (decision 4)
+| Clear cookies and site data                       >  |
 |------------------------------------------------------|
-| Blocked                                              |
-|   Cross-site tracking cookies                     >  |
-|   Fingerprinters                                  >  |
-| ...                                                  |
-|------------------------------------------------------|
-| Protection settings                       Standard   |
-| Protections dashboard                                |
+| Privacy settings                                     |
 +------------------------------------------------------+
 ```
 
@@ -347,7 +359,7 @@ With Strict mode on, the Glyph section becomes:
 
 ```
 |------------------------------------------------------|
-| Strict mode is on                       Settings  >  |  <- Glyph
+| Strict mode is on                       Settings  >  |  <- Glyph (PR 4)
 |                                                      |
 | Resist fingerprinting on this site            [ON ]  |
 | Off: no fingerprinting protection on this site.      |
@@ -358,10 +370,18 @@ With Strict mode on, the Glyph section becomes:
 |------------------------------------------------------|
 ```
 
+In a private window the fingerprinting switches are hidden and the section
+shows "Per-site fingerprinting settings are not saved from private windows."
+below the uBlock Origin row (decision 5).
+
 The Glyph section is one `vbox` (`#glyph-shield-section`) inserted after
-`#protections-popup-tp-switch-section` (`protectionsPanel.inc.xhtml:43-49`),
-built from `moz-toggle` and `subviewbutton` elements already used in the
-panel, so it inherits Firefox's styles and dark theme.
+`#trustpanel-toggle-section` (`trustPanel.inc.xhtml:65-71`), starting with
+a `toolbarseparator` as the clear-cookies footer does (`:73-76`), built from
+`subviewbutton` and `moz-toggle` elements the panel already uses, so it
+inherits Firefox's styles and dark theme. Its labels use the panel's own
+`.trustpanel-section` padding (`browser/themes/shared/controlcenter/panel.css`).
+It is updated at the end of `#updateMainView`, so it is current each time
+the panel opens.
 
 ## 6. Localisation
 
@@ -370,11 +390,13 @@ panel, so it inherits Firefox's styles and dark theme.
   `protectionsPanel.ftl`. `browser/locales/jar.mn:16` packages every
   `browser/**/*.ftl` under the `browser` locale, so the new file needs no
   `jar.mn` change; it is linked from `browser/base/content/browser.xhtml`
-  next to `browser/protectionsPanel.ftl` (`:80`). A new file never conflicts
+  next to `browser/protectionsPanel.ftl` (`:80`); the trust panel is part of
+  that document (`browser/base/content/main-popupset.inc.xhtml:1000`). A new
+  file never conflicts
   with Mozilla's string changes.
 - Ids are prefixed `glyph-shield-`. Every switch has `.label`, `.description`
   and an `.aria-label` that names the host, as Firefox's does
-  (`protectionsPanel.ftl:29-36`).
+  (`browser.ftl:1708-1715`).
 - Glyph ships en-US only today (no locale packaging in `build/mozconfig`).
   Firefox's own strings in the panel stay localised by Mozilla; Glyph's
   strings fall back to en-US in other locales until translated.
@@ -402,32 +424,42 @@ glyph-shield-icon-stricter = Stricter fingerprinting protection is on for this s
 
 ## 7. Accessibility
 
-- **Keyboard.** The panel already opens with Enter or Space on the shield
-  (`browser-siteProtections.js:1782-1794`). Glyph's controls are the same
-  element types as Firefox's switch and rows (`moz-toggle`, `toolbarbutton`),
-  so they take part in the panel's keyboard navigation the same way; the
-  order follows the visual order (Firefox switch, Glyph switches, uBlock
-  Origin, report). PR 5 checks it by keyboard alone.
+- **Keyboard.** The trust panel opens with Enter or Space on the trust icon
+  (`browser-trustPanel.js:302-317`). Glyph's controls are the same element
+  types as the panel's own (`moz-toggle`, `toolbarbutton`), so
+  `PanelMultiView`'s keyboard navigation reaches them: Tab and the arrow
+  keys move between them, and Enter or Space activates a button
+  (`browser/components/customizableui/PanelMultiView.sys.mjs:1979-2160`).
+  The order follows the visual order (Firefox's switch, Glyph's switches,
+  uBlock Origin, clear cookies). `tests/runtime/shield_check.py` reaches the
+  uBlock Origin row with Tab and opens it with Enter.
 - **Names and state.** Each `moz-toggle` gets its name and description from
   Fluent and exposes its pressed state; the `.aria-label` includes the host,
   so a screen reader user hears which site the switch affects.
-- **Announcements.** Switching reloads the page, as Firefox's switch does;
-  the post-reload toast (`browser-siteProtections.js:2549`) is reused so the
-  change is confirmed after focus returns to the page.
+- **Announcements.** Switching reloads the page, as Firefox's switch does
+  (`browser-trustPanel.js:1339-1351`); the trust panel has no post-reload
+  toast, and the icon's state and tooltip change after the reload.
 - **Icon state is not colour only.** Each Glyph state has its own icon shape
   and a tooltip string (`glyph-shield-icon-*`), as Firefox's states have
-  (`siteProtections.ftl:36-43`). PR 5 checks what a screen reader announces
-  for the icon in each state.
-- **The uBlock Origin row** is a `subviewbutton-nav` with an arrow and the
-  description "Opens uBlock Origin" in its accessible description, so users
-  know focus will move to another popup.
+  (`#tooltipText`, `browser-trustPanel.js:1667-1703`). PR 3 and PR 4 check
+  what a screen reader announces for the icon in each state.
+- **The uBlock Origin row** is a `subviewbutton-nav` with an arrow; its
+  accessible name names the site ("uBlock Origin on {host}") and its
+  accessible description (`aria-describedby`, the line under it) says it
+  opens uBlock Origin, so users know focus will move to another popup.
 - **Contrast and motion.** Glyph uses Firefox's panel tokens, no new colours,
   and no animation beyond Firefox's `moz-toggle`.
-- **Test.** The runtime test (PR 5) checks each new control's accessible
-  name with the Accessibility Inspector, and the manual checklist adds one
-  pass with a screen reader (NVDA on Windows).
+- **Test.** `tests/runtime/shield_check.py` reads, through
+  `nsIAccessibilityService`, the uBlock Origin row's accessible name and
+  description and the private-window note's accessible name; PRs 3 and 4
+  extend it to their switches. The manual checklist adds one pass with a
+  screen reader (NVDA on Windows).
 
 ## 8. Decisions for the owner
+
+All five were decided on 2026-12-07 as recommended (`docs/DECISIONS.md`,
+Shield), and on 2026-12-09 the owner chose to build the shield into the trust
+panel (section 1.1), which this design first placed in the protections panel.
 
 1. **What "raise protection" means for one site.** (a) A "Stricter
    fingerprinting protection" switch, using Firefox's per-site override pref
@@ -478,16 +510,16 @@ glyph-shield-icon-stricter = Stricter fingerprinting protection is on for this s
 ## 9. Implementation plan
 
 Each pull request is small, passes `scripts/check.sh` and is reviewable on its
-own. Patches go in `patches/ui/` with the next free numbers (040 and 050 are
-taken by PRs #56 and #59). PRs 3 and 4 need PR #56 merged first.
+own. Patches go in `patches/ui/` with the next free numbers; PR 2's is
+`090-shield-section.patch`. PRs 3 and 4 need PR #56 merged first.
 
 | PR | What | Files |
 |---|---|---|
 | 1. `feat: hide Report broken site` (decision 4 (a)) | `"DisableFeedbackCommands": true`; the description lists each Firefox reader of `feedbackCommands` found at the pinned version and what it hides; a `docs/DEFAULTS.md` row. Done: `docs/DEFAULTS.md`, [Report broken site](DEFAULTS.md#report-broken-site-hidden); checked in the built browser by `scripts/checks/10-settings.py` | `settings/policies.json`, `docs/DEFAULTS.md` |
-| 2. `feat: shield section and uBlock Origin row` | The `#glyph-shield-section` box after the switch section; the uBlock Origin row calling `triggerAction` through `gUnifiedExtensions.browserActionFor`; hidden when uBlock Origin is disabled or missing; the new FTL file; the private-window rule (decision 5) | New patch: `browser/components/controlcenter/content/protectionsPanel.inc.xhtml`, `browser/base/content/browser-siteProtections.js`, `browser/base/content/browser.xhtml` (FTL link), new `browser/locales/en-US/browser/glyph/shield.ftl` |
-| 3. `feat: per-site stricter fingerprinting protection` (decision 1) | `GlyphShield.sys.mjs`: keeps `glyph.shield.stricterSites`, merges it into `privacy.fingerprintingProtection.granularOverrides` as two entries per site (first party, and `thirdPartyDomain` `*`) without touching the user's own entries; checks each domain against the schema's pattern and hides the switch for sites that fail it; the Stricter switch, shown in Standard and normal windows only; icon state | New patch: new `browser/components/protections/GlyphShield.sys.mjs`, `browser/components/protections/moz.build`, `browser/components/BrowserComponents.manifest`, plus the PR 2 files, `browser/themes/shared/identity-block/identity-block.css` |
-| 4. `feat: Strict mode in the shield` | The Strict line with its Settings link, the "Resist fingerprinting on this site" switch writing `glyph.strict.exemptedDomains`, the icon attribute. This is PR 5 of `docs/strict-switch.md`, built on this layout | Same files as PR 2, in their own patch |
-| 5. `test: shield runtime checks` | A Marionette check like `tests/runtime/strict_check.py`: each switch writes the expected permission or pref and clears it again; nothing is written from a private window; accessible names include the host; stock Firefox 161.0.1 fails it (no Glyph section) | `tests/runtime/shield.md`, `tests/runtime/shield_check.py`, the two CI workflows that run runtime checks |
+| 2. `feat: shield section and uBlock Origin row` | The `#glyph-shield-section` box after the switch section; the uBlock Origin row calling `triggerAction` through `gUnifiedExtensions.browserActionFor`; hidden when uBlock Origin is disabled or missing; the new FTL file; the private-window rule (decision 5) | Done: `patches/ui/090-shield-section.patch`: `browser/components/controlcenter/content/trustPanel.inc.xhtml`, `browser/base/content/browser-trustPanel.js`, `browser/base/content/browser.xhtml` (FTL link), new `browser/locales/en-US/browser/glyph/shield.ftl`; `tests/runtime/shield_check.py` |
+| 3. `feat: per-site stricter fingerprinting protection` (decision 1) | `GlyphShield.sys.mjs`: keeps `glyph.shield.stricterSites`, merges it into `privacy.fingerprintingProtection.granularOverrides` as two entries per site (first party, and `thirdPartyDomain` `*`) without touching the user's own entries; checks each domain against the schema's pattern and hides the switch for sites that fail it; the Stricter switch, shown in Standard and normal windows only; icon state | New patch: new `browser/components/protections/GlyphShield.sys.mjs`, `browser/components/protections/moz.build`, `browser/components/BrowserComponents.manifest`, plus `trustPanel.inc.xhtml` and `browser-trustPanel.js`, `shield.ftl`, and the trust icon's styles (`browser/themes/shared/identity-block/identity-block.css`) |
+| 4. `feat: Strict mode in the shield` | The Strict line with its Settings link, the "Resist fingerprinting on this site" switch writing `glyph.strict.exemptedDomains`, the icon attribute. This is PR 5 of `docs/strict-switch.md`, built on this layout | `trustPanel.inc.xhtml`, `browser-trustPanel.js` and `shield.ftl`, in their own patch |
+| 5. `test: shield runtime checks` | Extends `tests/runtime/shield_check.py` (PR 2), which already checks the section, the uBlock Origin row's accessible name with the host, uBlock Origin disabled and the private-window rule: each switch writes the expected permission or pref and clears it again; nothing is written from a private window; the switches' accessible names include the host; stock Firefox 161.0.1 fails it (no Glyph section) | `tests/runtime/shield.md`, `tests/runtime/shield_check.py` |
 
 `docs/DEFAULTS.md`'s "Needs a patch" row for the shield is updated in PR 3,
 and the map's M3 status when PR 4 lands.
