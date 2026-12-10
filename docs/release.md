@@ -586,7 +586,7 @@ touch builds prove themselves on a CI run.
 | 1 | `scripts/release/feed.py`: writes `update.xml` per channel and target, or `--empty`; selftest of the XML and target list, run by `scripts/check.sh` | `scripts/release/feed.py`, `scripts/check.sh` | none |
 | 2 | Seed `nich1/glyph-updates` (in that repository) | `.nojekyll`, `README.md`, `update/**/update.xml` | owner steps 1 to 3 |
 | 3 | Build workflows become callable (`workflow_call` with `channel`), default to the nightly channel, make the unsigned MAR, and upload `application.ini` and (Linux) `mar-tools` | `.github/workflows/build-linux.yml`, `build-windows.yml`, `build-macos.yml`, `scripts/ci/make-mar.sh`, `build/mozconfig.macos` | #4, #57 |
-| 4 | `test-windows.yml` callable on the calling run's artifacts | `.github/workflows/test-windows.yml` | 3 |
+| 4 | `test-windows.yml` callable on the calling run's artifacts (built: `workflow_call` with input `sha`, the commit the caller's Windows build checked out; the caller grants `contents: read` and `actions: read`) | `.github/workflows/test-windows.yml` | 3 |
 | 5 | `scripts/release/sign-mars.sh`, and `updater-proof.yml` signs through it so the proof covers it | `scripts/release/sign-mars.sh`, `.github/workflows/updater-proof.yml`, `scripts/ci/updater-proof.sh` | #57 |
 | 6 | `release.yml` with notes and the feed job; first real run is `v0.1.0-beta.2` | `.github/workflows/release.yml`, `scripts/release/notes.md`, `scripts/release/publish.sh`, `docs/release.md` (status), `docs/map.md` (`.github/` row) | 1 to 5, owner steps 4 to 7 |
 | 7 | The nightly signs and feeds the nightly channel, all three platforms (built; owner steps 1 to 6 of section 5 done 2026-12-09) | `.github/workflows/nightly.yml` | #49, 3, 5, 6 |

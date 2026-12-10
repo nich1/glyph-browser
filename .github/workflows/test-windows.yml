@@ -9,10 +9,14 @@
 # checks that copy too. The
 # compatibility smoke test runs against the zip's build for information only:
 # it never fails the job.
+#
+# The release workflow calls it (workflow_call, docs/release.md, section 1.2)
+# to test the Windows build of its own run, from that run's artifacts.
 name: Windows runtime test
 # Names the build run this run tested. A workflow_run run's head commit is
 # main's head when it started, not the commit that was built, so nightly.yml
-# matches this title to know which build passed.
+# matches this title to know which build passed. A called run has the
+# caller's name instead, so nightly.yml never takes it for a test of main.
 run-name: Windows runtime test of build ${{ github.event.workflow_run.id || inputs.run-id || 'latest on main' }}
 
 on:
@@ -30,14 +34,30 @@ on:
         description: "Run id of a successful Build (Windows x64) run of a branch in this repository (a pull request's too, not a fork's). Empty: the latest successful run on main."
         required: false
         default: ""
+  # Tests the Windows build of the calling run: the artifacts build-windows.yml
+  # uploaded earlier in that same run (glyph-windows-x64, -installer and
+  # -settings), downloaded with the run's own token, never another run's.
+  # The caller passes the commit its build checked out; tests/, settings/
+  # and the scripts are read as of that commit.
+  workflow_call:
+    inputs:
+      sha:
+        description: "The full commit id the calling run's Windows build built (build-windows.yml checks out github.sha)"
+        type: string
+        required: true
 
+# Runs of main's builds queue one after another. A called run gets a group of
+# its own: a pending run in a shared group is replaced by the next one, so a
+# release's test must not wait behind, or be replaced by, a test of main.
 concurrency:
-  group: test-windows
+  group: test-windows${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# A caller must grant at least these (a called workflow cannot raise them).
 permissions:
   contents: read
-  # Find the build run and download its artifact.
+  # Find the build run and download its artifact (workflow_run and
+  # workflow_dispatch; a called run reads its own run's artifacts).
   actions: read
 
 defaults:
@@ -47,8 +67,10 @@ defaults:
 jobs:
   runtime:
     # Only builds of main itself: never a pull request's artifact, which could
-    # come from a fork.
+    # come from a fork. A called run tests its caller's own build, whatever
+    # event started the caller.
     if: >-
+      inputs.sha != '' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
@@ -61,6 +83,9 @@ jobs:
           persist-credentials: false
           # Full history, to read settings/ and extensions/ as of the build's commit.
           fetch-depth: 0
+          # A called run checks out the commit its caller built; otherwise
+          # empty, the default.
+          ref: ${{ inputs.sha }}
 
       - name: Pick the build
         id: build
@@ -69,9 +94,28 @@ jobs:
           EVENT_RUN: ${{ github.event.workflow_run.id }}
           EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
           INPUT_RUN: ${{ inputs.run-id }}
+          CALL_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
-          if [ -n "$EVENT_RUN" ]; then
+          if [ -n "$CALL_SHA" ]; then
+            # Called: the build is this run's own (docs/release.md, section 1.2).
+            if ! [[ "$CALL_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Input sha must be a full 40-character commit id, got \"$CALL_SHA\"." >&2
+              exit 1
+            fi
+            # The calling run built github.sha (build-windows.yml checks it
+            # out), so the commit under test must be that one.
+            if [ "$CALL_SHA" != "$GITHUB_SHA" ]; then
+              echo "Input sha $CALL_SHA is not the commit this run built ($GITHUB_SHA)." >&2
+              exit 1
+            fi
+            if [ "$(git rev-parse HEAD)" != "$CALL_SHA" ]; then
+              echo "Checked out $(git rev-parse HEAD), not $CALL_SHA." >&2
+              exit 1
+            fi
+            run="$GITHUB_RUN_ID" sha="$CALL_SHA"
+            echo "Testing the Windows build of this run ($run), commit $sha."
+          elif [ -n "$EVENT_RUN" ]; then
             run="$EVENT_RUN" sha="$EVENT_SHA"
           else
             if [ -n "$INPUT_RUN" ]; then
@@ -121,7 +165,9 @@ jobs:
           name: glyph-windows-x64
           path: ${{ runner.temp }}/artifact
           run-id: ${{ steps.build.outputs.run }}
-          github-token: ${{ github.token }}
+          # A called run downloads from its own run, without a token (download-artifact's
+          # default); a token makes it look the run up through the API instead.
+          github-token: ${{ !inputs.sha && github.token || '' }}
 
       - name: Download the installer
         uses: actions/download-artifact@v7
@@ -129,7 +175,7 @@ jobs:
           name: glyph-windows-x64-installer
           path: ${{ runner.temp }}/installer
           run-id: ${{ steps.build.outputs.run }}
-          github-token: ${{ github.token }}
+          github-token: ${{ !inputs.sha && github.token || '' }}
 
       - name: Unpack
         id: unpack
@@ -168,7 +214,7 @@ jobs:
           name: glyph-windows-x64-settings
           path: ${{ runner.temp }}/build-settings
           run-id: ${{ steps.build.outputs.run }}
-          github-token: ${{ github.token }}
+          github-token: ${{ !inputs.sha && github.token || '' }}
 
       # check-package.py compares the package with settings/ and
       # extensions/extensions.json, so use the ones the build used: from the
@@ -220,8 +266,8 @@ jobs:
           fi
 
       # The runtime checks and the smoke test are the build's own: tests/ as
-      # of the build's commit, not of main's head, which this workflow_run
-      # checks out. Runs queue in the test-windows group, so a build's run can
+      # of the build's commit, not of the commit this run checked out (main's
+      # head for a workflow_run or by-hand run). Runs queue in the test-windows group, so a build's run can
       # start after a later commit merged: the run of build 48461133603
       # (adc0fb2) started after #98 merged and ran #98's shield check on a
       # build without patches/ui/090-shield-section.patch. A check the build's
@@ -237,7 +283,7 @@ jobs:
           git cat-file -e "$SHA^{commit}"
           rm -rf tests
           git checkout "$SHA" -- tests
-          echo "tests/ as of $SHA, the build's commit (main's head is $(git rev-parse HEAD))."
+          echo "tests/ as of $SHA, the build's commit (the checked-out commit is $(git rev-parse HEAD))."
 
       # The first start of the job: check-package.py checks the profile
       # folder before anything else has started Glyph on this runner.
