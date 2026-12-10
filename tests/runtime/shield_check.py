@@ -461,7 +461,12 @@ check("stricter: clearing the list leaves Firefox's pref without a user value",
 
 // Where the switch would change nothing, it is hidden.
 async function hiddenWhile(name, setup, undo) {
-  setup();
+  try {
+    setup();
+  } catch (e) {
+    check(`stricter: hidden ${name}: set up`, false, e);
+    return;
+  }
   const p = await openPanel(window);
   check(`stricter: hidden ${name}`, p?.state == "open" && !toggleShown());
   await closePanel(window);
@@ -475,8 +480,17 @@ await hiddenWhile("while privacy.resistFingerprinting is on",
   () => P.clearUserPref("privacy.resistFingerprinting"));
 await hiddenWhile("while Firefox's pref is locked",
   () => P.lockPref(OVR), () => P.unlockPref(OVR));
+// Libpref locks only a pref that exists: lockPref on glyph.shield.stricterSites,
+// which has no value of any kind in a fresh profile, throws
+// NS_ERROR_INVALID_ARG (modules/libpref/Preferences.cpp:3935-3938). A default
+// value makes it exist, as autoconfig's lockPref() or a policy would; the
+// empty default is the module's own fallback.
 await hiddenWhile("while glyph.shield.stricterSites is locked",
-  () => P.lockPref(SITES), () => P.unlockPref(SITES));
+  () => {
+    P.getDefaultBranch("").setStringPref(SITES, "");
+    P.lockPref(SITES);
+  },
+  () => P.unlockPref(SITES));
 await hiddenWhile("while Firefox's pref is not a JSON array",
   () => P.setStringPref(OVR, "not json"), () => P.clearUserPref(OVR));
 // Firefox reads the baseline pref first and imports nothing after an invalid
