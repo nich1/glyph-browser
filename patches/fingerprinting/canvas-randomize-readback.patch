@@ -4,11 +4,13 @@ page can read pixels back, not only toDataURL() and toBlob().
 With both CanvasRandomization and EfficientCanvasRandomization targets on
 (Firefox's desktop default set, RFPTargetsDefault.inc:8-9, which Glyph uses in
 all windows), CanvasUtils::ImageExtractionResult returns EfficientRandomize
-(dom/canvas/CanvasUtils.cpp:385-389). Stock Firefox only applies noise for
-that value in the encoder (toDataURL/toBlob), so getImageData(), WebGL
+(dom/canvas/CanvasUtils.cpp:385-389). For that value stock Firefox changes no
+pixels: its PNG encoder only adds a deBG chunk derived from the key
+(image/encoders/png/nsPNGEncoder.cpp:106-107, :586), so getImageData(), WebGL
 readPixels() and getBufferSubData() return exact pixels, and a fingerprinting
 script can simply use them instead. This patch treats EfficientRandomize like
-Randomize on those paths too.
+Randomize on those paths, and in the 2D and WebGL GetImageBuffer (toBlob, and
+a 2D canvas's toDataURL), so each is noised once.
 
 From LibreWolf 161.0.1-1 (https://codeberg.org/librewolf/source, commit 20ab89daf0db65407314a4da4f3d02b92f983864),
 patches/fpp-canvas-fix.patch, MPL 2.0. Unchanged; refreshed against Firefox

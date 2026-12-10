@@ -520,6 +520,14 @@ check_bench() {
   run_selftest scripts/bench/bench.py
 }
 
+# tests/runtime/canvas_noise_check.py, run against each build, still decodes
+# the PNGs it reads back and fails on each kind of wrong readback: no noise,
+# unstable or shared noise, noise over the bound, an exit that leaves noise,
+# toDataURL noised twice.
+check_canvas_noise() {
+  run_selftest tests/runtime/canvas_noise_check.py
+}
+
 # No private key material: no PEM private key, PKCS#12 bundle, NSS
 # database or oversized file in keys/ (docs/keys.md). The selftest first
 # proves each rule still refuses what it should.
@@ -641,7 +649,7 @@ check_unnumbered() {
   fi
 }
 
-# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_patch_issues and check_feed do.
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_canvas_noise, check_patch_issues and check_feed do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -741,6 +749,7 @@ check_winicon
 check_check_package
 check_fetch_extensions
 check_bench
+check_canvas_noise
 check_patch_issues
 check_feed
 check_sign_mars

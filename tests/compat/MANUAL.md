@@ -52,6 +52,7 @@ the step. Undo it before the next site (or start a new profile).
 | DNS over HTTPS (Quad9) | `about:config`: `network.trr.mode` to `0` | `settings/glyph.cfg:93-96` |
 | DRM off until asked | Click *Enable DRM* in the bar, or Settings > General > *Play DRM-controlled content* | `settings/glyph.cfg:168` |
 | Prefetch and speculative connections off | `about:config`: `network.prefetch-next` and `network.preconnect` to `true` | `settings/glyph.cfg:109-116` (slower first loads only; should never break a site) |
+| Canvas readback noise | Shield icon in the address bar > turn Enhanced Tracking Protection off for this site, reload. Turning Fingerprinting Protection off does not remove it (see section X) | `patches/fingerprinting/canvas-randomize-readback.patch` |
 | Total Cookie Protection | Shield icon in the address bar > turn Enhanced Tracking Protection off for this site | `settings/glyph.cfg:84-85` (upstream default, pinned) |
 | Network location | Only for sites that ask for your location | `settings/glyph.cfg:125` |
 | The user agent | `about:support` > *User Agent* must contain `Firefox/161.0` and not `Glyph` | `patches/branding/020-ua-name-firefox.patch` |
@@ -249,6 +250,32 @@ it must be `false` here (`settings/glyph.cfg:77-78`). Captchas also score
 clean profiles and new IP addresses lower: compare with stock Firefox in a
 fresh profile on the same network before calling it a Glyph failure.
 
+### X. Canvas readback (canvas-randomize-readback.patch)
+
+Every window gives a page that reads canvas pixels back (`getImageData`, a
+2D canvas's `toDataURL` and `toBlob`, WebGL `readPixels`) a few slightly
+changed pixels: up
+to 255 pixels per read, each colour channel by at most 3, alpha never.
+`tests/runtime/canvas_noise_check.py` checks that on every build, in a local
+page. These rows check what it cannot: whether real sites still work. Do each
+in Glyph and in stock Firefox 161.0.1, side by side.
+
+| ID | Steps | Pass |
+|---|---|---|
+| X1 | Canvas editors and drawing apps: in Photopea (`https://www.photopea.com/`) and Excalidraw (`https://excalidraw.com/`), draw shapes in a few solid colours, use the fill (paint bucket) tool inside a shape, export a PNG | Fills cover the whole shape with no specks or gaps; colours match what was picked; the export looks the same as Firefox's |
+| X2 | Colour pickers that sample the canvas: Photopea's eyedropper on a solid colour you drew, and an online image colour picker on an uploaded image | The sampled value matches the colour (Glyph may differ from Firefox by at most 3 per channel on a few pixels; a picker that averages matches, or is within 1) |
+| X3 | QR and barcode readers: an online QR reader with the camera (allow it when asked) and with an uploaded image of a QR code and of a barcode | Each code decodes, as quickly as in Firefox |
+| X4 | Pixel-exact canvas and WebGL games: a canvas puzzle or pixel-art game and a WebGL game (for example a game on `https://www.crazygames.com/`). Play a minute; open `about:support` in another tab only if you need the graphics details | Sprites, hit tests and colours behave as in Firefox; the frame rate (the game's own counter, or how smooth it feels) is no worse. The patch copies and changes the pixels on every readback call, so a game that reads back every frame is where a slowdown shows |
+| X5 | `toDataURL` output: on a page that exports its canvas (for example "Save as image" in Excalidraw), save a PNG in each browser and open both in an image viewer | Both look the same; no visible noise or colour shift. The automated check shows the pixels are changed once, not twice |
+| X6 | Canva (`https://www.canva.com/`, a test account): make a design with a large solid colour block, Share > Download as PNG, in Glyph and in Firefox. Open both, sample the block's colour at a few points | The block is one flat colour in both, the same colour in both files (a few pixels off by at most 3 per channel is expected in Glyph and passes) |
+
+**Likely cause.** Specks in fills, wrong picked colours or unreadable codes:
+the canvas noise. Confirm with the triage row "Canvas readback noise" (turn
+Enhanced Tracking Protection off for the site): if that fixes it, it is the
+noise. The options are then the canvas permission prompt (the Strict
+switch), a per-site override, or dropping the readback part of the patch
+(issue #29); that is the owner's decision.
+
 ## Recording results
 
 Copy this table into the release's tracking issue (or the release pull
@@ -303,6 +330,12 @@ Fresh profile: yes. Stock Firefox <version> for comparison: yes/no.
 | K2 | | |
 | K3 | | |
 | K4 | | |
+| X1 | | |
+| X2 | | |
+| X3 | | |
+| X4 | | |
+| X5 | | |
+| X6 | | |
 ```
 
 A release is blocked by any **fail** that does not also happen in stock

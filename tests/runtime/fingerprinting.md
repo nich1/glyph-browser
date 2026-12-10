@@ -51,7 +51,11 @@ await new Promise(resolve => {
 
 ## 2. Canvas readback is randomised
 
-Patch: `patches/fingerprinting/canvas-randomize-readback.patch`. Firefox skips
+Patch: `patches/fingerprinting/canvas-randomize-readback.patch`. Automated in
+`tests/runtime/canvas_noise_check.py`, which CI runs on every Linux and
+Windows build: the noise on `getImageData()`, `toDataURL()` and WebGL
+`readPixels()`, its bound, its two exits, and that `toDataURL()` is noised
+once. The steps below do the same by hand. Firefox skips
 the noise for a canvas whose pixels are all the same, so the test draws two
 colours.
 
