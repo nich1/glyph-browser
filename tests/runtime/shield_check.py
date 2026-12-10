@@ -35,11 +35,40 @@ patches/ui/090-shield-section.patch adds:
   disabled, the private window's section shows only the note;
 - no glyph.* pref was written while the private window was used.
 
+What patches/ui/100-shield-stricter.patch adds, on http://glyph-stricter.test
+(network.dns.localDomains maps it to this machine; the panel shows no
+Stricter switch on 127.0.0.1, which has no base domain):
+
+- the "Stricter fingerprinting protection" switch is shown, off; its
+  accessible name, read through nsIAccessibilityService, includes the host
+  the panel shows, and its accessible description says the site may break;
+- Tab reaches it and Space turns it on: glyph.shield.stricterSites holds the
+  site, and privacy.fingerprintingProtection.granularOverrides holds an
+  entry the test wrote before, followed by Glyph's two entries for the site
+  (first party, and third party "*"); the panel closes, the tab reloads and
+  Firefox gives the page every fingerprinting protection target
+  (WindowContext.overriddenFingerprintingSettings with HttpUserAgent);
+- the switch shows on when the panel opens again; Glyph's entries come back
+  when Firefox's pref is edited by hand to drop them;
+- turning it off clears glyph.shield.stricterSites and
+  glyph.shield.stricterWritten, leaves only the test's own entry in Firefox's
+  pref, reloads the tab, and the page has the default targets again;
+- editing glyph.shield.stricterSites by hand writes Glyph's two entries, and
+  clearing it leaves Firefox's pref without a user value;
+- the switch is hidden while the site is on Firefox's allow list, while
+  privacy.resistFingerprinting is on, while Firefox's pref is locked or holds
+  something other than a JSON array, and on a site whose base domain fails
+  the pattern Firefox validates entries with (glyph-stricter.example), where
+  GlyphShield.setStricter also refuses;
+- in a private window on the same site the switch is hidden, and a click on
+  it writes neither pref.
+
 uBlock Origin missing takes the same path as disabled (no WebExtensionPolicy)
 and is not run separately: Glyph's policy does not allow uninstalling it.
 
 Stock Firefox 161.0.1, or a Glyph build without patch 090, fails the first
-check: the trust panel has no #glyph-shield-section.
+check: the trust panel has no #glyph-shield-section. A build without patch
+100 fails "stricter: the switch is shown".
 
 With --out, a screenshot of the window with the panel open is saved there as
 shield.png.
@@ -63,6 +92,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 
 UBO_ID = "uBlock0@raymondhill.net"
+
+# Test hosts for the Stricter switch. Their base domains are themselves (no
+# public suffix list entry for .test or .example); the first matches the
+# pattern Firefox validates override entries with, the second does not (its
+# top-level part is longer than 6 letters).
+STRICTER_HOST = "glyph-stricter.test"
+BAD_HOST = "glyph-stricter.example"
 
 
 def _load_run():
@@ -113,16 +149,16 @@ async function accessible(el) {
 const { ViewPopup } = ChromeUtils.importESModule(
   "resource:///modules/ExtensionPopups.sys.mjs");
 
-// Loads URL in win's selected tab and waits until the trust panel's
-// handler knows the page (the allow list can handle it once its window
-// global has a content principal).
-async function load(win) {
-  win.gBrowser.loadURI(Services.io.newURI(URL), {
+// Loads url (by default URL) in win's selected tab and waits until the trust
+// panel's handler knows the page (the allow list can handle it once its
+// window global has a content principal).
+async function load(win, url = URL) {
+  win.gBrowser.loadURI(Services.io.newURI(url), {
     triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
   });
   return until(() => {
     const b = win.gBrowser.selectedBrowser;
-    return b.currentURI.spec == URL &&
+    return b.currentURI.spec == url &&
       b.browsingContext.currentWindowGlobal?.contentBlockingAllowListPrincipal
         ?.isContentPrincipal;
   }, 30000);
@@ -149,6 +185,11 @@ async function closePanel(win) {
 }
 const $ = (win, id) => win.document.getElementById(id);
 const shown = el => !!el && !el.hidden && el.getBoundingClientRect().height > 0;
+const P = Services.prefs;
+const OVR = "privacy.fingerprintingProtection.granularOverrides";
+const SITES = "glyph.shield.stricterSites";
+const WRITTEN = "glyph.shield.stricterWritten";
+const userValue = n => P.prefHasUserValue(n) ? P.getStringPref(n) : null;
 """
 
 NORMAL_CHECKS = HEAD + """
@@ -273,6 +314,166 @@ check("back on the web page", await load(window));
 return results;
 """
 
+STRICTER_CHECKS = HEAD + """
+const [, , SITE_URL, BAD_URL] = arguments;
+const SITE = Services.io.newURI(SITE_URL).host;
+const BAD_SITE = Services.io.newURI(BAD_URL).host;
+const { GlyphShield } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/protections/GlyphShield.sys.mjs");
+const { ContentBlockingAllowList } = ChromeUtils.importESModule(
+  "resource://gre/modules/ContentBlockingAllowList.sys.mjs");
+const USER_ENTRY = { firstPartyDomain: "user-entry.example.org", overrides: "-AllTargets" };
+const GLYPH = [
+  { firstPartyDomain: SITE, overrides: "+AllTargets" },
+  { firstPartyDomain: SITE, thirdPartyDomain: "*", overrides: "+AllTargets" },
+];
+const same = (a, b) => JSON.stringify(a) == JSON.stringify(b);
+const overrides = () => {
+  const v = userValue(OVR);
+  try {
+    return v === null ? null : JSON.parse(v);
+  } catch (e) {
+    return v;
+  }
+};
+const toggle = () => $(window, "glyph-shield-stricter");
+const toggleShown = () => shown($(window, "glyph-shield-stricter-box")) && shown(toggle());
+const windowContext = () => gBrowser.selectedBrowser.browsingContext.currentWindowContext;
+// Whether Firefox gives the page every target: HttpUserAgent is not in the
+// default Fingerprinting Protection set (RFPTargetsDefault.inc).
+const everyTarget = () => {
+  const set = windowContext()?.overriddenFingerprintingSettings;
+  return !!set && ChromeUtils.shouldResistFingerprinting("HttpUserAgent", set, false);
+};
+const reloaded = before => until(() => {
+  const wc = windowContext();
+  return wc && wc != before && wc.documentURI?.spec == SITE_URL;
+}, 30000);
+
+P.setStringPref(OVR, JSON.stringify([USER_ENTRY]));
+check("stricter: the page loaded", await load(window, SITE_URL), gBrowser.currentURI.spec);
+let popup = await openPanel(window);
+check("stricter: the trust panel opened", popup?.state == "open", popup?.state);
+check("stricter: the switch is shown", toggleShown());
+if (!toggle()) {
+  await closePanel(window);
+  P.clearUserPref(OVR);
+  return results;
+}
+check("stricter: the switch is off at first", !toggle().pressed);
+const host = $(window, "trustpanel-popup-host").getAttribute("value");
+let acc = {};
+await until(async () => {
+  acc = await accessible(toggle().buttonEl);
+  return host && (acc.name || "").includes(host);
+});
+check("stricter: the switch's accessible name includes the host",
+      host && host.includes(SITE) && (acc.name || "").includes(host) &&
+        /Stricter fingerprinting protection/.test(acc.name || ""),
+      `${acc.name} (host ${host})`);
+check("stricter: the switch's accessible description says the site may break",
+      /may break/.test(acc.description || ""), acc.description);
+
+// Keyboard: Tab reaches the switch, Space turns it on.
+window.focus();
+const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(
+  Ci.nsITextInputProcessor);
+tip.beginInputTransactionForTests(window);
+function press(key, code, keyCode) {
+  const ev = new KeyboardEvent("", { key, code, keyCode });
+  tip.keydown(ev);
+  tip.keyup(ev);
+}
+let tabs = 0;
+while (document.activeElement != toggle() && tabs < 30) {
+  press("Tab", "Tab", KeyboardEvent.DOM_VK_TAB);
+  tabs++;
+  await tick();
+}
+check("stricter: keyboard: Tab reaches the switch",
+      document.activeElement == toggle(), `${tabs} presses, on ${document.activeElement?.id}`);
+let before = windowContext();
+if (document.activeElement == toggle()) {
+  press(" ", "Space", KeyboardEvent.DOM_VK_SPACE);
+} else {
+  toggle().buttonEl.click();
+}
+check("stricter: on: glyph.shield.stricterSites holds the site",
+      await until(() => userValue(SITES) == SITE), userValue(SITES));
+check("stricter: on: Firefox's pref keeps the other entry and adds Glyph's two",
+      same(overrides(), [USER_ENTRY, ...GLYPH]), JSON.stringify(overrides()));
+check("stricter: on: the panel closed",
+      await until(() => $(window, "trustpanel-popup").state == "closed"));
+check("stricter: on: the tab reloaded", await reloaded(before));
+check("stricter: on: Firefox gives the page every target", await until(everyTarget));
+popup = await openPanel(window);
+check("stricter: on: the switch shows on", toggleShown() && toggle().pressed);
+await closePanel(window);
+
+// Firefox's pref edited by hand: Glyph's entries come back.
+P.setStringPref(OVR, JSON.stringify([USER_ENTRY]));
+check("stricter: on: Glyph's entries come back after a hand edit of Firefox's pref",
+      await until(() => same(overrides(), [USER_ENTRY, ...GLYPH])), JSON.stringify(overrides()));
+
+// Off, with the mouse.
+popup = await openPanel(window);
+before = windowContext();
+toggle().buttonEl.click();
+check("stricter: off: glyph.shield.stricterSites is cleared",
+      await until(() => userValue(SITES) === null), userValue(SITES));
+check("stricter: off: glyph.shield.stricterWritten is cleared", userValue(WRITTEN) === null,
+      userValue(WRITTEN));
+check("stricter: off: Firefox's pref keeps only the other entry",
+      same(overrides(), [USER_ENTRY]), JSON.stringify(overrides()));
+check("stricter: off: the tab reloaded", await reloaded(before));
+check("stricter: off: the page has the default targets again",
+      await until(() => !everyTarget()));
+
+// The list edited by hand, with no other entry.
+P.clearUserPref(OVR);
+P.setStringPref(SITES, SITE);
+check("stricter: a hand-edited list writes Glyph's two entries",
+      await until(() => same(overrides(), GLYPH)), JSON.stringify(overrides()));
+P.clearUserPref(SITES);
+check("stricter: clearing the list leaves Firefox's pref without a user value",
+      await until(() => userValue(OVR) === null && userValue(WRITTEN) === null),
+      `${userValue(OVR)} / ${userValue(WRITTEN)}`);
+
+// Where the switch would change nothing, it is hidden.
+async function hiddenWhile(name, setup, undo) {
+  setup();
+  const p = await openPanel(window);
+  check(`stricter: hidden ${name}`, p?.state == "open" && !toggleShown());
+  await closePanel(window);
+  undo();
+}
+await hiddenWhile("while the site is on Firefox's allow list",
+  () => ContentBlockingAllowList.add(gBrowser.selectedBrowser),
+  () => ContentBlockingAllowList.remove(gBrowser.selectedBrowser));
+await hiddenWhile("while privacy.resistFingerprinting is on",
+  () => P.setBoolPref("privacy.resistFingerprinting", true),
+  () => P.clearUserPref("privacy.resistFingerprinting"));
+await hiddenWhile("while Firefox's pref is locked",
+  () => P.lockPref(OVR), () => P.unlockPref(OVR));
+await hiddenWhile("while Firefox's pref is not a JSON array",
+  () => P.setStringPref(OVR, "not json"), () => P.clearUserPref(OVR));
+popup = await openPanel(window);
+check("stricter: shown again once those are undone", toggleShown());
+await closePanel(window);
+
+check("stricter: bad domain: the page loaded", await load(window, BAD_URL), gBrowser.currentURI.spec);
+popup = await openPanel(window);
+check("stricter: hidden on a site whose domain fails Firefox's pattern",
+      popup?.state == "open" && !toggleShown());
+await closePanel(window);
+check("stricter: bad domain: the module refuses it and writes nothing",
+      GlyphShield.setStricter(BAD_SITE, true) === false &&
+        userValue(SITES) === null && userValue(OVR) === null,
+      `${userValue(SITES)} / ${userValue(OVR)}`);
+check("back on the first page", await load(window));
+return results;
+"""
+
 PRIVATE_CHECKS = HEAD + """
 const glyphUserPrefs = () => Services.prefs.getChildList("glyph.")
   .filter(n => Services.prefs.prefHasUserValue(n)).sort().join(",");
@@ -357,6 +558,21 @@ await addon.enable();
 check("private: uBlock Origin enabled again",
       await until(() => WebExtensionPolicy.getByID(UBO_ID), 30000));
 
+// The Stricter switch on a site that would have it in a normal window.
+const SITE_URL = arguments[2];
+check("private: the Stricter site loaded", await load(win, SITE_URL), win.gBrowser?.currentURI.spec);
+popup = await openPanel(win);
+check("private: the Stricter switch is hidden",
+      popup?.state == "open" && !shown($(win, "glyph-shield-stricter-box")));
+const overridesBefore = userValue(OVR);
+const stricterButton = $(win, "glyph-shield-stricter")?.buttonEl;
+stricterButton?.click();
+await new Promise(r => setTimeout(r, 1000));
+check("private: a click on the Stricter switch writes neither pref",
+      !!stricterButton && userValue(SITES) === null && userValue(OVR) === overridesBefore,
+      `${userValue(SITES)} / ${userValue(OVR)}`);
+await closePanel(win);
+
 check("private: no glyph.* pref was written",
       glyphUserPrefs() == prefsBefore, `before [${prefsBefore}], after [${glyphUserPrefs()}]`);
 await BrowserTestUtils_close(win);
@@ -407,14 +623,24 @@ def main(argv=None):
             ("127.0.0.1", 0), functools.partial(Quiet, directory=str(site))
         )
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        port = server.server_address[1]
+        url = f"http://127.0.0.1:{port}/"
+        site_url = f"http://{STRICTER_HOST}:{port}/"
+        bad_url = f"http://{BAD_HOST}:{port}/"
 
         browser = run.Browser(args.browser, Path(work) / "browser")
         try:
             # Marionette's recommended prefs turn off distribution add-ons
             # (remote/shared/RecommendedPreferences.sys.mjs); a user's profile
             # installs them, as scripts/check-package.py's run does.
-            browser.start(prefs={"extensions.installDistroAddons": True})
+            # network.dns.localDomains resolves the two test hosts to this
+            # machine (netwerk/dns/nsDNSService2.cpp); HTTPS-First is off so
+            # their http:// pages load as they are.
+            browser.start(prefs={
+                "extensions.installDistroAddons": True,
+                "network.dns.localDomains": f"{STRICTER_HOST},{BAD_HOST}",
+                "dom.security.https_first": False,
+            })
         except run.BrowserDied as e:
             print(f"The browser did not start: {e}", file=sys.stderr)
             print(browser.log_tail(), file=sys.stderr)
@@ -432,7 +658,7 @@ def main(argv=None):
                 time.sleep(1)
                 running = browser.script("chrome", UBO_RUNNING, [UBO_ID])
             results.append(["the bundled uBlock Origin is running", running, ""])
-            script_args = [UBO_ID, url]
+            script_args = [UBO_ID, url, site_url, bad_url]
             normal = browser.script("chrome", _async(NORMAL_CHECKS), script_args)
             results += normal
             if all(ok for _, ok, _ in normal):
@@ -451,6 +677,7 @@ def main(argv=None):
                     browser.script("chrome", _async(SCREENSHOT_OFF), script_args)
             if any(name == "the trust panel has #glyph-shield-section" and ok for name, ok, _ in normal):
                 for name, body in (("uBlock Origin disabled", DISABLED_CHECKS),
+                                   ("Stricter switch", STRICTER_CHECKS),
                                    ("private window", PRIVATE_CHECKS)):
                     try:
                         results += browser.script("chrome", _async(body), script_args)
