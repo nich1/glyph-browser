@@ -439,6 +439,25 @@ check_check_package() {
 # ID twice, which apply.sh would otherwise find only half-way through (#86).
 check_fetch_extensions() { run_selftest scripts/fetch-extensions.py; }
 
+# Every "(chosen YYYY-MM-DD)" day in docs/DECISIONS.md appears in its dated
+# summary on line 3, which went stale twice (#98, #102). The selftest first
+# proves the check rejects a missing day.
+check_decisions_dates() {
+  local name="docs/DECISIONS.md's dated summary names every decision day"
+  if [[ -z "$python" ]]; then
+    skip "$name"
+    return
+  fi
+  local out
+  if out="$("$python" -I scripts/decisions-dates.py selftest 2>&1 && "$python" -I scripts/decisions-dates.py check 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 # The factory ledger, one file per pull request in docs/ledger/, is well
 # formed, and every pattern that came back twice names a process fix in its
 # newest row (docs/ledger.md, "The rule"). The selftest first proves the
@@ -727,6 +746,7 @@ check_feed
 check_sign_mars
 check_push_feed
 check_feed_urls
+check_decisions_dates
 check_regex_guard
 check_unnumbered
 check_private_keys
