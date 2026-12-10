@@ -350,6 +350,22 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # The About window is Glyph's own: no Mozilla community, donation,
+      # feedback, terms or privacy text or links; Glyph Help, Licensing
+      # Information and the update status area are there
+      # (patches/ui/130-about-dialog-glyph.patch); a screenshot is kept.
+      - name: About window
+        run: python3 tests/runtime/about_dialog_check.py --browser firefox-src/obj-glyph/dist/bin/glyph --out about-dialog-linux
+
+      - name: Upload About window screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: about-dialog-linux
+          path: about-dialog-linux/
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Memory diagnostics
         if: failure()
         run: |

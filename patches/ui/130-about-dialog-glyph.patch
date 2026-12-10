@@ -1,0 +1,204 @@
+Make the About window Glyph's own: Firefox credited, Mozilla's links gone.
+
+The About window (Menu > Help > About Glyph) is Firefox's
+browser/base/content/aboutDialog.xhtml, with its script aboutDialog.js and
+strings browser/locales/en-US/browser/aboutDialog.ftl. This patch:
+
+- replaces "Glyph is designed by Mozilla, a global community..."
+  (#communityDesc, string community-2, links to www.mozilla.org and
+  about:credits) and "Want to help? Make a donation or get involved!"
+  (#contributeDesc, string helpus, links to foundation.mozilla.org and
+  www.mozilla.org/contribute; #contributeDescReferrals, string
+  helpus-referrals2, its variant when browser.referrals.enabled is true, which
+  also opened about:referrals) with one line, #builtOnDesc: "Glyph is a
+  privacy-focused browser built on Mozilla Firefox." The nightly-only
+  community line (#communityExperimentalDesc, string community-exp, shown
+  when the version ends in a<n>) goes too; its warning stays. aboutDialog.js
+  no longer hides #communityDesc or toggles the two help-us lines, and the
+  window's aria-describedby names #builtOnDesc;
+- points "Glyph Help" (#aboutDialogHelpLink) at the project's page,
+  https://github.com/nich1/glyph-browser#readme, as an href, in place of the
+  click handler that called openHelpLink("firefox-help"), which opened
+  app.support.baseURL + "firefox-help" (utilityOverlay.js:602-604), Mozilla's
+  support site;
+- removes "Submit Feedback" (#submit-feedback), whose click handler called
+  openFeedbackPage(), which opens app.feedback.baseURL
+  (utilityOverlay.js:533-536; https://ideas.mozilla.org/, firefox.js:1702);
+- removes "Terms of Use" (www.mozilla.org/about/legal/terms/firefox/) and
+  "Privacy Notice" (www.mozilla.org/privacy/firefox/), plain hrefs.
+
+"Licensing Information" (about:license), the update status, the version and
+the channel line are unchanged. No pref changes: app.support.baseURL and
+app.feedback.baseURL also drive Firefox's other help links and the Help
+menu, which keep them. The old strings stay in aboutDialog.ftl, unused, so
+the patch stays small.
+---
+diff --git a/browser/base/content/aboutDialog.js b/browser/base/content/aboutDialog.js
+index 9ce7aa0..af5dc94 100644
+--- a/browser/base/content/aboutDialog.js
++++ b/browser/base/content/aboutDialog.js
+@@ -12,11 +12,6 @@ var { AppConstants } = ChromeUtils.importESModule(
+   "resource://gre/modules/AppConstants.sys.mjs"
+ );
+ 
+-const lazy = {};
+-ChromeUtils.defineESModuleGetters(lazy, {
+-  Referrals: "moz-src:///browser/components/referrals/Referrals.sys.mjs",
+-});
+-
+ if (AppConstants.MOZ_UPDATER) {
+   Services.scriptloader.loadSubScript(
+     "chrome://browser/content/aboutDialog-appUpdater.js",
+@@ -75,7 +70,6 @@ function init() {
+     versionAttributes.isodate = `${year}-${month}-${day}`;
+ 
+     document.getElementById("experimental").hidden = false;
+-    document.getElementById("communityDesc").hidden = true;
+   }
+ 
+   // Use Fluent arguments for append version and the architecture of the build
+@@ -117,52 +111,6 @@ function init() {
+     }
+   }
+ 
+-  // contributeDescReferrals contains the Share Firefox link, so we
+-  // toggle which description based on the referrals config flag
+-  let referralsEnabled = Services.prefs.getBoolPref(
+-    "browser.referrals.enabled",
+-    false
+-  );
+-  document.getElementById("contributeDesc").hidden = referralsEnabled;
+-  let contributeDescReferrals = document.getElementById(
+-    "contributeDescReferrals"
+-  );
+-  contributeDescReferrals.hidden = !referralsEnabled;
+-
+-  // An element named directly by aria-describedby is still read out while it
+-  // is hidden, so the list has to name whichever blurb is shown. Rewrite
+-  // either id to the shown one so this holds whatever state we started from.
+-  let shownContributeDescId = referralsEnabled
+-    ? "contributeDescReferrals"
+-    : "contributeDesc";
+-  let describedBy = document.documentElement
+-    .getAttribute("aria-describedby")
+-    .split(" ")
+-    .map(id =>
+-      id == "contributeDesc" || id == "contributeDescReferrals"
+-        ? shownContributeDescId
+-        : id
+-    );
+-  document.documentElement.setAttribute(
+-    "aria-describedby",
+-    [...new Set(describedBy)].join(" ")
+-  );
+-
+-  if (referralsEnabled) {
+-    contributeDescReferrals.addEventListener(
+-      "click",
+-      event => {
+-        if (
+-          event.target.closest('[data-l10n-name="helpus-shareFirefoxLink"]')
+-        ) {
+-          event.preventDefault();
+-          lazy.Referrals.openReferralsTab(window, "about_dialog");
+-        }
+-      },
+-      true
+-    );
+-  }
+-
+   if (AppConstants.IS_ESR) {
+     document.getElementById("release").hidden = false;
+   }
+@@ -173,14 +121,6 @@ function init() {
+       window.close();
+     });
+   if (AppConstants.MOZ_UPDATER) {
+-    document
+-      .getElementById("aboutDialogHelpLink")
+-      .addEventListener("click", () => {
+-        openHelpLink("firefox-help");
+-      });
+-    document
+-      .getElementById("submit-feedback")
+-      .addEventListener("click", openFeedbackPage);
+     document
+       .getElementById("checkForUpdatesButton")
+       .addEventListener("command", () => {
+diff --git a/browser/base/content/aboutDialog.xhtml b/browser/base/content/aboutDialog.xhtml
+index 6effd77..a2a3e02 100644
+--- a/browser/base/content/aboutDialog.xhtml
++++ b/browser/base/content/aboutDialog.xhtml
+@@ -14,7 +14,7 @@
+         data-l10n-id="aboutDialog-title"
+ #endif
+         role="dialog"
+-        aria-describedby="version distribution distributionId communityDesc contributeDesc trademark"
++        aria-describedby="version distribution distributionId builtOnDesc trademark"
+         >
+ #ifdef XP_MACOSX
+ #include macWindow.inc.xhtml
+@@ -103,8 +103,10 @@
+                 <label id="releasenotes" is="text-link" hidden="true" data-l10n-id="releaseNotes-link"/>
+               </hbox>
+               <description class="text-blurb">
+-                <label id="aboutDialogHelpLink" is="text-link" data-l10n-id="aboutdialog-help-user"/>
+-                <label id="submit-feedback" is="text-link" data-l10n-id="aboutdialog-submit-feedback"/>
++                <!-- Glyph: help is the project's page, not Mozilla's support
++                     site (app.support.baseURL); no "Submit Feedback" link,
++                     which opened app.feedback.baseURL. -->
++                <label id="aboutDialogHelpLink" is="text-link" href="https://github.com/nich1/glyph-browser#readme" data-l10n-id="aboutdialog-help-user"/>
+               </description>
+             </vbox>
+ #endif
+@@ -119,24 +121,10 @@
+ #endif
+           <vbox id="experimental" hidden="true">
+             <description class="text-blurb" id="warningDesc" data-l10n-id="warningDesc-version"></description>
+-            <description class="text-blurb" id="communityExperimentalDesc" data-l10n-id="community-exp">
+-              <label is="text-link" href="https://www.mozilla.org/?utm_source=firefox-browser&#38;utm_medium=firefox-desktop&#38;utm_campaign=about-dialog" data-l10n-name="community-exp-mozillaLink"/>
+-              <label is="text-link" useoriginprincipal="true" href="about:credits" data-l10n-name="community-exp-creditsLink"/>
+-            </description>
+           </vbox>
+-          <description class="text-blurb" id="communityDesc" data-l10n-id="community-2">
+-            <label is="text-link" href="https://www.mozilla.org/?utm_source=firefox-browser&#38;utm_medium=firefox-desktop&#38;utm_campaign=about-dialog" data-l10n-name="community-mozillaLink"/>
+-            <label is="text-link" useoriginprincipal="true" href="about:credits" data-l10n-name="community-creditsLink"/>
+-          </description>
+-          <description class="text-blurb" id="contributeDesc" data-l10n-id="helpus">
+-            <label is="text-link" href="https://foundation.mozilla.org/?form=firefox-about" data-l10n-name="helpus-donateLink"/>
+-            <label is="text-link" href="https://www.mozilla.org/contribute/?utm_source=firefox-browser&#38;utm_medium=firefox-desktop&#38;utm_campaign=about-dialog" data-l10n-name="helpus-getInvolvedLink"/>
+-          </description>
+-          <description class="text-blurb" id="contributeDescReferrals" data-l10n-id="helpus-referrals2" hidden="true">
+-            <label is="text-link" href="https://foundation.mozilla.org/?form=firefox-about" data-l10n-name="helpus-donateLink"/>
+-            <label is="text-link" useoriginprincipal="true" href="about:referrals" data-l10n-name="helpus-shareFirefoxLink"/>
+-            <label is="text-link" href="https://www.mozilla.org/contribute/?utm_source=firefox-browser&#38;utm_medium=firefox-desktop&#38;utm_campaign=about-dialog" data-l10n-name="helpus-getInvolvedLink"/>
+-          </description>
++          <!-- Glyph: its own line in place of Mozilla's community and
++               donation text. -->
++          <description class="text-blurb" id="builtOnDesc" data-l10n-id="aboutdialog-glyph-built-on"/>
+ 
+         </vbox>
+       </vbox>
+@@ -144,8 +132,6 @@
+     <vbox id="bottomBox">
+       <hbox pack="center">
+         <label is="text-link" class="bottom-link" useoriginprincipal="true" href="about:license" data-l10n-id="bottomLinks-license"/>
+-        <label is="text-link" class="bottom-link" href="https://www.mozilla.org/about/legal/terms/firefox/" data-l10n-id="bottom-links-terms"/>
+-        <label is="text-link" class="bottom-link" href="https://www.mozilla.org/privacy/firefox/?utm_source=firefox-browser&#38;utm_medium=firefox-desktop&#38;utm_campaign=about-dialog" data-l10n-id="bottom-links-privacy"/>
+       </hbox>
+       <description id="trademark" data-l10n-id="trademarkInfo"></description>
+     </vbox>
+diff --git a/browser/locales/en-US/browser/aboutDialog.ftl b/browser/locales/en-US/browser/aboutDialog.ftl
+index 1b30273..4f36b92 100644
+--- a/browser/locales/en-US/browser/aboutDialog.ftl
++++ b/browser/locales/en-US/browser/aboutDialog.ftl
+@@ -76,6 +76,9 @@ warningDesc-version = { -brand-short-name } is experimental and may be unstable.
+ aboutdialog-help-user = { -brand-product-name } Help
+ aboutdialog-submit-feedback = Submit Feedback
+ 
++# Glyph's line in the About window, in place of community-2 and helpus.
++aboutdialog-glyph-built-on = { -brand-short-name } is a privacy-focused browser built on Mozilla Firefox.
++
+ community-exp = <label data-l10n-name="community-exp-mozillaLink">{ -vendor-short-name }</label> is a <label data-l10n-name="community-exp-creditsLink">global community</label> working together to keep the Web open, public and accessible to all.
+ 
+ community-2 = { -brand-short-name } is designed by <label data-l10n-name="community-mozillaLink">{ -vendor-short-name }</label>, a <label data-l10n-name="community-creditsLink">global community</label> working together to keep the Web open, public and accessible to all.

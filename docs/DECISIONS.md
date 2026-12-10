@@ -80,3 +80,4 @@ Decided on 2026-12-04; system add-on updates and the uninstall survey removed, a
 - **Theme:** dark by default, for the browser and for websites that offer a dark version. Users can pick another theme. Glyph's accent ends in cyan: the toolbar gradient, the selected tab's border, the Firefox View button and menu lines. The owner confirmed on 2026-12-07 that the tab strip's violet-to-orange fade is what should be cyan (done in #65); the new tab page has no such background.
 - **New tab widgets:** widgets that load from the network (weather and the like) are hidden, not just turned off: neither the widget nor its entry in Settings or the new tab's customize panel shows (chosen 2026-12-08).
 - **Bookmarks toolbar:** always shown, so starred pages are in reach on every page. Users can hide it.
+- **About window:** The About window is Glyph's own: Firefox is credited, Mozilla's community, donation, feedback, terms and privacy links are removed (chosen 2026-12-10).
