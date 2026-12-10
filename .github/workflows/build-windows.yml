@@ -34,7 +34,8 @@ on:
         default: ""
   # The release workflow builds its tag through this (docs/release.md, section
   # 1.2). A called run is not a run of this workflow, so test-windows.yml's
-  # workflow_run trigger does not follow it; the caller tests the build.
+  # workflow_run trigger does not follow it; the caller tests the build by
+  # calling test-windows.yml with the commit built (its workflow_call).
   workflow_call:
     inputs:
       channel:

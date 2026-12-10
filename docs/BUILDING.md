@@ -265,7 +265,9 @@ the gate open. The TEST private keys never leave the runner.
 can only inspect the zip. `.github/workflows/test-windows.yml` runs after each
 successful Windows build of `main`, or by hand with the run id of any Windows
 build of a branch here, a pull request's included (`gh workflow run
-test-windows.yml --ref <branch> -f run-id=<id>`; never a fork's): on a
+test-windows.yml --ref <branch> -f run-id=<id>`; never a fork's), or
+called by another workflow (`workflow_call` with `sha`, the commit built) on
+that run's own Windows build: on a
 `windows-2025` runner it unpacks `glyph-windows-x64` and runs
 `scripts/check-package.py <unpacked>/glyph --run`, whose first start also
 checks that the profile is made in `%APPDATA%\Glyph\Glyph` and nothing in
