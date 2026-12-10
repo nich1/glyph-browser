@@ -18,14 +18,25 @@ up first in {site, *} and then in {site} (nsRFPService.cpp:3029-3050).
   records the entries it wrote; each change removes those, keeps the rest
   in order and appends the entries for the list, so turning a site off
   removes only Glyph's two entries.
-- A domain must match the firstPartyDomain pattern of Firefox's schema
-  (FingerprintingWebCompatService.sys.mjs:37), with no "*": Firefox skips
-  an entry that fails it (:197-204). The module refuses such sites, and the
-  switch is hidden for them.
-- Firefox ignores the whole pref when it is not a JSON array (:172-189), and
-  a locked pref reads its default (modules/libpref/Preferences.cpp:1290).
-  While either pref is locked or the Firefox pref is not a JSON array, the
-  module writes nothing and the switch is hidden.
+- Firefox calls a schema validator on each entry
+  (FingerprintingWebCompatService.sys.mjs:196-204), but in 161 it accepts
+  every entry: SCHEMA (:21-46) reaches JsonSchema.Validator (:158) as a
+  string, in which the vendored validator
+  (third_party/js/cfworker/json-schema.js:351, :131-132) finds no keywords.
+  The schema's domain pattern (:37) would reject the thirdPartyDomain "*"
+  entry and sites whose top-level part is not 2 to 6 letters; both work only
+  because nothing is checked, and a Firefox that fixes the validator would
+  drop them (docs/shield.md, section 3.1, in Glyph's repository).
+- A site is a base domain as Services.eTLD computes it. Firefox finds no
+  override for a page whose base domain it cannot compute, such as an IP
+  address (nsRFPService.cpp:3016-3020), so the module refuses those and the
+  switch is hidden there.
+- Firefox reads privacy.baselineFingerprintingProtection.granularOverrides
+  (all.js:808) and then the pref above, and stops at the first that is not a
+  JSON array, importing nothing after it (:168-189). A locked pref reads its
+  default (modules/libpref/Preferences.cpp:1290). While either pref the
+  module writes is locked, or either of Firefox's two override prefs is not a
+  JSON array, the module writes nothing and the switch is hidden.
 - It watches both prefs, so a hand edit of either is reconciled, and
   reconciles once at browser-first-window-ready.
 
@@ -34,7 +45,7 @@ The switch, a moz-toggle, is the first row of #glyph-shield-section
 so private windows hide it and show the note instead; the handler also
 writes nothing from a private window. Its accessible name names the host,
 as Firefox's own switch's does. It is hidden where it would change nothing:
-the page has no base domain that passes the check above (an IP address);
+the page has no base domain (an IP address);
 the site is on Firefox's allow list, which lifts Fingerprinting Protection
 (nsContentUtils::ETPSaysShouldNotResistFingerprinting,
 dom/base/nsContentUtils.cpp:2775-2790); privacy.resistFingerprinting is on,
@@ -48,7 +59,7 @@ glyph.shield.* are Glyph's own prefs; the module's fallbacks are their
 defaults.
 ---
 diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/browser-trustPanel.js
-index ced53f0..e63ba05 100644
+index ced53f0..a5b3615 100644
 --- a/browser/base/content/browser-trustPanel.js
 +++ b/browser/base/content/browser-trustPanel.js
 @@ -143,6 +143,11 @@ const CLOSING_REASONS = {
@@ -125,9 +136,9 @@ index ced53f0..e63ba05 100644
 +  }
 +
 +  /**
-+   * Whether the Stricter switch can change anything for the site: Glyph can
-+   * write an override entry Firefox accepts for its domain
-+   * (GlyphShield.canSetStricter), the site is not on Firefox's allow list,
++   * Whether the Stricter switch can change anything for the site: the page
++   * has a base domain Firefox can look overrides up by, and Glyph can write
++   * them (GlyphShield.canSetStricter), the site is not on Firefox's allow list,
 +   * which lifts Fingerprinting Protection for it
 +   * (nsContentUtils::ETPSaysShouldNotResistFingerprinting), and
 +   * resistFingerprinting, which Strict mode turns on and which already uses
@@ -190,10 +201,10 @@ index e1f606e..0d95f8e 100644
                             class="subviewbutton subviewbutton-nav"
 diff --git a/browser/components/protections/GlyphShield.sys.mjs b/browser/components/protections/GlyphShield.sys.mjs
 new file mode 100644
-index 0000000..ee5bbcd
+index 0000000..d057db6
 --- /dev/null
 +++ b/browser/components/protections/GlyphShield.sys.mjs
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,268 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -219,11 +230,26 @@ index 0000000..ee5bbcd
 + * the others: for entries with the same scope the later one wins
 + * (nsRFPService.cpp:2769).
 + *
-+ * Firefox skips an entry whose domain fails its schema's pattern
-+ * (FingerprintingWebCompatService.sys.mjs:37, :197-204), so a site whose base
-+ * domain fails the same pattern here gets no entry and cannot be turned on.
-+ * Firefox ignores the whole pref when it is not a JSON array (:172-189), so a
-+ * value that is not one is left alone and no site can be turned on.
++ * Firefox calls a schema validator on each entry
++ * (FingerprintingWebCompatService.sys.mjs:196-204), but in 161 it accepts
++ * every entry: SCHEMA (:21-46) is passed to JsonSchema.Validator (:158) as a
++ * string, not an object, and the vendored validator
++ * (third_party/js/cfworker/json-schema.js:351, :131-132) finds no keywords
++ * in a string. The schema's domain pattern (:37) would reject the
++ * thirdPartyDomain "*" entry, and sites whose top-level part is not 2 to 6
++ * letters; both work only because nothing is checked. A Firefox that fixes
++ * the validator would drop them (docs/shield.md, section 3.1, in Glyph's
++ * repository).
++ *
++ * A site is a base domain as Firefox's lookup computes it: Services.eTLD
++ * gives it back unchanged. Firefox finds no override for a page whose base
++ * domain it cannot compute, an IP address for one (nsRFPService.cpp:
++ * 3016-3020), so such sites get no entry and cannot be turned on.
++ *
++ * Firefox reads the baseline pref and then this one, and stops at the first
++ * that is not a JSON array, importing none of the entries after it
++ * (FingerprintingWebCompatService.sys.mjs:168-189). While either is not one,
++ * the module writes nothing and no site can be turned on.
 + *
 + * glyph.shield.* are Glyph's own prefs; the module's fallbacks are their
 + * defaults.
@@ -235,10 +261,9 @@ index 0000000..ee5bbcd
 +
 +const OBSERVED_PREFS = [PREF_SITES, PREF_OVERRIDES];
 +
-+// The firstPartyDomain pattern of FingerprintingWebCompatService's schema
-+// (toolkit/components/resistfingerprinting/FingerprintingWebCompatService.sys.mjs:37).
-+const DOMAIN_PATTERN =
-+  /^(\*|(?!-)[A-Za-z0-9-]{1,63}(?<!-)\.)+[A-Za-z]{2,6}$/;
++// Read by Firefox before PREF_OVERRIDES (modules/libpref/init/all.js:808).
++const PREF_BASELINE_OVERRIDES =
++  "privacy.baselineFingerprintingProtection.granularOverrides";
 +
 +const OVERRIDES = "+AllTargets";
 +
@@ -270,18 +295,24 @@ index 0000000..ee5bbcd
 +  _reconciling: false,
 +
 +  /**
-+   * Whether a base domain can have Firefox's override entries: it matches the
-+   * pattern Firefox validates them with, and is not a wildcard.
++   * Whether Firefox can look a page up by this domain: lowercased, it is a
++   * base domain in the form Services.eTLD gives (ASCII), not a wildcard.
++   * Services.eTLD throws for an IP address and for a host with no base
++   * domain.
 +   *
 +   * @param {string} domain
 +   * @returns {boolean}
 +   */
 +  isValidSite(domain) {
-+    return (
-+      typeof domain == "string" &&
-+      !domain.includes("*") &&
-+      DOMAIN_PATTERN.test(domain)
-+    );
++    if (typeof domain != "string" || !domain || domain.includes("*")) {
++      return false;
++    }
++    try {
++      let site = domain.toLowerCase();
++      return Services.eTLD.getBaseDomainFromHost(site) === site;
++    } catch (e) {
++      return false;
++    }
 +  },
 +
 +  /**
@@ -302,9 +333,10 @@ index 0000000..ee5bbcd
 +  },
 +
 +  /**
-+   * Whether the module can change and apply the list: neither pref is locked
-+   * (libpref reads a locked pref's default, modules/libpref/Preferences.cpp:1290)
-+   * and the Firefox pref is a JSON array.
++   * Whether the module can change and apply the list: neither pref it writes
++   * is locked (libpref reads a locked pref's default,
++   * modules/libpref/Preferences.cpp:1290), and both of Firefox's override
++   * prefs are JSON arrays (see the comment at the top).
 +   *
 +   * @type {boolean}
 +   */
@@ -312,6 +344,7 @@ index 0000000..ee5bbcd
 +    return (
 +      !Services.prefs.prefIsLocked(PREF_SITES) &&
 +      !Services.prefs.prefIsLocked(PREF_OVERRIDES) &&
++      readArray(PREF_BASELINE_OVERRIDES) !== null &&
 +      readArray(PREF_OVERRIDES) !== null
 +    );
 +  },
