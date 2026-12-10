@@ -45,6 +45,16 @@ startup.homepage_welcome_url is empty).
 
 With --out, a screenshot of each first-run screen is saved there.
 
+A script run in the page returns null when the page's document goes away
+while it runs: Marionette's executeScript is not retried after its window
+actor is destroyed, and answers null instead
+(remote/marionette/actors/MarionetteCommandsParent.sys.mjs:414-418 and
+:473-485 in Firefox 161.0.1). The welcome page's last screen navigates the
+tab to about:home, so a read of the page then can meet a document being
+replaced. Waiting for the page to leave treats that as "not left yet" and
+reads again; anywhere else a missing value fails "the check ran to the end"
+with what was being read, not a TypeError.
+
 Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
 start.
 """
@@ -269,6 +279,7 @@ function state() {
   return {
     id: screenId(),
     url: location.href,
+    ready: document.readyState,
     title: text("mainContentHeader"),
     subtitle: note?.textContent.trim() || "",
     label: label?.textContent.trim() || "",
@@ -337,6 +348,10 @@ return (document.documentElement.dataset.glyphScreens || "").split(" ").filter(B
 KEY = {"tab": "", "enter": "", "down": "", "space": " "}
 
 
+class NoValue(RuntimeError):
+    """A script gave back nothing where a value was expected."""
+
+
 class Check:
     def __init__(self, browser, results):
         self.b = browser
@@ -350,11 +365,33 @@ class Check:
     def chrome(self, script, args=None):
         return self.b.script("chrome", script, args)
 
-    def page(self, script, args=None):
-        return self.b.script("content", _async(script), args)
+    def chrome_value(self, what, script, args=None):
+        """A chrome script that must return a value: NoValue if it does not."""
+        value = self.chrome(script, args)
+        if value is None:
+            raise NoValue(f"reading {what} in the browser returned nothing")
+        return value
+
+    def content(self, what, script, args=None):
+        """A script in the page that must return a value. Marionette returns
+        null when the page's document goes away while the script runs: that
+        is NoValue, naming what was read, rather than a None to subscript."""
+        value = self.b.script("content", script, args)
+        if value is None:
+            tabs = self.chrome_value("the tabs", TABS)
+            raise NoValue(f"reading {what} from the page returned nothing: its document went away "
+                          f"while the script ran (tabs now {tabs})")
+        return value
+
+    def page(self, what, script, args=None):
+        return self.content(what, _async(script), args)
 
     def prefs(self, names=OUTPUTS + [USE]):
-        return self.chrome(READ_PREFS, [names])
+        p = self.chrome_value("prefs", READ_PREFS, [names])
+        missing = [n for n in names if n not in p]
+        if missing:
+            raise NoValue(f"reading prefs returned none for {missing}")
+        return p
 
     def keys(self, *names):
         actions = []
@@ -367,22 +404,33 @@ class Check:
 def open_welcome(c):
     c.b.send("Marionette:SetContext", {"value": "content"})
     c.b.send("WebDriver:Navigate", {"url": "about:welcome"})
-    return c.page(PAGE_WATCH)
+    return c.page("the first screen", PAGE_WATCH)
+
+
+def left(state):
+    # Another document, loaded: not the welcome page, and not the empty
+    # document a tab can hold for a moment while the next one loads.
+    return (not state["url"].startswith("about:welcome") and state["url"] != "about:blank"
+            and state["ready"] == "complete")
 
 
 def wait(c, screen):
     if screen != "LEFT":
-        state = c.page(PAGE_WAIT, [screen])
+        state = c.page(f"the page while waiting for {screen}", PAGE_WAIT, [screen])
         # The page's record goes with it when it navigates away.
-        c.screens = c.b.script("content", PAGE_SCREENS)
+        c.screens = c.content("the screens the page rendered", PAGE_SCREENS)
         return state
-    # The page navigates away: poll until the tab shows another document.
+    # The page navigates away: poll until the tab shows another document,
+    # loaded. A read that meets the welcome page's document being replaced
+    # returns null (NoValue): the page has not left yet, so read again.
     deadline = time.time() + 30
     while True:
         try:
-            state = c.page(PAGE_STATE)
-            if not state["url"].startswith("about:welcome") or time.time() > deadline:
+            state = c.page("the page while waiting for it to leave about:welcome", PAGE_STATE)
+            if left(state):
                 return state
+            if time.time() > deadline:
+                return state  # the caller's "reaches LEFT" check reports where it stayed
         except RuntimeError:
             if time.time() > deadline:
                 raise
@@ -421,24 +469,25 @@ def flow(c, name, steps, net_log):
     try:
         for action, arg in steps:
             if action == "click":
-                c.check(f"{name}: {arg} is on the page", c.page(PAGE_CLICK, [arg]))
+                c.check(f"{name}: {arg} is on the page", c.page(f"{arg} to click", PAGE_CLICK, [arg]))
             elif action in ("primary", "secondary"):
-                c.check(f"{name}: the {action} button is on the page", c.page(PAGE_CLICK, [action]))
+                c.check(f"{name}: the {action} button is on the page",
+                        c.page(f"the {action} button to click", PAGE_CLICK, [action]))
             elif action == "keys":
                 c.keys(*arg)
                 time.sleep(0.3)
             elif action == "wait":
                 state = wait(c, arg)
-                if not c.check(f"{name}: reaches {arg}", state["id"] == arg or (arg == "LEFT" and not state["url"].startswith("about:welcome")),
+                if not c.check(f"{name}: reaches {arg}", state["id"] == arg or (arg == "LEFT" and left(state)),
                                f"at {state['id']} {state['url']}"):
                     break
             elif action == "check":
                 arg(state)
             elif action == "state":
-                state = c.page(PAGE_STATE)
+                state = c.page("the page's state", PAGE_STATE)
     finally:
         screens = c.screens
-        log = c.chrome(NET_STOP)
+        log = c.chrome_value("the network log", NET_STOP)
     net_log.append((name, log))
     page_requests = [r for r in log if r["page"].startswith("about:welcome")
                      or any(w.startswith("about:welcome") for w in r["who"])]
@@ -450,17 +499,17 @@ def flow(c, name, steps, net_log):
 def run_checks(c, built_in, out):
     # 1. A new profile shows Glyph's screens.
     deadline = time.time() + 60
-    start = c.chrome(STARTUP_STATE)
+    start = c.chrome_value("the startup state", STARTUP_STATE)
     while built_in and not any(t.startswith("about:welcome") for t in start["tabs"]) and time.time() < deadline:
         time.sleep(0.5)
-        start = c.chrome(STARTUP_STATE)
+        start = c.chrome_value("the startup state", STARTUP_STATE)
     if built_in:
         on_welcome = any(t.startswith("about:welcome") for t in start["tabs"])
         if not c.check("a new profile's first tab is about:welcome", on_welcome,
                        f"tabs {start['tabs']}, startup.homepage_welcome_url {start['welcomeUrl']!r}"):
             return
         c.b.send("Marionette:SetContext", {"value": "content"})
-        first = c.page(PAGE_WATCH)
+        first = c.page("the first screen", PAGE_WATCH)
         c.check("about:welcome shows Glyph's first screen, not Firefox's",
                 first["id"] == "GLYPH_FIRSTRUN_USE", first["id"])
     c.check("browser.aboutwelcome.screens holds Glyph's screens",
@@ -642,7 +691,7 @@ def run_checks(c, built_in, out):
         c.check("skipped: no use answer is stored", not c.prefs([USE])[USE]["user"])
 
     def custom_opened(s):
-        tabs = c.chrome(TABS)
+        tabs = c.chrome_value("the tabs", TABS)
         # openPreferences("privacy-doh") opens the privacy pane, which
         # resolves the legacy name to its DNS over HTTPS subcategory
         # (browser/components/preferences/preferences.js:780-786).
