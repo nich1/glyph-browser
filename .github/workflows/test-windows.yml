@@ -219,6 +219,26 @@ jobs:
             : > "$RUNNER_TEMP/glyph.cfg"
           fi
 
+      # The runtime checks and the smoke test are the build's own: tests/ as
+      # of the build's commit, not of main's head, which this workflow_run
+      # checks out. Runs queue in the test-windows group, so a build's run can
+      # start after a later commit merged: the run of build 48461133603
+      # (adc0fb2) started after #98 merged and ran #98's shield check on a
+      # build without patches/ui/090-shield-section.patch. A check the build's
+      # commit does not have is skipped with a notice.
+      - name: Tests the build was made with
+        env:
+          SHA: ${{ steps.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
+            git fetch --quiet --no-tags origin "$SHA"
+          fi
+          git cat-file -e "$SHA^{commit}"
+          rm -rf tests
+          git checkout "$SHA" -- tests
+          echo "tests/ as of $SHA, the build's commit (main's head is $(git rev-parse HEAD))."
+
       # The first start of the job: check-package.py checks the profile
       # folder before anything else has started Glyph on this runner.
       - name: Check the build at runtime
@@ -231,14 +251,18 @@ jobs:
       - name: Strict mode runtime check
         env:
           EXE: ${{ steps.unpack.outputs.exe }}
-        run: python tests/runtime/strict_check.py --browser "$EXE"
+        run: |
+          if [ ! -f tests/runtime/strict_check.py ]; then echo "::notice::The build's commit has no tests/runtime/strict_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/strict_check.py --browser "$EXE"
 
       # The first-run choices module applies and clears the screens' input
       # prefs in the zip's build (tests/runtime/firstrun.md).
       - name: First-run choices runtime check
         env:
           EXE: ${{ steps.unpack.outputs.exe }}
-        run: python tests/runtime/firstrun_check.py --browser "$EXE"
+        run: |
+          if [ ! -f tests/runtime/firstrun_check.py ]; then echo "::notice::The build's commit has no tests/runtime/firstrun_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/firstrun_check.py --browser "$EXE"
 
       # Glyph's first-run screens in about:welcome on a new profile, each
       # answer clicked or typed through and the prefs read back
@@ -246,7 +270,9 @@ jobs:
       - name: First-run screens runtime check
         env:
           EXE: ${{ steps.unpack.outputs.exe }}
-        run: python tests/runtime/firstrun_screens_check.py --browser "$EXE" --out firstrun-screens-windows
+        run: |
+          if [ ! -f tests/runtime/firstrun_screens_check.py ]; then echo "::notice::The build's commit has no tests/runtime/firstrun_screens_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/firstrun_screens_check.py --browser "$EXE" --out firstrun-screens-windows
 
       - name: Upload first-run screens screenshots
         if: always() && steps.unpack.outcome == 'success'
@@ -263,7 +289,9 @@ jobs:
       - name: Strict mode in Settings
         env:
           EXE: ${{ steps.unpack.outputs.exe }}
-        run: python tests/runtime/strict_settings_check.py --browser "$EXE" --out strict-settings-windows
+        run: |
+          if [ ! -f tests/runtime/strict_settings_check.py ]; then echo "::notice::The build's commit has no tests/runtime/strict_settings_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/strict_settings_check.py --browser "$EXE" --out strict-settings-windows
 
       - name: Upload Strict mode Settings screenshot
         if: always() && steps.unpack.outcome == 'success'
@@ -281,7 +309,9 @@ jobs:
       - name: Shield in the trust panel
         env:
           EXE: ${{ steps.unpack.outputs.exe }}
-        run: python tests/runtime/shield_check.py --browser "$EXE" --out shield-windows
+        run: |
+          if [ ! -f tests/runtime/shield_check.py ]; then echo "::notice::The build's commit has no tests/runtime/shield_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/shield_check.py --browser "$EXE" --out shield-windows
 
       - name: Upload shield screenshot
         if: always() && steps.unpack.outcome == 'success'
@@ -384,7 +414,9 @@ jobs:
       - name: Colour scheme under resistFingerprinting
         env:
           EXE: ${{ steps.unpack.outputs.exe }}
-        run: python tests/runtime/colour_scheme_check.py --browser "$EXE"
+        run: |
+          if [ ! -f tests/runtime/colour_scheme_check.py ]; then echo "::notice::The build's commit has no tests/runtime/colour_scheme_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/colour_scheme_check.py --browser "$EXE"
 
       # The accent ends in cyan, not orange, in the browser window
       # (patches/ui/050-toolbar-gradient-cyan.patch, 060-accent-cyan.patch),
@@ -392,7 +424,9 @@ jobs:
       - name: Accent colours
         env:
           EXE: ${{ steps.unpack.outputs.exe }}
-        run: python tests/runtime/accent_check.py --browser "$EXE" --out accent-windows
+        run: |
+          if [ ! -f tests/runtime/accent_check.py ]; then echo "::notice::The build's commit has no tests/runtime/accent_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/accent_check.py --browser "$EXE" --out accent-windows
 
       # The new tab and home pages reach no feed on the network, and a fresh
       # profile no push server, plugin download or region lookup at startup
@@ -400,7 +434,9 @@ jobs:
       - name: New tab and startup network
         env:
           EXE: ${{ steps.unpack.outputs.exe }}
-        run: python tests/runtime/newtab_network_check.py --browser "$EXE"
+        run: |
+          if [ ! -f tests/runtime/newtab_network_check.py ]; then echo "::notice::The build's commit has no tests/runtime/newtab_network_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/newtab_network_check.py --browser "$EXE"
 
       - name: Upload accent screenshot
         if: always() && steps.unpack.outcome == 'success'
