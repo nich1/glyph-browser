@@ -479,6 +479,12 @@ jobs:
       - name: Colour scheme under resistFingerprinting
         run: python3 tests/runtime/colour_scheme_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
+      # Canvas readback gets small per-site noise, with its two exits
+      # (patches/fingerprinting/canvas-randomize-readback.patch), read in a
+      # local page.
+      - name: Canvas readback noise
+        run: python3 tests/runtime/canvas_noise_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
       # The accent ends in cyan, not orange, in the browser window
       # (patches/ui/050-toolbar-gradient-cyan.patch, 060-accent-cyan.patch),
       # read from computed styles; a screenshot is kept as evidence.

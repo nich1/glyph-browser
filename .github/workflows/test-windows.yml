@@ -418,6 +418,16 @@ jobs:
           if [ ! -f tests/runtime/colour_scheme_check.py ]; then echo "::notice::The build's commit has no tests/runtime/colour_scheme_check.py; nothing to check."; exit 0; fi
           python tests/runtime/colour_scheme_check.py --browser "$EXE"
 
+      # Canvas readback gets small per-site noise, with its two exits
+      # (patches/fingerprinting/canvas-randomize-readback.patch), read in a
+      # local page.
+      - name: Canvas readback noise
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: |
+          if [ ! -f tests/runtime/canvas_noise_check.py ]; then echo "::notice::The build's commit has no tests/runtime/canvas_noise_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/canvas_noise_check.py --browser "$EXE"
+
       # The accent ends in cyan, not orange, in the browser window
       # (patches/ui/050-toolbar-gradient-cyan.patch, 060-accent-cyan.patch),
       # read from computed styles; a screenshot is kept as evidence.
