@@ -322,6 +322,24 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+      # The About window is Glyph's own: no Mozilla community, donation,
+      # feedback, terms or privacy text or links; Glyph Help, Licensing
+      # Information and the update status area are there
+      # (patches/ui/130-about-dialog-glyph.patch); a screenshot is kept.
+      - name: About window
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: python tests/runtime/about_dialog_check.py --browser "$EXE" --out about-dialog-windows
+
+      - name: Upload About window screenshot
+        if: always() && steps.unpack.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: about-dialog-windows
+          path: about-dialog-windows/
+          retention-days: 14
+          if-no-files-found: warn
+
       # The full installer, silent (/S). It installs for the current user, into
       # %LOCALAPPDATA%\Programs\Glyph, even for an administrator (the runner's
       # account): InstallDir is $LOCALAPPDATA\Programs\${BrandFullName}
