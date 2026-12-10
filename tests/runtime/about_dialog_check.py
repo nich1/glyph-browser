@@ -23,8 +23,8 @@ browser/base/content/aboutDialog.xhtml, with the updater, as Glyph builds):
 - no link in the window points to a mozilla.org site;
 - "Glyph Help" is shown and points to the project's GitHub page (Firefox's
   has no href: a click handler opens app.support.baseURL);
-- Glyph's line, "Glyph is a privacy-focused browser built on Mozilla
-  Firefox.", is shown.
+- Glyph's line, "Glyph is an easy-to-use, privacy-focused browser made by
+  Nich, based on Firefox.", is shown.
 
 Checks that hold on both, so the patch keeps them working:
 
@@ -54,7 +54,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 
 HELP_URL = "https://github.com/nich1/glyph-browser#readme"
-BUILT_ON = "Glyph is a privacy-focused browser built on Mozilla Firefox."
+BUILT_ON = "Glyph is an easy-to-use, privacy-focused browser made by Nich, based on Firefox."
 
 
 def _load_run():
@@ -159,7 +159,7 @@ check("\"Glyph Help\" is shown and points to the project's GitHub page",
       help.getAttribute("href") == HELP_URL,
       help ? linkInfo(help) : "no #aboutDialogHelpLink");
 const builtOn = doc.getElementById("builtOnDesc");
-check("Glyph's built-on-Firefox line is shown",
+check("Glyph's line, made by Nich, based on Firefox, is shown",
       shown(builtOn) && builtOn.textContent.trim() == BUILT_ON,
       builtOn ? builtOn.textContent.trim() : "no #builtOnDesc");
 

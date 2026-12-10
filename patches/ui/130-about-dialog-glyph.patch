@@ -10,8 +10,9 @@ strings browser/locales/en-US/browser/aboutDialog.ftl. This patch:
   (#contributeDesc, string helpus, links to foundation.mozilla.org and
   www.mozilla.org/contribute; #contributeDescReferrals, string
   helpus-referrals2, its variant when browser.referrals.enabled is true, which
-  also opened about:referrals) with one line, #builtOnDesc: "Glyph is a
-  privacy-focused browser built on Mozilla Firefox." The nightly-only
+  also opened about:referrals) with one line, #builtOnDesc, the owner's
+  wording (2026-12-10): "Glyph is an easy-to-use, privacy-focused browser
+  made by Nich, based on Firefox." The nightly-only
   community line (#communityExperimentalDesc, string community-exp, shown
   when the version ends in a<n>) goes too; its warning stays. aboutDialog.js
   no longer hides #communityDesc or toggles the two help-us lines, and the
@@ -197,7 +198,7 @@ index 1b30273..4f36b92 100644
  aboutdialog-submit-feedback = Submit Feedback
  
 +# Glyph's line in the About window, in place of community-2 and helpus.
-+aboutdialog-glyph-built-on = { -brand-short-name } is a privacy-focused browser built on Mozilla Firefox.
++aboutdialog-glyph-built-on = { -brand-short-name } is an easy-to-use, privacy-focused browser made by Nich, based on Firefox.
 +
  community-exp = <label data-l10n-name="community-exp-mozillaLink">{ -vendor-short-name }</label> is a <label data-l10n-name="community-exp-creditsLink">global community</label> working together to keep the Web open, public and accessible to all.
  
