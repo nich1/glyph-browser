@@ -246,14 +246,43 @@ over from a more general one (`GetOverriddenFingerprintingSettingsForURI`,
   as one third-party domain under the site, still apply. Replacing a fix is
   the intent ("stricter"), and the shield's description says that the site
   may break.
-- **Not every site can have an entry.** The schema accepts only domains whose
-  top-level part is 2 to 6 letters
-  (`FingerprintingWebCompatService.sys.mjs:37`), and an entry that fails it
-  is skipped with only a debug log (`:199-203`). Sites under longer or
-  non-Latin top-level domains (for example `.museum`, `.xn--…`) would get no
-  protection while the switch shows on. The module checks each domain
-  against the same pattern before writing, and the shield hides the switch
-  for sites that fail it.
+- **Firefox 161 accepts every entry; a later Firefox may not.** Firefox
+  calls a schema validator on each entry and skips one that fails, with
+  only a debug log (`FingerprintingWebCompatService.sys.mjs:196-204`). But in
+  161 nothing fails: `SCHEMA` (`:21-46`) is a string, passed as is to
+  `JsonSchema.Validator` (`:158`), and the vendored validator reads keywords
+  only from a schema object (`third_party/js/cfworker/json-schema.js:351`;
+  `dereference` skips anything else, `:131-132`), so it finds none. Running
+  that file on Firefox's own `SCHEMA` string accepts any entry, even one with
+  no fields; given the same schema as an object, it rejects an entry whose
+  domain fails the pattern (`:37`). The pattern allows only domains whose
+  top-level part is 2 to 6 letters, with no `*` as a third-party domain. So
+  two things Glyph relies on work only because the validator checks
+  nothing: the `"thirdPartyDomain": "*"` entry, which covers the site's
+  third-party frames, and entries for sites under longer or non-Latin
+  top-level domains (`.digital`, `.software`, `.xn--…`). **Upgrade risk:** if
+  Mozilla fixes the validator, Firefox drops those entries without a word,
+  and the switch shows on while giving less, or nothing. The runtime check
+  (`tests/runtime/shield_check.py`) tests a third-party frame and a site
+  under `.example`, so it fails on such a Firefox. The response then would
+  be a new design for those scopes, not a quiet change.
+- **Sites with no base domain get no switch.** Firefox looks a page's
+  overrides up by its base domain and finds none when it cannot compute one,
+  for an IP address for example (`GetBaseDomain`,
+  `nsRFPService.cpp:3016-3020`). The module accepts only a domain that
+  `Services.eTLD` gives back as its own base domain, and the shield hides the
+  switch on pages without one.
+- **The switch is hidden while Glyph cannot apply it.** A locked pref reads
+  its default (`modules/libpref/Preferences.cpp:1290`), so while
+  `glyph.shield.stricterSites` or `granularOverrides` is locked, what the
+  module writes would not take effect. Firefox reads
+  `privacy.baselineFingerprintingProtection.granularOverrides`
+  (`all.js:808`) and then `granularOverrides`, and stops at the first that
+  is not a JSON array, importing nothing after it
+  (`FingerprintingWebCompatService.sys.mjs:168-189`), so while either holds
+  something else, Glyph's entries would be ignored. In each case the module
+  writes nothing and the shield hides the switch, rather than show it on
+  with no effect.
 - It has no effect while the site is on Firefox's allow list (FPP is lifted,
   section 1.2), nor under Strict mode (resistFingerprinting already covers
   every target, `nsRFPService.cpp:351-353`). The shield hides it in both
@@ -517,7 +546,7 @@ own. Patches go in `patches/ui/` with the next free numbers; PR 2's is
 |---|---|---|
 | 1. `feat: hide Report broken site` (decision 4 (a)) | `"DisableFeedbackCommands": true`; the description lists each Firefox reader of `feedbackCommands` found at the pinned version and what it hides; a `docs/DEFAULTS.md` row. Done: `docs/DEFAULTS.md`, [Report broken site](DEFAULTS.md#report-broken-site-hidden); checked in the built browser by `scripts/checks/10-settings.py` | `settings/policies.json`, `docs/DEFAULTS.md` |
 | 2. `feat: shield section and uBlock Origin row` | The `#glyph-shield-section` box after the switch section; the uBlock Origin row calling `triggerAction` through `gUnifiedExtensions.browserActionFor`; hidden when uBlock Origin is disabled or missing; the new FTL file; the private-window rule (decision 5) | Done: `patches/ui/090-shield-section.patch`: `browser/components/controlcenter/content/trustPanel.inc.xhtml`, `browser/base/content/browser-trustPanel.js`, `browser/base/content/browser.xhtml` (FTL link), new `browser/locales/en-US/browser/glyph/shield.ftl`; `tests/runtime/shield_check.py` |
-| 3. `feat: per-site stricter fingerprinting protection` (decision 1) | `GlyphShield.sys.mjs`: keeps `glyph.shield.stricterSites`, merges it into `privacy.fingerprintingProtection.granularOverrides` as two entries per site (first party, and `thirdPartyDomain` `*`) without touching the user's own entries; checks each domain against the schema's pattern and hides the switch for sites that fail it; the Stricter switch, shown in Standard and normal windows only; icon state | New patch: new `browser/components/protections/GlyphShield.sys.mjs`, `browser/components/protections/moz.build`, `browser/components/BrowserComponents.manifest`, plus `trustPanel.inc.xhtml` and `browser-trustPanel.js`, `shield.ftl`, and the trust icon's styles (`browser/themes/shared/identity-block/identity-block.css`) |
+| 3. `feat: per-site stricter fingerprinting protection` (decision 1) | `GlyphShield.sys.mjs`: keeps `glyph.shield.stricterSites`, merges it into `privacy.fingerprintingProtection.granularOverrides` as two entries per site (first party, and `thirdPartyDomain` `*`) without touching the user's own entries; hides the switch for pages without a base domain and while it cannot apply (section 3.1); the Stricter switch, shown in Standard and normal windows only; icon state. Done, except the icon state: `patches/ui/100-shield-stricter.patch`, checked by `tests/runtime/shield_check.py` | New patch: new `browser/components/protections/GlyphShield.sys.mjs`, `browser/components/protections/moz.build`, `browser/components/BrowserComponents.manifest`, plus `trustPanel.inc.xhtml` and `browser-trustPanel.js`, `shield.ftl`, and the trust icon's styles (`browser/themes/shared/identity-block/identity-block.css`) |
 | 4. `feat: Strict mode in the shield` | The Strict line with its Settings link, the "Resist fingerprinting on this site" switch writing `glyph.strict.exemptedDomains`, the icon attribute. This is PR 5 of `docs/strict-switch.md`, built on this layout | `trustPanel.inc.xhtml`, `browser-trustPanel.js` and `shield.ftl`, in their own patch |
 | 5. `test: shield runtime checks` | Extends `tests/runtime/shield_check.py` (PR 2), which already checks the section, the uBlock Origin row's accessible name with the host, uBlock Origin disabled and the private-window rule: each switch writes the expected permission or pref and clears it again; nothing is written from a private window; the switches' accessible names include the host; stock Firefox 161.0.1 fails it (no Glyph section) | `tests/runtime/shield.md`, `tests/runtime/shield_check.py` |
 

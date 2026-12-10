@@ -1,0 +1,506 @@
+Add the shield's "Stricter fingerprinting protection" switch and GlyphShield,
+the module behind it (docs/shield.md, section 3.1 and decision 1).
+
+GlyphShield.sys.mjs keeps Glyph's list of sites, glyph.shield.stricterSites
+(base domains, comma-separated), and merges it into Firefox's
+privacy.fingerprintingProtection.granularOverrides (modules/libpref/init/
+all.js:800, default ""), as two entries per site:
+{"firstPartyDomain": site, "overrides": "+AllTargets"} and the same with
+"thirdPartyDomain": "*". +AllTargets adds every target
+(toolkit/components/resistfingerprinting/RFPTargets.inc:129-139). Firefox
+re-reads the pref when it changes
+(FingerprintingWebCompatService.sys.mjs:270-293), applies each entry's
+overrides to the default target set and keys it by its scope, the later
+entry winning (nsRFPService.cpp:2764-2769), and looks the page's base domain
+up first in {site, *} and then in {site} (nsRFPService.cpp:3029-3050).
+
+- Entries the module did not write stay. glyph.shield.stricterWritten
+  records the entries it wrote; each change removes those, keeps the rest
+  in order and appends the entries for the list, so turning a site off
+  removes only Glyph's two entries.
+- Firefox calls a schema validator on each entry
+  (FingerprintingWebCompatService.sys.mjs:196-204), but in 161 it accepts
+  every entry: SCHEMA (:21-46) reaches JsonSchema.Validator (:158) as a
+  string, in which the vendored validator
+  (third_party/js/cfworker/json-schema.js:351, :131-132) finds no keywords.
+  The schema's domain pattern (:37) would reject the thirdPartyDomain "*"
+  entry and sites whose top-level part is not 2 to 6 letters; both work only
+  because nothing is checked, and a Firefox that fixes the validator would
+  drop them (docs/shield.md, section 3.1, in Glyph's repository).
+- A site is a base domain as Services.eTLD computes it. Firefox finds no
+  override for a page whose base domain it cannot compute, such as an IP
+  address (nsRFPService.cpp:3016-3020), so the module refuses those and the
+  switch is hidden there.
+- Firefox reads privacy.baselineFingerprintingProtection.granularOverrides
+  (all.js:808) and then the pref above, and stops at the first that is not a
+  JSON array, importing nothing after it (:168-189). A locked pref reads its
+  default (modules/libpref/Preferences.cpp:1290). While either pref the
+  module writes is locked, or either of Firefox's two override prefs is not a
+  JSON array, the module writes nothing and the switch is hidden.
+- It watches both prefs, so a hand edit of either is reconciled, and
+  reconciles once at browser-first-window-ready.
+
+The switch, a moz-toggle, is the first row of #glyph-shield-section
+(patches/ui/090-shield-section.patch), with the class glyph-shield-per-site,
+so private windows hide it and show the note instead; the handler also
+writes nothing from a private window. Its accessible name names the host,
+as Firefox's own switch's does. It is hidden where it would change nothing:
+the page has no base domain (an IP address);
+the site is on Firefox's allow list, which lifts Fingerprinting Protection
+(nsContentUtils::ETPSaysShouldNotResistFingerprinting,
+dom/base/nsContentUtils.cpp:2775-2790); privacy.resistFingerprinting is on,
+as under Strict mode, which already uses every target
+(nsRFPService::IsRFPEnabledFor, nsRFPService.cpp:335-358). The site key is
+Services.eTLD.getBaseDomain of the page, the lookup Firefox makes
+(nsRFPService.cpp:3017). Switching closes the panel and reloads the tab, as
+Firefox's switch does (browser-trustPanel.js, #toggleTrackingProtection).
+
+glyph.shield.* are Glyph's own prefs; the module's fallbacks are their
+defaults.
+---
+diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/browser-trustPanel.js
+index ced53f0..a5b3615 100644
+--- a/browser/base/content/browser-trustPanel.js
++++ b/browser/base/content/browser-trustPanel.js
+@@ -143,6 +143,11 @@ const CLOSING_REASONS = {
+ // Glyph: the bundled uBlock Origin, whose popup the shield section opens.
+ const GLYPH_UBLOCK_ID = "uBlock0@raymondhill.net";
+ 
++ChromeUtils.defineESModuleGetters(this, {
++  GlyphShield:
++    "moz-src:///browser/components/protections/GlyphShield.sys.mjs",
++});
++
+ // Indexed by the HTTPS-Only menulist values, see #getHttpsOnlyPermission.
+ const HTTPS_ONLY_SETTINGS = ["on", "off", "off-temporarily"];
+ 
+@@ -397,6 +402,9 @@ class TrustPanel {
+       document
+         .getElementById("glyph-shield-ublock")
+         .addEventListener("command", () => this.#openGlyphUBlock());
++      document
++        .getElementById("glyph-shield-stricter")
++        .addEventListener("toggle", () => this.#toggleGlyphStricter());
+       document
+         .getElementById("identity-popup-remove-cert-exception")
+         .addEventListener("click", () => this.#removeCertException());
+@@ -897,7 +905,8 @@ class TrustPanel {
+   }
+ 
+   /**
+-   * Glyph's shield section: a row that opens uBlock Origin's own popup, shown
++   * Glyph's shield section: the "Stricter fingerprinting protection" switch
++   * where it can apply, a row that opens uBlock Origin's own popup, shown
+    * while uBlock Origin is running and allowed in this window, and in private
+    * windows a note that per-site fingerprinting settings are not saved from
+    * them. Shown only on pages Firefox's allow list can handle, as the tracking
+@@ -907,6 +916,13 @@ class TrustPanel {
+     const section = document.getElementById("glyph-shield-section");
+     const isPrivate = PrivateBrowsingUtils.isWindowPrivate(window);
+     const hasUBlock = !!this.#glyphUBlockAction();
++    const site = this.#glyphSite;
++    const stricterOffered = this.#glyphStricterOffered(site);
++    const stricter = document.getElementById("glyph-shield-stricter");
++    stricter.pressed = GlyphShield.isStricter(site);
++    document.l10n.setAttributes(stricter, "glyph-shield-stricter-toggle", {
++      host: this.#displayHost,
++    });
+     const row = document.getElementById("glyph-shield-ublock");
+     document.l10n.setAttributes(row, "glyph-shield-ublock", {
+       host: this.#displayHost,
+@@ -918,10 +934,63 @@ class TrustPanel {
+     for (const el of section.querySelectorAll(".glyph-shield-per-site")) {
+       el.hidden = isPrivate;
+     }
++    if (!stricterOffered) {
++      document.getElementById("glyph-shield-stricter-box").hidden = true;
++    }
+     document.getElementById("glyph-shield-private-note").hidden = !isPrivate;
+     section.hidden =
+       !ContentBlockingAllowList.canHandle(window.gBrowser.selectedBrowser) ||
+-      (!hasUBlock && !isPrivate);
++      (!hasUBlock && !isPrivate && !stricterOffered);
++  }
++
++  /**
++   * The page's base domain, the key Firefox looks fingerprinting overrides up
++   * by (nsRFPService::GetOverriddenFingerprintingSettingsForURI), or null
++   * when it has none (an IP address, a page without a host).
++   */
++  get #glyphSite() {
++    try {
++      return Services.eTLD.getBaseDomain(this.#uri);
++    } catch (e) {
++      return null;
++    }
++  }
++
++  /**
++   * Whether the Stricter switch can change anything for the site: the page
++   * has a base domain Firefox can look overrides up by, and Glyph can write
++   * them (GlyphShield.canSetStricter), the site is not on Firefox's allow list,
++   * which lifts Fingerprinting Protection for it
++   * (nsContentUtils::ETPSaysShouldNotResistFingerprinting), and
++   * resistFingerprinting, which Strict mode turns on and which already uses
++   * every target, is off (nsRFPService::IsRFPEnabledFor).
++   */
++  #glyphStricterOffered(site) {
++    return (
++      GlyphShield.canSetStricter(site) &&
++      this.#trackingProtectionEnabled &&
++      !Services.prefs.getBoolPref("privacy.resistFingerprinting", false)
++    );
++  }
++
++  /**
++   * Adds the site to Glyph's Stricter list or removes it, then closes the
++   * panel and reloads the tab, as Firefox's own switch does. Never from a
++   * private window: the list is a pref saved to disk that applies to every
++   * window (docs/DECISIONS.md, Shield).
++   */
++  #toggleGlyphStricter() {
++    if (PrivateBrowsingUtils.isWindowPrivate(window)) {
++      return;
++    }
++    const stricter = document.getElementById("glyph-shield-stricter");
++    if (!GlyphShield.setStricter(this.#glyphSite, stricter.pressed)) {
++      stricter.pressed = GlyphShield.isStricter(this.#glyphSite);
++      return;
++    }
++    this.#closingReason = CLOSING_REASONS.DISMISSED;
++    PanelMultiView.hidePopup(this.#popup);
++    window.BrowserCommands.reload();
+   }
+ 
+   /**
+diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
+index b47e8bd..f45f07a 100644
+--- a/browser/components/BrowserComponents.manifest
++++ b/browser/components/BrowserComponents.manifest
+@@ -186,6 +186,7 @@ category browser-first-window-ready moz-src:///toolkit/profile/ProfilesDatastore
+ category browser-first-window-ready resource:///modules/profiles/SelectableProfileService.sys.mjs SelectableProfileService.init
+ category browser-first-window-ready moz-src:///browser/components/protections/ContentBlockingPrefs.sys.mjs ContentBlockingPrefs.init
+ category browser-first-window-ready moz-src:///browser/components/protections/GlyphStrict.sys.mjs GlyphStrict.init
++category browser-first-window-ready moz-src:///browser/components/protections/GlyphShield.sys.mjs GlyphShield.init
+ category browser-first-window-ready moz-src:///toolkit/components/captchadetection/CaptchaDetectionPingUtils.sys.mjs CaptchaDetectionPingUtils.init
+ category browser-first-window-ready moz-src:///browser/components/ipprotection/IPProtectionHelpers.sys.mjs IPProtectionActivator.init
+ category browser-first-window-ready moz-src:///browser/components/customizableui/SearchWidgetTracker.sys.mjs SearchWidgetTracker.init
+diff --git a/browser/components/controlcenter/content/trustPanel.inc.xhtml b/browser/components/controlcenter/content/trustPanel.inc.xhtml
+index e1f606e..0d95f8e 100644
+--- a/browser/components/controlcenter/content/trustPanel.inc.xhtml
++++ b/browser/components/controlcenter/content/trustPanel.inc.xhtml
+@@ -74,6 +74,9 @@
+              gTrustPanelHandler.#updateGlyphShield (browser-trustPanel.js). -->
+         <vbox id="glyph-shield-section" hidden="true">
+           <toolbarseparator></toolbarseparator>
++          <vbox id="glyph-shield-stricter-box" class="glyph-shield-per-site trustpanel-section">
++            <html:moz-toggle id="glyph-shield-stricter" data-l10n-attrs="label, description"></html:moz-toggle>
++          </vbox>
+           <vbox id="glyph-shield-ublock-box">
+             <toolbarbutton id="glyph-shield-ublock"
+                            class="subviewbutton subviewbutton-nav"
+diff --git a/browser/components/protections/GlyphShield.sys.mjs b/browser/components/protections/GlyphShield.sys.mjs
+new file mode 100644
+index 0000000..d057db6
+--- /dev/null
++++ b/browser/components/protections/GlyphShield.sys.mjs
+@@ -0,0 +1,268 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Glyph's per-site "Stricter fingerprinting protection".
++ *
++ * Glyph keeps its own list of sites, glyph.shield.stricterSites (base
++ * domains, comma-separated), and merges it into Firefox's
++ * privacy.fingerprintingProtection.granularOverrides as two entries per site:
++ *
++ *   {"firstPartyDomain": site, "overrides": "+AllTargets"}
++ *   {"firstPartyDomain": site, "thirdPartyDomain": "*", "overrides": "+AllTargets"}
++ *
++ * the first for first-party contexts of the site, the second for every
++ * context under it, third-party frames included
++ * (nsRFPService::GetOverriddenFingerprintingSettingsForURI,
++ * toolkit/components/resistfingerprinting/nsRFPService.cpp:2975-3099).
++ *
++ * Entries in the Firefox pref that Glyph did not write are kept as they are.
++ * glyph.shield.stricterWritten records the entries Glyph wrote, so that
++ * turning a site off removes those and nothing else. Glyph's entries go after
++ * the others: for entries with the same scope the later one wins
++ * (nsRFPService.cpp:2769).
++ *
++ * Firefox calls a schema validator on each entry
++ * (FingerprintingWebCompatService.sys.mjs:196-204), but in 161 it accepts
++ * every entry: SCHEMA (:21-46) is passed to JsonSchema.Validator (:158) as a
++ * string, not an object, and the vendored validator
++ * (third_party/js/cfworker/json-schema.js:351, :131-132) finds no keywords
++ * in a string. The schema's domain pattern (:37) would reject the
++ * thirdPartyDomain "*" entry, and sites whose top-level part is not 2 to 6
++ * letters; both work only because nothing is checked. A Firefox that fixes
++ * the validator would drop them (docs/shield.md, section 3.1, in Glyph's
++ * repository).
++ *
++ * A site is a base domain as Firefox's lookup computes it: Services.eTLD
++ * gives it back unchanged. Firefox finds no override for a page whose base
++ * domain it cannot compute, an IP address for one (nsRFPService.cpp:
++ * 3016-3020), so such sites get no entry and cannot be turned on.
++ *
++ * Firefox reads the baseline pref and then this one, and stops at the first
++ * that is not a JSON array, importing none of the entries after it
++ * (FingerprintingWebCompatService.sys.mjs:168-189). While either is not one,
++ * the module writes nothing and no site can be turned on.
++ *
++ * glyph.shield.* are Glyph's own prefs; the module's fallbacks are their
++ * defaults.
++ */
++
++const PREF_OVERRIDES = "privacy.fingerprintingProtection.granularOverrides";
++const PREF_SITES = "glyph.shield.stricterSites";
++const PREF_WRITTEN = "glyph.shield.stricterWritten";
++
++const OBSERVED_PREFS = [PREF_SITES, PREF_OVERRIDES];
++
++// Read by Firefox before PREF_OVERRIDES (modules/libpref/init/all.js:808).
++const PREF_BASELINE_OVERRIDES =
++  "privacy.baselineFingerprintingProtection.granularOverrides";
++
++const OVERRIDES = "+AllTargets";
++
++/**
++ * The JSON array a pref holds, [] when it is empty, or null when it holds
++ * something else.
++ */
++function readArray(name) {
++  let text = Services.prefs.getStringPref(name, "");
++  if (!text) {
++    return [];
++  }
++  try {
++    let value = JSON.parse(text);
++    return Array.isArray(value) ? value : null;
++  } catch (e) {
++    return null;
++  }
++}
++
++function sameEntry(a, b) {
++  return JSON.stringify(a) === JSON.stringify(b);
++}
++
++export const GlyphShield = {
++  _initialized: false,
++  // True while the module writes prefs, so that its own writes, which reach
++  // observe() synchronously, do not start _reconcile again.
++  _reconciling: false,
++
++  /**
++   * Whether Firefox can look a page up by this domain: lowercased, it is a
++   * base domain in the form Services.eTLD gives (ASCII), not a wildcard.
++   * Services.eTLD throws for an IP address and for a host with no base
++   * domain.
++   *
++   * @param {string} domain
++   * @returns {boolean}
++   */
++  isValidSite(domain) {
++    if (typeof domain != "string" || !domain || domain.includes("*")) {
++      return false;
++    }
++    try {
++      let site = domain.toLowerCase();
++      return Services.eTLD.getBaseDomainFromHost(site) === site;
++    } catch (e) {
++      return false;
++    }
++  },
++
++  /**
++   * The sites in glyph.shield.stricterSites that can have entries, lowercase
++   * and without repeats.
++   *
++   * @returns {string[]}
++   */
++  sites() {
++    let sites = [];
++    for (let entry of Services.prefs.getStringPref(PREF_SITES, "").split(",")) {
++      let site = entry.trim().toLowerCase();
++      if (this.isValidSite(site) && !sites.includes(site)) {
++        sites.push(site);
++      }
++    }
++    return sites;
++  },
++
++  /**
++   * Whether the module can change and apply the list: neither pref it writes
++   * is locked (libpref reads a locked pref's default,
++   * modules/libpref/Preferences.cpp:1290), and both of Firefox's override
++   * prefs are JSON arrays (see the comment at the top).
++   *
++   * @type {boolean}
++   */
++  get available() {
++    return (
++      !Services.prefs.prefIsLocked(PREF_SITES) &&
++      !Services.prefs.prefIsLocked(PREF_OVERRIDES) &&
++      readArray(PREF_BASELINE_OVERRIDES) !== null &&
++      readArray(PREF_OVERRIDES) !== null
++    );
++  },
++
++  /**
++   * Whether the switch can be offered for a site.
++   *
++   * @param {string|null} domain The site's base domain.
++   * @returns {boolean}
++   */
++  canSetStricter(domain) {
++    return this.isValidSite(domain) && this.available;
++  },
++
++  /**
++   * @param {string|null} domain The site's base domain.
++   * @returns {boolean}
++   */
++  isStricter(domain) {
++    return (
++      this.isValidSite(domain) && this.sites().includes(domain.toLowerCase())
++    );
++  },
++
++  /**
++   * Adds the site to the list or removes it, and applies the list. Does
++   * nothing, and returns false, when canSetStricter(domain) is false.
++   *
++   * @param {string} domain The site's base domain.
++   * @param {boolean} on
++   * @returns {boolean} Whether the list was changed.
++   */
++  setStricter(domain, on) {
++    if (!this.canSetStricter(domain)) {
++      return false;
++    }
++    let site = domain.toLowerCase();
++    let sites = this.sites().filter(s => s != site);
++    if (on) {
++      sites.push(site);
++    }
++    this._reconciling = true;
++    try {
++      if (sites.length) {
++        Services.prefs.setStringPref(PREF_SITES, sites.join(","));
++      } else {
++        Services.prefs.clearUserPref(PREF_SITES);
++      }
++    } finally {
++      this._reconciling = false;
++    }
++    this._reconcile();
++    return true;
++  },
++
++  /**
++   * Starts watching the prefs and applies the list. Called once at
++   * browser-first-window-ready (BrowserComponents.manifest).
++   */
++  init() {
++    if (this._initialized) {
++      return;
++    }
++    this._initialized = true;
++    for (let pref of OBSERVED_PREFS) {
++      Services.prefs.addObserver(pref, this);
++    }
++    this._reconcile();
++  },
++
++  uninit() {
++    if (!this._initialized) {
++      return;
++    }
++    this._initialized = false;
++    for (let pref of OBSERVED_PREFS) {
++      Services.prefs.removeObserver(pref, this);
++    }
++  },
++
++  observe(subject, topic, data) {
++    if (topic == "nsPref:changed" && OBSERVED_PREFS.includes(data)) {
++      this._reconcile();
++    }
++  },
++
++  /**
++   * Makes the Firefox pref hold the entries the others had, followed by
++   * Glyph's entries for each site in the list.
++   */
++  _reconcile() {
++    if (this._reconciling || !this.available) {
++      return;
++    }
++    let current = readArray(PREF_OVERRIDES);
++    let rest = current.slice();
++    for (let entry of readArray(PREF_WRITTEN) ?? []) {
++      let index = rest.findIndex(other => sameEntry(other, entry));
++      if (index != -1) {
++        rest.splice(index, 1);
++      }
++    }
++    let wanted = this.sites().flatMap(site => [
++      { firstPartyDomain: site, overrides: OVERRIDES },
++      { firstPartyDomain: site, thirdPartyDomain: "*", overrides: OVERRIDES },
++    ]);
++    let next = rest.concat(wanted);
++    this._reconciling = true;
++    try {
++      if (JSON.stringify(next) != JSON.stringify(current)) {
++        if (next.length) {
++          Services.prefs.setStringPref(PREF_OVERRIDES, JSON.stringify(next));
++        } else {
++          Services.prefs.clearUserPref(PREF_OVERRIDES);
++        }
++      }
++      if (wanted.length) {
++        Services.prefs.setStringPref(PREF_WRITTEN, JSON.stringify(wanted));
++      } else {
++        Services.prefs.clearUserPref(PREF_WRITTEN);
++      }
++    } finally {
++      this._reconciling = false;
++    }
++  },
++};
++
++GlyphShield.QueryInterface = ChromeUtils.generateQI([Ci.nsIObserver]);
+diff --git a/browser/components/protections/moz.build b/browser/components/protections/moz.build
+index 6ffd46a..5723c41 100644
+--- a/browser/components/protections/moz.build
++++ b/browser/components/protections/moz.build
+@@ -15,6 +15,9 @@ MOZ_SRC_FILES += [
+     "PrivacyMetricsService.sys.mjs",
+ ]
+ 
++# Glyph: the shield's Stricter switch.
++MOZ_SRC_FILES += ["GlyphShield.sys.mjs"]
++
+ with Files("**"):
+     BUG_COMPONENT = ("Firefox", "Protections UI")
+ 
+diff --git a/browser/locales/en-US/browser/glyph/shield.ftl b/browser/locales/en-US/browser/glyph/shield.ftl
+index 0783607..25b2343 100644
+--- a/browser/locales/en-US/browser/glyph/shield.ftl
++++ b/browser/locales/en-US/browser/glyph/shield.ftl
+@@ -4,6 +4,12 @@
+ 
+ ## Glyph's shield section in the panel the address bar's shield opens.
+ 
++# Variables
++#  $host (String): the site shown in the panel.
++glyph-shield-stricter-toggle =
++    .label = Stricter fingerprinting protection
++    .description = Hides more about your device from this site. It may break features like maps or video calls.
++    .aria-label = Stricter fingerprinting protection for { $host }
+ # Variables
+ #  $host (String): the site shown in the panel.
+ glyph-shield-ublock =
