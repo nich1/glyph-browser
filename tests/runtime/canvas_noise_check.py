@@ -66,6 +66,7 @@ import functools
 import http.server
 import importlib.util
 import json
+import os
 import random
 import struct
 import sys
@@ -151,8 +152,10 @@ try {
 try {
   const g = document.createElement("canvas");
   g.width = W; g.height = H;
+  let why = "";
+  g.addEventListener("webglcontextcreationerror", e => { why = e.statusMessage; });
   const gl = g.getContext("webgl", {preserveDrawingBuffer: true, antialias: false});
-  if (!gl) throw new Error("no WebGL context");
+  if (!gl) throw new Error("no WebGL context: " + (why || "no statusMessage"));
   gl.enable(gl.SCISSOR_TEST);
   for (const [x, y, w, h, [r, g, b]] of RECTS) {
     gl.scissor(x, H - y - h, w, h);
@@ -428,8 +431,17 @@ def run_browser(browser_path):
 
         browser = run.Browser(browser_path, Path(work) / "browser")
         try:
-            # Software WebGL on CI machines without a GPU
-            # (modules/libpref/init/StaticPrefList.yaml:20909).
+            # WebGL without a GPU (Firefox 161, dom/canvas/WebGLContext.cpp).
+            # webgl.force-enabled (modules/libpref/init/StaticPrefList.yaml:20909)
+            # only skips the WEBGL_OPENGL blocklist entry that would stop
+            # native GL (:370-381); it does not choose a software renderer.
+            # On Linux a headless browser has no X display, so native GL
+            # (GLX) fails; MOZ_WEBGL_FORCE_EGL (:341, :399-400) makes it use
+            # EGL, which with no display opens a software or surfaceless
+            # Mesa display (gfx/gl/GLLibraryEGL.cpp:1149-1158): llvmpipe,
+            # which build-linux.yml installs. Windows uses ANGLE (:346-348).
+            if sys.platform.startswith("linux"):
+                os.environ["MOZ_WEBGL_FORCE_EGL"] = "1"
             browser.start(prefs={"webgl.force-enabled": True})
         except run.BrowserDied as e:
             print(f"The browser did not start: {e}", file=sys.stderr)

@@ -482,8 +482,15 @@ jobs:
       # Canvas readback gets small per-site noise, with its two exits
       # (patches/fingerprinting/canvas-randomize-readback.patch), read in a
       # local page.
+      # The runner has no GPU: Mesa's EGL and its llvmpipe software driver
+      # give the headless browser WebGL (see the comment at browser.start in
+      # the check).
       - name: Canvas readback noise
-        run: python3 tests/runtime/canvas_noise_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri > /dev/null
+          python3 tests/runtime/canvas_noise_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
       # The accent ends in cyan, not orange, in the browser window
       # (patches/ui/050-toolbar-gradient-cyan.patch, 060-accent-cyan.patch),
