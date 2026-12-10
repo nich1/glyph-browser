@@ -103,6 +103,12 @@ jobs:
               echo "Input sha must be a full 40-character commit id, got \"$CALL_SHA\"." >&2
               exit 1
             fi
+            # The calling run built github.sha (build-windows.yml checks it
+            # out), so the commit under test must be that one.
+            if [ "$CALL_SHA" != "$GITHUB_SHA" ]; then
+              echo "Input sha $CALL_SHA is not the commit this run built ($GITHUB_SHA)." >&2
+              exit 1
+            fi
             if [ "$(git rev-parse HEAD)" != "$CALL_SHA" ]; then
               echo "Checked out $(git rev-parse HEAD), not $CALL_SHA." >&2
               exit 1
@@ -260,8 +266,8 @@ jobs:
           fi
 
       # The runtime checks and the smoke test are the build's own: tests/ as
-      # of the build's commit, not of main's head, which this workflow_run
-      # checks out. Runs queue in the test-windows group, so a build's run can
+      # of the build's commit, not of the commit this run checked out (main's
+      # head for a workflow_run or by-hand run). Runs queue in the test-windows group, so a build's run can
       # start after a later commit merged: the run of build 48461133603
       # (adc0fb2) started after #98 merged and ran #98's shield check on a
       # build without patches/ui/090-shield-section.patch. A check the build's
@@ -277,7 +283,7 @@ jobs:
           git cat-file -e "$SHA^{commit}"
           rm -rf tests
           git checkout "$SHA" -- tests
-          echo "tests/ as of $SHA, the build's commit (main's head is $(git rev-parse HEAD))."
+          echo "tests/ as of $SHA, the build's commit (the checked-out commit is $(git rev-parse HEAD))."
 
       # The first start of the job: check-package.py checks the profile
       # folder before anything else has started Glyph on this runner.
