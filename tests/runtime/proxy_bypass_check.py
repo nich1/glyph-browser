@@ -256,7 +256,7 @@ COUNTS = "return { bypass: window.__glyphBypass.slice(), retries: window.__glyph
 PREF_STATE = _async(f"""
 const P = Services.prefs;
 const name = {json.dumps(PREF)};
-const { ServiceRequest } = ChromeUtils.importESModule("resource://gre/modules/ServiceRequest.sys.mjs");
+const {{ ServiceRequest }} = ChromeUtils.importESModule("resource://gre/modules/ServiceRequest.sys.mjs");
 const out = {{
   value: P.getBoolPref(name),
   locked: P.prefIsLocked(name),
