@@ -65,18 +65,22 @@ rotating order. Medians are shown, and all samples are in each run's
 
 | Browser | A: new, 15 s | B: warm | C: new, 120 s | D: warm |
 |---|---:|---:|---:|---:|
-| Glyph, as shipped | 1111 (1013-1250) | 547 (546-547) | 493 (484-510) | D_GLYPH |
-| Firefox | 473 (464-515) | 461 (n=2) | 424 (n=2) | D_FIREFOX |
+| Glyph, as shipped | 1111 (1013-1250) | 547 (546-547) | 493 (484-510) | 550 (542-554) |
+| Firefox | 473 (464-515) | 461 (n=2) | 424 (n=2) | 453 (n=1) |
 | Glyph without uBlock Origin | 437 (433-439) | 406 (406-423) | 388 (385-488) | |
 | Glyph without uBlock Origin, `glyph.cfg` or policies | 394 (374-417) | 384 (372-396) | | |
-| Firefox + Glyph's uBlock Origin and lists | 1069 (n=1) | 614 (n=2) | | D_FFUBO |
-| Firefox + uBlock Origin, its default lists | 1014 (886-1307) | (no sample) | 846 (n=2) | D_FFDEF |
-| Glyph, uBlock Origin's default lists | | | 752 (497-793) | D_GDEF |
+| Firefox + Glyph's uBlock Origin and lists | 1069 (n=1) | 614 (n=2) | | 596 (n=2) |
+| Firefox + uBlock Origin, its default lists | 1014 (886-1307) | (no sample) | 846 (n=2) | 569 (n=2) |
+| Glyph, uBlock Origin's default lists | | | 752 (497-793) | 527 (523-529) |
 
-Some Firefox samples are missing because of a benchmark bug, now fixed: a
-launch ended with "pages did not load" and exit code 0. The tree walk lost a
-browser that restarts itself, because it started only from the launched
-process (see [Benchmark fixes](#benchmark-fixes)). Run D has the fix.
+Some Firefox samples are missing. The launch ended with "pages did not
+load" and exit code 0: the launcher had exited and no browser process was
+left in its tree. Only official Firefox and its copies did this, on new
+profiles and on warm ones alike. It was first taken for a browser restarting
+itself, which the tree walk could not follow. That fix is in (see
+[Benchmark fixes](#benchmark-fixes)), but run D still had the early exits,
+so their cause is not known. They lose samples but do not change the
+ones taken.
 
 ### By process type (MB, median private working set)
 
@@ -89,6 +93,8 @@ process (see [Benchmark fixes](#benchmark-fixes)). Run D has the fix.
 | Firefox + Glyph's uBlock Origin and lists | A (n=1) | 268 | **564** | 100 | 46 | 51 | 40 |
 | Firefox + uBlock Origin, its default lists | A | 320 | **346** | 98 | 53 | 40 | 38 |
 | Glyph | B | 173 | 149 | 102 | 46 | 48 | 32 |
+| Glyph, uBlock Origin's default lists | D | 169 | 130 | 102 | 45 | 49 | 32 |
+| Firefox + uBlock Origin, its default lists | D (n=2) | 214 | 131 | 98 | 47 | 48 | 31 |
 | Glyph without uBlock Origin | B | 171 | 26 | 91 | 45 | 49 | 32 |
 | Firefox | B | 210 | 26 | 94 | 45 | 51 | 34 |
 | Firefox + Glyph's uBlock Origin and lists | B | 236 | 152 | 100 | 47 | 52 | 27 |
@@ -152,7 +158,17 @@ not, so uBlock Origin downloads it on the first start.
   extension process (run A, one sample). With uBlock Origin's default lists
   it has 346 MB. Glyph's own extension process is 647 MB.
 - On a profile that has started once, Glyph's lists cost the same in both
-  browsers: about 150 MB for the extension process (run B). D_LISTS
+  browsers: about 150 MB for the extension process (runs B and D).
+- **The phishing list's settled cost** is about 22 MB (run D, warm). With
+  uBlock Origin's default lists, the extension process is 130 MB in Glyph
+  and 131 MB in Firefox, against 152 MB and 151 MB with Glyph's lists. The
+  totals are Glyph 527 against 550 MB and Firefox with uBlock Origin 569
+  against 596 MB.
+- **On the first start,** the phishing list makes the first compile larger
+  (Firefox's extension process: 564 MB against 346 MB, run A, one sample
+  with Glyph's lists). The run C numbers point the other way: after 120 seconds
+  on a new profile, the default-lists variants were still higher. So the
+  list's share of the first-start peak is not pinned down.
 
 ### 3. A first-run cost
 
@@ -234,7 +250,7 @@ Each of these trades privacy for memory. None is recommended.
 | Option | Memory saved | Cost to privacy |
 |---|---|---|
 | A. Keep everything (recommended) | none | none |
-| B. Drop `curben-phishing` from the list policy | D_OPTB | uBlock Origin's phishing list is Glyph's only phishing protection, because Safe Browsing is off (DECISIONS.md, Security). Phishing pages would load unwarned |
+| B. Drop `curben-phishing` from the list policy | about 22 MB settled (run D); its share of the first-start peak is unclear | uBlock Origin's phishing list is Glyph's only phishing protection, because Safe Browsing is off (DECISIONS.md, Security). Phishing pages would load unwarned |
 | C. Ship uBlock Origin's own defaults and no list policy | as B | As B. Also, uBlock Origin would no longer reset the user's list choice at every launch, which `toOverwrite` does |
 | D. Turn off uBlock Origin | about 125 MB settled, about 650 MB on a new profile | No ad or tracker blocking, and no malware or phishing lists. Contradicts DECISIONS.md (Privacy, Ad and tracker blocking) |
 
@@ -248,7 +264,8 @@ In `scripts/bench/bench.py`:
   parent is no longer counted or killed. `bench.py selftest` covers the case.
 - **Restarts.** Every process found in the tree remains a starting point for
   the walk. A browser whose main process starts a new one and exits is
-  still followed, and is no longer reported as "pages did not load".
+  still followed (selftest, and a local test with dummy processes). This did
+  not stop official Firefox's early exits described under Results.
 - **Switches** for this investigation: `--measure` (browsers with changes),
   `--metrics`, `--settle`, `--warm` and `--procinfo`. The workflow passes
   them on as inputs of a manual run. Pull requests and builds of main run
