@@ -91,6 +91,11 @@ http://glyph-stricter.test, with GlyphStrict turned on and off by the script:
   resists fingerprinting; Settings' Strict card lists both sites;
 - the switch shows off; a click turns it on: only the site's entries go, the
   page resists fingerprinting again, and Settings lists only the other site;
+- with Firefox's tracker switch turned off under Strict, the site is on
+  Firefox's allow list, the page still resists fingerprinting, and the line
+  under that switch says trackers aren't blocked and resisting
+  fingerprinting stays on; turned on again, the line is the "Blocks
+  trackers" one;
 - Tab reaches the Settings button and Return opens
   about:preferences#privacy-glyphStrict in a new tab, whose Strict card
   carries that subcategory;
@@ -842,6 +847,37 @@ try {
         await until(() => resists() === true), resists());
   const after = await settingsSites();
   check("rfp on: Settings no longer lists the site", after == "other.test", after);
+
+  // Firefox's tracker switch turned off under Strict: its line says trackers
+  // are not blocked, and the page still resists fingerprinting.
+  const { ContentBlockingAllowList } = ChromeUtils.importESModule(
+    "resource://gre/modules/ContentBlockingAllowList.sys.mjs");
+  popup = await openPanel(window);
+  before = windowContext();
+  $(window, "trustpanel-toggle")?.buttonEl?.click();
+  check("etp off under Strict: the site is on Firefox's allow list",
+        await until(() => ContentBlockingAllowList.includes(gBrowser.selectedBrowser)));
+  check("etp off under Strict: the tab reloaded", await reloaded(before));
+  check("etp off under Strict: Firefox still resists fingerprinting on the page",
+        await until(() => resists() === true), resists());
+  popup = await openPanel(window);
+  await until(() => etpLine()?.textContent.includes("aren"));
+  check("etp off under Strict: the line under Firefox's switch says trackers aren't blocked",
+        etpLine()?.getAttribute("data-l10n-id") == "glyph-shield-etp-strict-description-off" &&
+          /Trackers aren.t blocked on this site[.] Resisting fingerprinting stays on[.]/
+            .test(etpLine()?.textContent || ""),
+        etpLine()?.textContent);
+  before = windowContext();
+  $(window, "trustpanel-toggle")?.buttonEl?.click();
+  check("etp on again: the site is off Firefox's allow list",
+        await until(() => !ContentBlockingAllowList.includes(gBrowser.selectedBrowser)));
+  check("etp on again: the tab reloaded", await reloaded(before));
+  popup = await openPanel(window);
+  await until(() => etpLine()?.textContent.includes("Blocks trackers"));
+  check("etp on again: the line says the switch blocks trackers",
+        etpLine()?.getAttribute("data-l10n-id") == "glyph-shield-etp-strict-description",
+        etpLine()?.getAttribute("data-l10n-id"));
+  await closePanel(window);
 
   // The Settings button opens Strict mode's card, by the keyboard.
   popup = await openPanel(window);

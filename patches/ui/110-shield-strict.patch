@@ -37,11 +37,14 @@ shield section of patches/ui/090-shield-section.patch shows:
   accessible name names the host, as Firefox's switch's does
   (browser/locales/en-US/browser/browser.ftl:1710-1715).
 - Under Firefox's tracking protection switch, a line saying what that switch
-  does under Strict in place of Firefox's own ("If something looks broken on
-  this site, try turning off protections", browser.ftl:1717): it unblocks
-  trackers but leaves resistFingerprinting on, because with
-  resistFingerprinting on, the allow list it writes is not used to exempt a
-  page (nsContentUtils::ETPSaysShouldNotResistFingerprinting,
+  does under Strict in place of Firefox's own (browser.ftl:1717-1718, picked
+  by #updateMainView from the switch's state, browser-trustPanel.js:777-838,
+  #trackingProtectionEnabled at :1233-1238). With the switch on: it blocks
+  trackers, and turning it off leaves resistFingerprinting on. With it off
+  (the site on Firefox's allow list): trackers are not blocked, and
+  resistFingerprinting stays on. With resistFingerprinting on, the allow
+  list is not used to exempt a page
+  (nsContentUtils::ETPSaysShouldNotResistFingerprinting,
   nsContentUtils.cpp:2775-2790).
 
 The switch is hidden where it would change nothing:
@@ -62,13 +65,15 @@ The switch is hidden where it would change nothing:
 
 GlyphStrict gains canSetExempted, isExempted and setExempted. A site counts
 as excepted when the list holds "site" or "*.site", as the Settings card
-groups them into one row.
+groups them into one row. Other entries that match some of the site's pages,
+such as "www.site" added by hand, are not counted, so the switch shows on
+there although Firefox exempts those pages.
 
 The address bar icon is not changed here: its state for these exceptions is
 left open (docs/shield.md, section 3.2).
 ---
 diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/browser-trustPanel.js
-index a5b3615..fcf7169 100644
+index a5b3615..d05805e 100644
 --- a/browser/base/content/browser-trustPanel.js
 +++ b/browser/base/content/browser-trustPanel.js
 @@ -146,6 +146,8 @@ const GLYPH_UBLOCK_ID = "uBlock0@raymondhill.net";
@@ -104,7 +109,7 @@ index a5b3615..fcf7169 100644
     * where it can apply, a row that opens uBlock Origin's own popup, shown
     * while uBlock Origin is running and allowed in this window, and in private
     * windows a note that per-site fingerprinting settings are not saved from
-@@ -923,6 +933,24 @@ class TrustPanel {
+@@ -923,6 +933,27 @@ class TrustPanel {
      document.l10n.setAttributes(stricter, "glyph-shield-stricter-toggle", {
        host: this.#displayHost,
      });
@@ -120,16 +125,19 @@ index a5b3615..fcf7169 100644
 +      // Under Strict, Firefox's switch no longer does what its own line says
 +      // (turning it off leaves resistFingerprinting on,
 +      // nsContentUtils::ETPSaysShouldNotResistFingerprinting), so its line
-+      // says what it does (docs/DECISIONS.md, Shield).
++      // says what it does (docs/DECISIONS.md, Shield), in the state the
++      // switch is in: on, or off with the site on Firefox's allow list.
 +      document.l10n.setAttributes(
 +        document.getElementById("trustpanel-etp-description"),
-+        "glyph-shield-etp-strict-description"
++        this.#trackingProtectionEnabled
++          ? "glyph-shield-etp-strict-description"
++          : "glyph-shield-etp-strict-description-off"
 +      );
 +    }
      const row = document.getElementById("glyph-shield-ublock");
      document.l10n.setAttributes(row, "glyph-shield-ublock", {
        host: this.#displayHost,
-@@ -937,10 +965,13 @@ class TrustPanel {
+@@ -937,10 +968,13 @@ class TrustPanel {
      if (!stricterOffered) {
        document.getElementById("glyph-shield-stricter-box").hidden = true;
      }
@@ -144,7 +152,7 @@ index a5b3615..fcf7169 100644
    }
  
    /**
-@@ -993,6 +1024,57 @@ class TrustPanel {
+@@ -993,6 +1027,57 @@ class TrustPanel {
      window.BrowserCommands.reload();
    }
  
@@ -238,7 +246,7 @@ index 69c42e9..bfd66a7 100644
      l10nId: "glyph-strict-header",
      items: [
 diff --git a/browser/components/protections/GlyphStrict.sys.mjs b/browser/components/protections/GlyphStrict.sys.mjs
-index c6f44a8..ef857a8 100644
+index c6f44a8..c54106d 100644
 --- a/browser/components/protections/GlyphStrict.sys.mjs
 +++ b/browser/components/protections/GlyphStrict.sys.mjs
 @@ -138,6 +138,20 @@ function writeUser(name, state) {
@@ -262,7 +270,7 @@ index c6f44a8..ef857a8 100644
  function sameUser(a, b) {
    if (!a || !b) {
      return !a && !b;
-@@ -210,6 +224,80 @@ export const GlyphStrict = {
+@@ -210,6 +224,82 @@ export const GlyphStrict = {
      return !Services.prefs.prefIsLocked(PREF_RFP);
    },
  
@@ -298,7 +306,9 @@ index c6f44a8..ef857a8 100644
 +   * Whether a site is excepted: Glyph's list holds the site or "*.site", the
 +   * two entries an exception is made of ("*." matches only subdomains,
 +   * nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13479-13554).
-+   * The Settings card shows the two as one row.
++   * The Settings card shows the two as one row. Other entries that match
++   * the site's pages, such as "www.site" added by hand, are not counted:
++   * the shield's switch then shows on although those pages are excepted.
 +   *
 +   * @param {string|null} site A base domain.
 +   * @returns {boolean}
@@ -343,7 +353,7 @@ index c6f44a8..ef857a8 100644
    /**
     * Starts watching the prefs and reconciles them. Called once at
     * browser-first-window-ready (BrowserComponents.manifest), after
-@@ -350,11 +438,7 @@ export const GlyphStrict = {
+@@ -350,11 +440,7 @@ export const GlyphStrict = {
     * @returns {string|null}
     */
    _exemptedDomainsValue() {
@@ -357,10 +367,10 @@ index c6f44a8..ef857a8 100644
        return null;
      }
 diff --git a/browser/locales/en-US/browser/glyph/shield.ftl b/browser/locales/en-US/browser/glyph/shield.ftl
-index 25b2343..dc53279 100644
+index 25b2343..a219f61 100644
 --- a/browser/locales/en-US/browser/glyph/shield.ftl
 +++ b/browser/locales/en-US/browser/glyph/shield.ftl
-@@ -17,3 +17,19 @@ glyph-shield-ublock =
+@@ -17,3 +17,21 @@ glyph-shield-ublock =
      .aria-label = uBlock Origin on { $host }
  glyph-shield-ublock-description = Blocks ads and trackers. Opens uBlock Origin, whose own switches decide what it blocks on this site.
  glyph-shield-private-note = Per-site fingerprinting settings are not saved from private windows.
@@ -374,6 +384,8 @@ index 25b2343..dc53279 100644
 +# Replaces the line under the tracking protection switch while Strict mode is
 +# on: that switch then unblocks trackers but leaves resisting fingerprinting on.
 +glyph-shield-etp-strict-description = Blocks trackers on this site. Turning it off doesn’t turn off resisting fingerprinting.
++# The same line while that switch is off for the site.
++glyph-shield-etp-strict-description-off = Trackers aren’t blocked on this site. Resisting fingerprinting stays on.
 +# Variables
 +#  $host (String): the site shown in the panel.
 +glyph-shield-rfp-toggle =
