@@ -32,6 +32,27 @@ on:
         description: "Rounds; each browser runs every measurement once per round (startup three times). 1 to 9."
         required: false
         default: "3"
+      metrics:
+        description: "Comma-separated: startup, memory, speedometer."
+        required: false
+        default: "startup,memory,speedometer"
+      measure:
+        description: "Browsers to measure, separated by ';': Glyph, Firefox, Chrome, or NAME=BASE+CHANGE+... (changes: no-ubo, ubo, ubo-default-lists, no-policies, no-cfg, pref:NAME=VALUE; scripts/bench/bench.py, parse_spec)."
+        required: false
+        default: "Glyph;Firefox;Chrome"
+      settle:
+        description: "Memory: seconds of idle after the page loads, before the readings. 0 to 600."
+        required: false
+        default: "15"
+      warm:
+        description: "Memory: seconds a first launch runs on the profile before the measured launch. 0: a new profile."
+        required: false
+        default: "0"
+      procinfo:
+        description: "Memory: record each Glyph and Firefox process's type and about:memory totals, through Marionette."
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: bench-${{ github.ref }}
@@ -182,6 +203,11 @@ jobs:
           CHROME: ${{ steps.chrome.outputs.exe }}
           SPEEDOMETER: ${{ steps.speedometer.outputs.dir }}
           ROUNDS: ${{ inputs.rounds || '3' }}
+          METRICS: ${{ inputs.metrics || 'startup,memory,speedometer' }}
+          MEASURE: ${{ inputs.measure || 'Glyph;Firefox;Chrome' }}
+          SETTLE: ${{ inputs.settle || '15' }}
+          WARM: ${{ inputs.warm || '0' }}
+          PROCINFO: ${{ inputs.procinfo && 'yes' || '' }}
           SOURCE: >-
             ${{ steps.unpack.outputs.package }} from
             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.build.outputs.run }}
@@ -192,9 +218,13 @@ jobs:
             echo "The rounds input must be a whole number from 1 to 9." >&2
             exit 1
           fi
+          # bench.py checks the other inputs.
+          extra=()
+          if [ -n "$PROCINFO" ]; then extra+=(--procinfo); fi
           python -I scripts/bench/bench.py run \
             --browser "Glyph=$GLYPH" --browser "Firefox=$FIREFOX" --browser "Chrome=$CHROME" \
-            --speedometer "$SPEEDOMETER" --rounds "$ROUNDS" \
+            --measure "$MEASURE" --metrics "$METRICS" --settle "$SETTLE" --warm "$WARM" \
+            --speedometer "$SPEEDOMETER" --rounds "$ROUNDS" ${extra[@]+"${extra[@]}"} \
             --out bench-results/results.json --summary "$GITHUB_STEP_SUMMARY" --source "$SOURCE"
 
       - name: Upload results
