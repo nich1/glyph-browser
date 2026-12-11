@@ -1,0 +1,429 @@
+Glyph: remove the doh-config and doh-providers Remote Settings collections.
+
+docs/DECISIONS.md ("Background connections", To remove, chosen 2026-12-07)
+lists both collections to be patched out. Line numbers are Firefox
+162.0's.
+
+Where they were loaded. DoHController.init runs at every start, as a
+browser-first-window-ready listener (browser/components/
+BrowserComponents.manifest:183). Its first line awaits DoHConfig
+(toolkit/components/doh/DoHController.sys.mjs:148-149), a lazy import (:17),
+so every start loads DoHConfig.sys.mjs. Loading it creates a Remote Settings
+client for each collection (DoHConfig.sys.mjs:52-53) and runs
+DoHConfigController.init (:430), which waits for a home region (loadRegion,
+:183-227), then reads both collections (:226, :320-322) and listens for
+their syncs (:236-237). get() on an empty local database imports the packaged
+dump, or pulls from the server when there is none
+(services/settings/RemoteSettingsClient.sys.mjs:488-512). Both dumps ship in
+the browser's defaults/settings/main (services/settings/static-dumps/main/
+moz.build:8-11), and a Remote Settings poll syncs every collection the server
+lists that has a registered client, a local database or a packaged dump
+(services/settings/remote-settings.sys.mjs:188-216, :531-545). DoHConfig also
+looked the region up again on a timezone change (DoHConfig.sys.mjs:233-234,
+:279-282, Region._fetchRegion).
+
+What this patch changes:
+
+1. DoHController is no longer started (the manifest line goes). In Glyph its
+   rollout never acted: doh-rollout.disable-heuristics is true
+   (settings/glyph.cfg), so maybeEnableHeuristics returns at its first line
+   (DoHController.sys.mjs:218), and with no home region, Glyph's default,
+   init never got past :149. Glyph's own detection of filtering networks,
+   GlyphDnsFiltering (patches/ui/140-dns-filtering-detection.patch), calls
+   DoHHeuristics' check functions directly and does not use DoHController or
+   DoHConfig. DoHHeuristics imports DoHConfig only for providerSteering
+   (DoHHeuristics.sys.mjs:28-30, :429-432), which that module never calls.
+   Nothing else in the browser imports DoHController
+   (mobile/shared/components/geckoview/GeckoViewStartup.sys.mjs:442 is
+   Android's).
+
+2. DoHConfig reads preferences only. The Remote Settings import, both
+   clients, loadRegion, the region and timezone observers,
+   updateRegionIfChanged, getRegionAndNotify and updateFromRemoteSettings
+   go; init only observes the doh-rollout. branch and resolves initComplete.
+   currentConfig stays the object makeBaseConfigObject builds (:82-171), whose
+   getters read doh-rollout.* preferences and fall back to Firefox's
+   defaults: rollout off, empty provider lists. It is the same object a Glyph
+   profile had before, since with no region updateFromRemoteSettings never
+   replaced it.
+
+3. The two dumps are no longer packaged.
+
+4. Remote Settings itself skips both collections (GLYPH_REMOVED_COLLECTIONS
+   in remote-settings.sys.mjs). Its startup bundle, which it downloads the
+   first time a client with no local data and no dump is read
+   (RemoteSettingsClient.sys.mjs:505), imports every collection it carries
+   and registers a client for each (remote-settings.sys.mjs:258-339);
+   Mozilla's bundle carries both DoH collections, and a Glyph build of main
+   imported them from it at startup with no region set (#113, CI run
+   48793248196). The bundle now skips them. A poll now finds no client for
+   them (_client, :188-216), even in a profile whose database already holds
+   them, so it no longer syncs them.
+
+Settings. DoHConfig's only other readers are Settings' DNS over HTTPS pages
+(browser/components/preferences/config/privacy.mjs:34, :3415-3431, :3580,
+:3671-3673, :3707, :3734; Firefox 162 removed the older
+browser/components/preferences/privacy.js). Their provider menu lists
+currentConfig.providerList (privacy.mjs:3671-3697). In a Glyph profile with
+no home region that list was already empty, so the menu offers "Custom",
+showing network.trr.uri (Quad9, glyph.cfg), as docs/DECISIONS.md (DNS,
+chosen 2026-12-09) describes; that does not change. With a home region set by
+hand (browser.search.region), Firefox's list from doh-providers (Cloudflare,
+NextDNS for the US) no longer appears. The list can still be given by the
+preference doh-rollout.provider-list, a JSON array of {uri, UIName}, which
+the getter reads first (DoHConfig.sys.mjs:64-74, :96-107, :128-134).
+Glyph does not set it.
+
+The first-run DNS choice (GlyphFirstRun, patches/ui/070) writes
+network.trr.mode and network.trr.uri and does not read DoHConfig.
+
+Checked by tests/runtime/doh_remote_settings_check.py.
+---
+diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
+--- a/browser/components/BrowserComponents.manifest
++++ b/browser/components/BrowserComponents.manifest
+@@ -180,7 +180,6 @@ category browser-first-window-ready resource:///modules/ProcessHangMonitor.sys.m
+ category browser-first-window-ready resource://gre/modules/PageThumbs.sys.mjs PageThumbs.init
+ category browser-first-window-ready resource://gre/modules/NewTabUtils.sys.mjs NewTabUtils.init
+ category browser-first-window-ready resource:///modules/PageActions.sys.mjs PageActions.init
+-category browser-first-window-ready moz-src:///toolkit/components/doh/DoHController.sys.mjs DoHController.init
+ category browser-first-window-ready moz-src:///toolkit/profile/ProfilesDatastoreService.sys.mjs ProfilesDatastoreService.init
+ category browser-first-window-ready resource:///modules/profiles/SelectableProfileService.sys.mjs SelectableProfileService.init
+ category browser-first-window-ready moz-src:///browser/components/protections/ContentBlockingPrefs.sys.mjs ContentBlockingPrefs.init
+diff --git a/services/settings/remote-settings.sys.mjs b/services/settings/remote-settings.sys.mjs
+--- a/services/settings/remote-settings.sys.mjs
++++ b/services/settings/remote-settings.sys.mjs
+@@ -48,6 +48,10 @@ const SIGNERS_BY_BUCKET = {
+   // This is very (very) unlikely though.
+ };
+ 
++// Glyph: collections that are never imported or synced, whatever the server
++// lists (docs/DECISIONS.md in Glyph's repository, "To remove").
++const GLYPH_REMOVED_COLLECTIONS = new Set(["doh-config", "doh-providers"]);
++
+ ChromeUtils.defineLazyGetter(lazy, "gPrefs", () => {
+   return Services.prefs.getBranch(PREF_SETTINGS_BRANCH);
+ });
+@@ -186,6 +190,9 @@ function remoteSettingsFunction() {
+    * with default options if possible, or `null` if bucket/collection are unknown.
+    */
+   async function _client(bucketName, collectionName) {
++    if (GLYPH_REMOVED_COLLECTIONS.has(collectionName)) {
++      return null;
++    }
+     // Check if a client was registered for this bucket/collection. Potentially
+     // with some specific options like signer, filter function etc.
+     const client = _clients.get(collectionName);
+@@ -286,6 +293,9 @@ function remoteSettingsFunction() {
+         const collection = changeset.metadata.id;
+         const identifier = `${bucket}/${collection}`;
+ 
++        if (GLYPH_REMOVED_COLLECTIONS.has(collection)) {
++          continue;
++        }
+         if (pulled.includes(identifier)) {
+           // The startup bundles contain both main and preview changesets.
+           // Importing both increases complexity down the line, and brings no value.
+diff --git a/services/settings/static-dumps/main/moz.build b/services/settings/static-dumps/main/moz.build
+--- a/services/settings/static-dumps/main/moz.build
++++ b/services/settings/static-dumps/main/moz.build
+@@ -4,8 +4,3 @@
+ 
+ if CONFIG["MOZ_BUILD_APP"] == "browser":
+     DIST_SUBDIR = "browser"
+-
+-FINAL_TARGET_FILES.defaults.settings.main += [
+-    "doh-config.json",
+-    "doh-providers.json",
+-]
+diff --git a/toolkit/components/doh/DoHConfig.sys.mjs b/toolkit/components/doh/DoHConfig.sys.mjs
+--- a/toolkit/components/doh/DoHConfig.sys.mjs
++++ b/toolkit/components/doh/DoHConfig.sys.mjs
+@@ -4,18 +4,15 @@
+ 
+ /*
+  * This module provides an interface to access DoH configuration - e.g. whether
+- * DoH is enabled, whether capabilities are enabled, etc. The configuration is
+- * sourced from either Remote Settings or pref values, with Remote Settings
+- * being preferred.
++ * DoH is enabled, whether capabilities are enabled, etc. In Glyph the
++ * configuration comes from pref values only: the Remote Settings collections
++ * doh-providers and doh-config are not used.
+  */
+ 
+-import { RemoteSettings } from "resource://services-settings/remote-settings.sys.mjs";
+-
+ const lazy = {};
+ 
+ ChromeUtils.defineESModuleGetters(lazy, {
+   Preferences: "resource://gre/modules/Preferences.sys.mjs",
+-  Region: "resource://gre/modules/Region.sys.mjs",
+ });
+ 
+ const kGlobalPrefBranch = "doh-rollout";
+@@ -30,13 +27,6 @@ function regionPrefBranch() {
+   return `${kGlobalPrefBranch}.${homeRegion.toLowerCase()}`;
+ }
+ 
+-function currentRegion() {
+-  if (lazy.Region.current) {
+-    return lazy.Region.current;
+-  }
+-  return lazy.Region.home;
+-}
+-
+ const kConfigPrefs = {
+   kEnabledPref: "enabled",
+   kProvidersPref: "provider-list",
+@@ -49,9 +39,6 @@ const kConfigPrefs = {
+ 
+ const kPrefChangedTopic = "nsPref:changed";
+ 
+-const gProvidersCollection = RemoteSettings("doh-providers");
+-const gConfigCollection = RemoteSettings("doh-config");
+-
+ function getPrefValueRegionFirst(prefName) {
+   let regionalPrefName = `${regionPrefBranch()}.${prefName}`;
+   let regionalPrefValue = lazy.Preferences.get(regionalPrefName);
+@@ -73,9 +60,7 @@ function getProviderListFromPref(prefName) {
+   return undefined;
+ }
+ 
+-// Generate a base config object with getters that return pref values. When
+-// Remote Settings values become available, a new config object will be
+-// generated from this and specific fields will be replaced by the RS value.
++// Generate a base config object with getters that return pref values.
+ // If we use a class to store base config and instantiate new config objects
+ // from it, we lose the ability to override getters because they are defined
+ // as non-configureable properties on class instances. So just use a function.
+@@ -178,63 +163,8 @@ export const DoHConfigController = {
+   // consumer use.
+   currentConfig: makeBaseConfigObject(),
+ 
+-  // Loads the client's region via Region.sys.mjs. This might mean waiting
+-  // until the region is available.
+-  async loadRegion() {
+-    await new Promise(resolve => {
+-      // If the region has changed since it was last set, update the pref.
+-      let homeRegionChanged = Services.prefs.getBoolPref(
+-        `${kGlobalPrefBranch}.home-region-changed`,
+-        false
+-      );
+-      if (homeRegionChanged) {
+-        Services.prefs.clearUserPref(
+-          `${kGlobalPrefBranch}.home-region-changed`
+-        );
+-        Services.prefs.clearUserPref(`${kGlobalPrefBranch}.home-region`);
+-      }
+-
+-      let homeRegion = Services.prefs.getStringPref(
+-        `${kGlobalPrefBranch}.home-region`,
+-        undefined
+-      );
+-      if (homeRegion) {
+-        resolve();
+-        return;
+-      }
+-
+-      let updateRegionAndResolve = () => {
+-        Services.prefs.setStringPref(
+-          `${kGlobalPrefBranch}.home-region`,
+-          currentRegion()
+-        );
+-        resolve();
+-      };
+-
+-      if (currentRegion()) {
+-        updateRegionAndResolve();
+-        return;
+-      }
+-
+-      Services.obs.addObserver(function obs() {
+-        Services.obs.removeObserver(obs, lazy.Region.REGION_TOPIC);
+-        updateRegionAndResolve();
+-      }, lazy.Region.REGION_TOPIC);
+-    });
+-
+-    // Finally, reload config.
+-    await this.updateFromRemoteSettings();
+-  },
+-
+   async init() {
+-    await this.loadRegion();
+-
+     Services.prefs.addObserver(`${kGlobalPrefBranch}.`, this, true);
+-    Services.obs.addObserver(this, "idle-daily", true);
+-    Services.obs.addObserver(this, "default-timezone-changed", true);
+-
+-    gProvidersCollection.on("sync", this.updateFromRemoteSettings);
+-    gConfigCollection.on("sync", this.updateFromRemoteSettings);
+ 
+     this._resolveInitComplete();
+   },
+@@ -244,43 +174,12 @@ export const DoHConfigController = {
+     await this.initComplete;
+ 
+     Services.prefs.removeObserver(`${kGlobalPrefBranch}`, this);
+-    Services.obs.removeObserver(this, "idle-daily");
+-    Services.obs.removeObserver(this, "default-timezone-changed");
+-
+-    gProvidersCollection.off("sync", this.updateFromRemoteSettings);
+-    gConfigCollection.off("sync", this.updateFromRemoteSettings);
+ 
+     this.initComplete = new Promise(resolve => {
+       this._resolveInitComplete = resolve;
+     });
+   },
+ 
+-  updateRegionIfChanged(trigger) {
+-    let oldRegion = Services.prefs.getStringPref(
+-      `${kGlobalPrefBranch}.home-region`,
+-      undefined
+-    );
+-    if (currentRegion() && currentRegion() != oldRegion) {
+-      let newRegion = currentRegion();
+-      Services.prefs.setStringPref(
+-        `${kGlobalPrefBranch}.home-region`,
+-        newRegion
+-      );
+-      Glean.doh.regionChanged.record({
+-        old_region: oldRegion || "unknown",
+-        new_region: newRegion,
+-        trigger,
+-      });
+-      this.notifyNewConfig();
+-    }
+-  },
+-
+-  // Performs a region check when the timezone changes
+-  async getRegionAndNotify() {
+-    await lazy.Region._fetchRegion();
+-    this.updateRegionIfChanged("timezone-changed");
+-  },
+-
+   observe(subject, topic, data) {
+     switch (topic) {
+       case kPrefChangedTopic:
+@@ -301,12 +200,6 @@ export const DoHConfigController = {
+           this.notifyNewConfig();
+         }
+         break;
+-      case "idle-daily":
+-        this.updateRegionIfChanged("idle-daily");
+-        break;
+-      case "default-timezone-changed":
+-        this.getRegionAndNotify();
+-        break;
+     }
+   },
+ 
+@@ -315,109 +208,6 @@ export const DoHConfigController = {
+     "nsISupportsWeakReference",
+   ]),
+ 
+-  // Creates new config object from currently available
+-  // Remote Settings values.
+-  async updateFromRemoteSettings() {
+-    let providers = await gProvidersCollection.get();
+-    let config = await gConfigCollection.get();
+-
+-    let providersById = new Map();
+-    providers.forEach(p => providersById.set(p.id, p));
+-
+-    let configByRegion = new Map();
+-    config.forEach(c => {
+-      c.id = c.id.toLowerCase();
+-      configByRegion.set(c.id, c);
+-    });
+-
+-    let homeRegion = Services.prefs.getStringPref(
+-      `${kGlobalPrefBranch}.home-region`,
+-      undefined
+-    );
+-    let localConfig =
+-      configByRegion.get(homeRegion?.toLowerCase()) ||
+-      configByRegion.get("global");
+-
+-    // Make a new config object first, mutate it as needed, then synchronously
+-    // replace the currentConfig object at the end to ensure atomicity.
+-    let newConfig = makeBaseConfigObject();
+-
+-    if (!localConfig) {
+-      DoHConfigController.currentConfig = newConfig;
+-      DoHConfigController.notifyNewConfig();
+-      return;
+-    }
+-
+-    let isAndroid = Services.appinfo.OS === "Android";
+-    if (
+-      (isAndroid && localConfig.androidRolloutEnabled) ||
+-      (!isAndroid && localConfig.rolloutEnabled)
+-    ) {
+-      newConfig.enabled = true;
+-    }
+-
+-    let parseProviderList = (list, checkFn) => {
+-      let parsedList = [];
+-      list?.split(",")?.forEach(p => {
+-        p = p.trim();
+-        if (!p.length) {
+-          return;
+-        }
+-        p = providersById.get(p);
+-        if (!p || (checkFn && !checkFn(p))) {
+-          return;
+-        }
+-        parsedList.push(p);
+-      });
+-      return parsedList;
+-    };
+-
+-    let regionalProviders = parseProviderList(localConfig.providers);
+-    if (regionalProviders?.length) {
+-      newConfig.providerList = regionalProviders;
+-    }
+-
+-    if (localConfig.steeringEnabled) {
+-      let steeringProviders = parseProviderList(
+-        localConfig.steeringProviders,
+-        p => p.canonicalName?.length
+-      );
+-      if (steeringProviders?.length) {
+-        newConfig.providerSteering.providerList = steeringProviders;
+-        newConfig.providerSteering.enabled = true;
+-      }
+-    }
+-
+-    if (localConfig.autoDefaultEnabled) {
+-      let defaultProviders = parseProviderList(
+-        localConfig.autoDefaultProviders
+-      );
+-      if (defaultProviders?.length) {
+-        newConfig.trrSelection.providerList = defaultProviders;
+-        newConfig.trrSelection.enabled = true;
+-      }
+-    }
+-
+-    // Finally, update the currentConfig object synchronously.
+-    DoHConfigController.currentConfig = newConfig;
+-
+-    function applyHttp3FirstForProviders(providerList = []) {
+-      for (const provider of providerList) {
+-        try {
+-          let uri = Services.io.newURI(provider.uri);
+-          let host = uri.host;
+-          Services.dns.setHttp3FirstForServer(host, !!provider.http3First);
+-        } catch (e) {
+-          console.error(`Failed to set http3First for ${provider.uri}: ${e}`);
+-        }
+-      }
+-    }
+-
+-    applyHttp3FirstForProviders(providers);
+-
+-    DoHConfigController.notifyNewConfig();
+-  },
+-
+   kConfigUpdateTopic: "doh-config-updated",
+   notifyNewConfig() {
+     Services.obs.notifyObservers(null, this.kConfigUpdateTopic);
