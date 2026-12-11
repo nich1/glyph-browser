@@ -581,12 +581,14 @@ jobs:
           python3 scripts/ci/net_guard.py run --allow-dns-file tests/runtime/startup_dns.txt
           -- python3 tests/runtime/newtab_network_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
-      # Remote Settings never skips the user's proxy: network.proxy.allow_bypass
-      # is false and locked by glyph.cfg, not by the harness's profile prefs; a
-      # poll a refusing proxy turns away is not retried without it, and Remote
-      # Settings still syncs through a working proxy and with no proxy
-      # (issue #118). The network guard refuses and reports any lookup or
-      # packet beyond the machine, such as a retry's.
+      # A Remote Settings request that fails through the user's proxy is not
+      # sent again without it: network.proxy.allow_bypass and
+      # network.proxy.failover_direct are false and locked by glyph.cfg, not by
+      # the harness's profile prefs; a poll a refusing proxy turns away is not
+      # retried without it, one to an unreachable proxy does not fail over to
+      # no proxy, and Remote Settings still syncs through a working proxy and
+      # with no proxy (issue #118). The network guard refuses and reports any
+      # lookup or packet beyond the machine, such as a retry's.
       - name: Remote Settings keeps to the user's proxy
         if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         run: >-

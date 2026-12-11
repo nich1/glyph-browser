@@ -323,8 +323,10 @@ def proxy_prefs(port):
         "network.proxy.ssl": "127.0.0.1",
         "network.proxy.ssl_port": port,
         "network.proxy.no_proxies_on": "",
-        # A request the proxy refuses is not retried without it
-        # (netwerk/protocol/http/nsHttpChannel.cpp:4004-4014).
+        # A request whose proxy connection fails is not sent again without it
+        # (netwerk/protocol/http/nsHttpChannel.cpp:4004-4014). Glyph locks it
+        # false too (settings/glyph.cfg, issue #118);
+        # tests/runtime/proxy_bypass_check.py checks the build's own value.
         "network.proxy.failover_direct": False,
         # No channel may skip the proxy. Remote Settings' fetch retries a
         # request that failed through a proxy with bypassProxy set
@@ -337,7 +339,7 @@ def proxy_prefs(port):
         # (StaticPrefList.yaml:16409-16416). Issue #115. Glyph locks it false
         # (settings/glyph.cfg, issue #118); this keeps a build without the
         # lock from reaching the network too. tests/runtime/proxy_bypass_check.py
-        # drops it, to check the build's own value.
+        # sets neither pref, to check the build's own values.
         "network.proxy.allow_bypass": False,
     }
 

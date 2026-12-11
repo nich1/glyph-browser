@@ -1,53 +1,70 @@
 #!/usr/bin/env python3
-"""Runtime check: Remote Settings never skips the user's proxy.
+"""Runtime check: Remote Settings does not go around the user's proxy.
 
     tests/runtime/proxy_bypass_check.py --browser PATH [--wait S]
 
 PATH is the browser executable of a build (glyph, or glyph.exe). The browser
 starts headless with a fresh profile and Glyph's own settings, driven over
-Marionette by tests/compat/run.py's Browser, behind a proxy on 127.0.0.1
-(PROXY_PREFS) that records each request's host and refuses it, as
-tests/runtime/newtab_network_check.py's RefusingProxy does, except for
-FAKE_HOST, for which it answers as a Remote Settings server would.
+Marionette by tests/compat/run.py's Browser, with WATCH, the stop observer of
+tests/runtime/newtab_network_check.py.
 
-Firefox 162.0's Remote Settings fetch retries a request that failed through a
-proxy with bypassProxy set (services/settings/Utils.sys.mjs:249-267, :298),
-unless network.proxy.allow_bypass is false: ServiceRequest reads it before it
-sets bypassProxy (toolkit/modules/ServiceRequest.sys.mjs:133-135, :149-151),
-and so does the retry (Utils.sys.mjs:260). A channel with bypassProxy never
-asks the proxy service (netwerk/protocol/http/nsHttpChannel.cpp:8074-8076).
-The pref is true unless Firefox is built with proxy bypass protection
-(modules/libpref/init/StaticPrefList.yaml:16409-16416); Glyph locks it false
-in settings/glyph.cfg (issue #118).
+Firefox 162.0 has two ways for a system request to leave without the user's
+proxy, and Glyph locks the pref behind each one false in settings/glyph.cfg
+(issue #118):
+
+- network.proxy.allow_bypass (StaticPrefList.yaml:16409-16416, true unless
+  built with proxy bypass protection). Remote Settings' fetch retries a
+  request that failed through a proxy with bypassProxy set
+  (services/settings/Utils.sys.mjs:249-267, :298) unless it is false:
+  ServiceRequest reads it before it sets bypassProxy
+  (toolkit/modules/ServiceRequest.sys.mjs:133-135, :149-151), and so does the
+  retry (Utils.sys.mjs:260). A channel with bypassProxy never asks the proxy
+  service (netwerk/protocol/http/nsHttpChannel.cpp:8074-8076).
+- network.proxy.failover_direct (StaticPrefList.yaml:16399-16405, true in
+  builds with direct failover, Firefox's default, toolkit/moz.configure:
+  1948-1963). When the proxy refuses the connection, cannot be found, times
+  out or resets it (nsHttpChannel.cpp:9797-9802), and the proxy has no
+  failover of its own, a beConservative channel, which every ServiceRequest
+  and the update check is (ServiceRequest.sys.mjs:131;
+  toolkit/mozapps/update/UpdateService.sys.mjs:5654), is sent again with no
+  proxy unless it is false (nsHttpChannel.cpp:4004-4014).
 
 The other checks' proxy prefs (newtab_network_check.py's proxy_prefs) set
-network.proxy.allow_bypass false themselves, so they cannot tell whether the
-build does. This check never takes it from there: PROXY_PREFS is proxy_prefs
-without that pref. It runs two fresh profiles:
+both false themselves, so they cannot tell whether the build does. This check
+builds its own (proxy_prefs): the proxy's address and nothing else, and it
+fails if the profile it starts would set either pref other than as the run
+says. It runs three fresh profiles:
 
-1. "glyph.cfg alone": the profile does not set network.proxy.allow_bypass.
-2. "profile says true": the profile sets it true, as the harness's opposite,
-   or a user in about:config, would. A locked pref reads its locked value
-   whatever the profile says (modules/libpref/Preferences.cpp:1291), so the
-   result must be the same.
+1. "glyph.cfg alone": the profile sets neither pref. The proxy on 127.0.0.1
+   records each request's host and refuses it with 403, except plain HTTP
+   requests for FAKE_HOST, which it answers as a Remote Settings server.
+2. "profile says true": the profile sets both true, as the harness's
+   opposite, or a user in about:config, would. A locked pref reads its locked
+   value whatever the profile says (modules/libpref/Preferences.cpp:1291), so
+   the result must be the same.
+3. "proxy unreachable": the profile sets neither pref, and the proxy's port is
+   one nothing listens on, so every connection to it is refused.
 
 In each it checks:
 
-- the pref: false, locked, false on the default branch, and the glyph.cfg
+- both prefs: false, locked, false on the default branch, and the glyph.cfg
   Firefox loaded (general.config.filename in the GRE directory,
-  extensions/pref/autoconfig/src/nsReadConfig.cpp:252) has the lockPref line;
-  whether the profile has a user value (1: none, 2: true, still ignored);
+  extensions/pref/autoconfig/src/nsReadConfig.cpp:252) has their lockPref
+  lines; whether the profile has a user value of each (none, or true and
+  ignored);
 - ServiceRequest's bypassProxyEnabled is false, and a channel cannot be told
   to skip the proxy: setting nsIHttpChannelInternal.bypassProxy fails and it
   reads false (netwerk/protocol/http/HttpBaseChannel.cpp:4145-4166);
 - a Remote Settings poll of Mozilla's server (Utils.SERVER_URL as the build
-  has it) with the refusing proxy: the proxy sees it and refuses it, the poll
-  fails, and Remote Settings does not retry without the proxy:
-  ServiceRequest.logProxySource, which Utils.fetch calls only just before
-  that retry (Utils.sys.mjs:265), is never called for "remote-settings"; no
-  channel is opened with bypassProxy set; and, for the whole session (startup
-  included), WATCH's stop observer sees no channel try the network without
-  the proxy.
+  has it): the poll fails, and Remote Settings does not retry without the
+  proxy: ServiceRequest.logProxySource, which Utils.fetch calls only just
+  before that retry (Utils.sys.mjs:265), is never called for
+  "remote-settings", and no channel is opened with bypassProxy set. With the
+  refusing proxy, the proxy sees the poll. With the proxy unreachable, no
+  channel to Mozilla's server stops without a proxy at all: a failover to no
+  proxy would be one;
+- for the whole session, startup included, WATCH's stop observer sees no
+  channel try the network without the proxy.
 
 And in run 1, that Remote Settings still works:
 
@@ -58,23 +75,23 @@ And in run 1, that Remote Settings still works:
 - with no proxy: network.proxy.type 0 for the poll's duration (the setting
   "No proxy"; Firefox's default is 5, the system's proxy settings,
   modules/libpref/init/StaticPrefList.yaml:16354; restored after),
-  Utils.SERVER_URL
-  at a Remote Settings server on localhost, and Remote Settings syncs
-  COLLECTION_DIRECT from it, with no channel opened with bypassProxy and
-  nothing reaching the refusing proxy for it. localhost is never sent through
-  a proxy (network.proxy.allow_hijacking_localhost, false,
-  StaticPrefList.yaml:15636), so this sync is the same with a proxy set;
-  what the step changes is that the whole browser has none.
+  Utils.SERVER_URL at a Remote Settings server on localhost, and Remote
+  Settings syncs COLLECTION_DIRECT from it, with no channel opened with
+  bypassProxy. localhost is never sent through a proxy
+  (network.proxy.allow_hijacking_localhost, false, StaticPrefList.yaml:15636),
+  so this sync is the same with a proxy set; what the step changes is that
+  the whole browser has none.
 
 On Linux CI it runs under scripts/ci/net_guard.py with
---allow-dns-file tests/runtime/startup_dns.txt: a retry without the proxy
-looks up firefox.settings.services.mozilla.com, which the guard refuses and
-fails on, so nothing reaches the network.
+--allow-dns-file tests/runtime/startup_dns.txt: a request without the proxy,
+a retry or a failover, looks up firefox.settings.services.mozilla.com, which
+the guard refuses and fails on, so nothing reaches the network.
 
-A Glyph build of main before issue #118 (Firefox 162.0, no lock) fails: the
-pref is true and unlocked, a channel takes bypassProxy, and the poll of
-Mozilla's server is retried without the proxy (logProxySource called, a
-bypassProxy channel opened, the stop observer and the guard see it).
+A Glyph build of main before issue #118 (Firefox 162.0, no lock, run
+48888676025, with the allow_bypass checks only) fails: the pref is true and
+unlocked, a channel takes bypassProxy, and the poll of Mozilla's server is
+retried without the proxy (logProxySource called, a bypassProxy channel
+opened, the stop observer and the guard see it).
 
 Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
 start.
@@ -98,8 +115,8 @@ from urllib.parse import urlsplit
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 
-PREF = "network.proxy.allow_bypass"
-LOCK_LINE = f'lockPref("{PREF}", false);'
+# The prefs Glyph locks false so no system request leaves without the proxy.
+PREFS = ["network.proxy.allow_bypass", "network.proxy.failover_direct"]
 # Mozilla's Remote Settings server (AppConstants.REMOTE_SETTINGS_SERVER_URLS[0]).
 RS_HOST = "firefox.settings.services.mozilla.com"
 # A host only the proxy knows (RFC 6761: .invalid never resolves).
@@ -253,30 +270,35 @@ return true;
 
 COUNTS = "return { bypass: window.__glyphBypass.slice(), retries: window.__glyphRetries.slice() };"
 
-PREF_STATE = _async(f"""
+# Each pref of arguments[0]: its value, lock, default and user value, and
+# whether the glyph.cfg Firefox loaded locks it false.
+PREF_STATE = _async("""
 const P = Services.prefs;
-const name = {json.dumps(PREF)};
-const {{ ServiceRequest }} = ChromeUtils.importESModule("resource://gre/modules/ServiceRequest.sys.mjs");
-const out = {{
-  value: P.getBoolPref(name),
-  locked: P.prefIsLocked(name),
-  defaultValue: P.getDefaultBranch("").getBoolPref(name),
-  userValue: P.prefHasUserValue(name),
-  bypassProxyEnabled: new ServiceRequest().bypassProxyEnabled,
-  cfgName: P.getDefaultBranch("").getStringPref("general.config.filename", ""),
-  cfgHasLock: null,
-}};
-if (out.cfgName) {{
+const { ServiceRequest } = ChromeUtils.importESModule("resource://gre/modules/ServiceRequest.sys.mjs");
+const cfgName = P.getDefaultBranch("").getStringPref("general.config.filename", "");
+let lines = null;
+if (cfgName) {
   const file = Services.dirsvc.get("GreD", Ci.nsIFile);
-  file.append(out.cfgName);
-  try {{
-    out.cfgHasLock = (await IOUtils.readUTF8(file.path)).split(/\\r?\\n/).includes({json.dumps(LOCK_LINE)});
-  }} catch (e) {{
-    out.cfgHasLock = String(e);
-  }}
-}}
+  file.append(cfgName);
+  try {
+    lines = (await IOUtils.readUTF8(file.path)).split(/\\r?\\n/);
+  } catch (e) {
+    lines = String(e);
+  }
+}
+const out = { cfgName, bypassProxyEnabled: new ServiceRequest().bypassProxyEnabled, prefs: {} };
+for (const name of arguments[0]) {
+  out.prefs[name] = {
+    value: P.getBoolPref(name, null),
+    locked: P.prefIsLocked(name),
+    defaultValue: P.getDefaultBranch("").getBoolPref(name, null),
+    userValue: P.prefHasUserValue(name),
+    cfgHasLock: Array.isArray(lines) ? lines.includes(`lockPref("${name}", false);`) : lines,
+  };
+}
 return out;
 """)
+
 
 # Tries to tell a channel (never opened) to skip the proxy.
 SET_BYPASS = """
@@ -345,21 +367,38 @@ class Check:
         return ok
 
 
-def proxy_prefs(net, port):
-    """newtab_network_check.py's proxy prefs without network.proxy.allow_bypass:
-    the value must come from the build."""
-    prefs = net.proxy_prefs(port)
-    prefs.pop(PREF)
-    return prefs
+# The proxy's address and nothing else: no pref that decides whether a request
+# may leave without the proxy (PREFS), which is what this check judges.
+def proxy_prefs(port):
+    return {
+        "network.proxy.type": 1,
+        "network.proxy.http": "127.0.0.1",
+        "network.proxy.http_port": port,
+        "network.proxy.ssl": "127.0.0.1",
+        "network.proxy.ssl_port": port,
+        "network.proxy.no_proxies_on": "",
+    }
 
 
-def session(run, net, args, work, label, user_value, full, check):
+def closed_port():
+    """A port on 127.0.0.1 that nothing listens on."""
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return port
+
+
+def session(run, net, args, work, label, user_value, mode, check):
+    """mode: "full" (run 1), "refusing" (run 2) or "unreachable" (run 3)."""
     proxy = Proxy()
-    prefs = {"remote.prefs.recommended": False, **proxy_prefs(net, proxy.server_address[1])}
+    port = closed_port() if mode == "unreachable" else proxy.server_address[1]
+    prefs = {"remote.prefs.recommended": False, **proxy_prefs(port)}
     if user_value is not None:
-        prefs[PREF] = user_value
-    check(f"[{label}] the profile's prefs set {PREF} only as this run says",
-          prefs.get(PREF) == user_value, prefs.get(PREF))
+        prefs.update({name: user_value for name in PREFS})
+    for name in PREFS:
+        check(f"[{label}] the profile sets {name} only as this run says ({user_value})",
+              prefs.get(name) == user_value, prefs.get(name))
     browser = run.Browser(args.browser, Path(work) / label.replace(" ", "-"))
     local = None
     try:
@@ -369,38 +408,53 @@ def session(run, net, args, work, label, user_value, full, check):
         script(HOOKS)
         time.sleep(args.wait)
 
-        state = script(PREF_STATE)
-        print(f"[{label}] {PREF}: {json.dumps(state)}")
-        check(f"[{label}] {PREF} reads false", state["value"] is False, state)
-        check(f"[{label}] {PREF} is locked", state["locked"] is True, state)
-        check(f"[{label}] {PREF} is false on the default branch", state["defaultValue"] is False, state)
-        check(f"[{label}] the glyph.cfg Firefox loaded has {LOCK_LINE}", state["cfgHasLock"] is True, state)
-        check(f"[{label}] the profile has {'no' if user_value is None else 'its own'} user value of {PREF}",
-              state["userValue"] is (user_value is not None), state)
-        check(f"[{label}] ServiceRequest's bypassProxyEnabled is false", state["bypassProxyEnabled"] is False, state)
+        state = script(PREF_STATE, PREFS)
+        print(f"[{label}] prefs: {json.dumps(state)}")
+        for name in PREFS:
+            st = state["prefs"][name]
+            check(f"[{label}] {name} reads false", st["value"] is False, st)
+            check(f"[{label}] {name} is locked", st["locked"] is True, st)
+            check(f"[{label}] {name} is false on the default branch", st["defaultValue"] is False, st)
+            check(f"[{label}] the glyph.cfg Firefox loaded ({state['cfgName']}) locks {name} false",
+                  st["cfgHasLock"] is True, st)
+            check(f"[{label}] the profile has {'no' if user_value is None else 'its own'} user value of {name}",
+                  st["userValue"] is (user_value is not None), st)
+        check(f"[{label}] ServiceRequest's bypassProxyEnabled is false",
+              state["bypassProxyEnabled"] is False, state)
 
         got = script(SET_BYPASS)
         print(f"[{label}] setting bypassProxy on a channel: {got}")
         check(f"[{label}] a channel cannot be told to skip the proxy (bypassProxy refused, reads false)",
               got["error"] is not None and got["reads"] is False, got)
 
+        tag = "proxy unreachable" if mode == "unreachable" else "refusing proxy"
         before = script(COUNTS)
+        d0 = len(script("return window.__glyphDirect || [];"))
         p0 = len(proxy.seen)
         got = script(POLL, None, None, False)
         time.sleep(3)
         after = script(COUNTS)
+        stopped = script("return window.__glyphDirect || [];")[d0:]
         hosts = sorted({h for _, h, _ in proxy.seen[p0:]})
         retries = [r for r in after["retries"][len(before["retries"]):] if r["service"] == "remote-settings"]
         bypass = after["bypass"][len(before["bypass"]):]
+        to_rs = [d for d in stopped if urlsplit(d["url"]).hostname == RS_HOST]
         print(f"[{label}] poll of {got['server']}: {got['error']}; proxy saw {hosts}; "
-              f"retries {retries}; bypassProxy channels {bypass}")
-        check(f"[{label}] refusing proxy: the poll of Mozilla's server went to the proxy", RS_HOST in hosts, hosts)
-        check(f"[{label}] refusing proxy: the poll failed", got["error"] is not None, got)
-        check(f"[{label}] refusing proxy: Remote Settings did not retry without the proxy "
+              f"retries {retries}; bypassProxy channels {bypass}; stopped without a proxy {to_rs}")
+        if mode == "unreachable":
+            # The profile points at the closed port, not at this listening proxy.
+            check(f"[{label}] {tag}: the profile's proxy is the closed port (the listening proxy saw nothing)",
+                  not proxy.seen and port != proxy.server_address[1], proxy.seen[:5])
+        else:
+            check(f"[{label}] {tag}: the poll of Mozilla's server went to the proxy", RS_HOST in hosts, hosts)
+        check(f"[{label}] {tag}: the poll failed", got["error"] is not None, got)
+        check(f"[{label}] {tag}: Remote Settings did not retry without the proxy "
               "(ServiceRequest.logProxySource not called)", not retries, retries)
-        check(f"[{label}] refusing proxy: no channel was opened with bypassProxy set", not bypass, bypass)
+        check(f"[{label}] {tag}: no channel was opened with bypassProxy set", not bypass, bypass)
+        check(f"[{label}] {tag}: no channel to Mozilla's server stopped without a proxy "
+              "(no retry, no failover to no proxy)", not to_rs, to_rs)
 
-        if full:
+        if mode == "full":
             # Through a working proxy.
             proxy.collection = COLLECTION_PROXIED
             p0 = len(proxy.seen)
@@ -460,8 +514,9 @@ def main(argv=None):
     check = Check()
     with tempfile.TemporaryDirectory(prefix="glyph-proxy-bypass-") as work:
         try:
-            session(run, net, args, work, "glyph.cfg alone", None, True, check)
-            session(run, net, args, work, "profile says true", True, False, check)
+            session(run, net, args, work, "glyph.cfg alone", None, "full", check)
+            session(run, net, args, work, "profile says true", True, "refusing", check)
+            session(run, net, args, work, "proxy unreachable", None, "unreachable", check)
         except run.BrowserDied as e:
             print(f"The browser did not start or stopped: {e}", file=sys.stderr)
             return 2

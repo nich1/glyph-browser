@@ -2,12 +2,12 @@
 
 How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked against the pinned Firefox source, **Firefox 162.0**.
 
-- [`settings/glyph.cfg`](../settings/glyph.cfg) holds preferences (Firefox autoconfig). `defaultPref` sets a default the user can change. `lockPref` is used where a decision says a feature is removed, and for `network.proxy.allow_bypass`, so Firefox's own services cannot skip the user's proxy ([Proxy](#background-connections-through-the-users-proxy)).
+- [`settings/glyph.cfg`](../settings/glyph.cfg) holds preferences (Firefox autoconfig). `defaultPref` sets a default the user can change. `lockPref` is used where a decision says a feature is removed, and for `network.proxy.allow_bypass` and `network.proxy.failover_direct`, so a system request that fails through the user's proxy is not sent again without it ([Proxy](#background-connections-through-the-users-proxy)).
 - [`settings/policies.json`](../settings/policies.json) holds enterprise policies, for things a policy does better than a preference.
 
 Every location below is a `path:line` in the Firefox 162.0 source tree. "Upstream" is Firefox 162.0's own default on desktop. Measurements of a Glyph build name the version they were made on. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 90 preferences (31 `lockPref`, 59 `defaultPref`) and 13 top-level policies.
+Totals: 91 preferences (32 `lockPref`, 59 `defaultPref`) and 13 top-level policies.
 
 ## Summary by decision
 
@@ -33,7 +33,7 @@ Totals: 90 preferences (31 `lockPref`, 59 `defaultPref`) and 13 top-level polici
 | Privacy | DNS: DoH, Quad9 preselected, system DNS fallback | Preferences; first-run choice needs a patch | [DNS](#privacy-dns) |
 | Privacy | Default search: DuckDuckGo | Policy | [Search](#privacy-default-search-and-background-connections-search-suggestions) |
 | Background connections | Keep: update checks, CRLite, blocklists, extension updates, uBlock lists, captive portal | Upstream defaults, nothing removed | [Keep](#background-connections-keep) |
-| Background connections | Keep: these connections go through the user's proxy, never around it (no line of its own; issue #118) | A locked preference | [Through the user's proxy](#background-connections-through-the-users-proxy) |
+| Background connections | Keep: a request that fails through the user's proxy is not retried or sent without it (no line of its own; issue #118) | Two locked preferences | [Through the user's proxy](#background-connections-through-the-users-proxy) |
 | Background connections | On, with a first-run toggle: search suggestions | Preferences; toggle needs a patch | [Search](#privacy-default-search-and-background-connections-search-suggestions) |
 | Background connections | Only when needed: OpenH264 when a site first needs it, push once a site has a subscription, Widevine after DRM is on; no connection at startup until the feature has been used | A preference and two patches | [Only when needed](#background-connections-only-when-needed) |
 | Background connections | Location: OS services, after permission | Preference | [Location](#background-connections-location) |
@@ -314,6 +314,7 @@ Nothing is set; these are left at upstream defaults so they keep working.
 | Preference | Glyph | Upstream | Verified at |
 |---|---|---|---|
 | `network.proxy.allow_bypass` | `lockPref` false | true, false only in builds with `--enable-proxy-bypass-protection` | `modules/libpref/init/StaticPrefList.yaml:16409-16416` (bool, mirrored as `StaticPrefs::network_proxy_allow_bypass`); build option at `toolkit/moz.configure:1935-1946` |
+| `network.proxy.failover_direct` | `lockPref` false | true in builds with direct failover, Firefox's default (`--disable-proxy-direct-failover` removes the preference) | `modules/libpref/init/StaticPrefList.yaml:16399-16405` (bool, inside `#ifdef MOZ_PROXY_DIRECT_FAILOVER`, mirrored as `StaticPrefs::network_proxy_failover_direct`); build option at `toolkit/moz.configure:1948-1963` |
 
 Firefox's Remote Settings, which carries CRLite, the blocklists and the site-fix lists of the Keep list, fetches through `Utils.fetch`. When a request fails through a proxy, it retries it once with `bypassProxy` set (`services/settings/Utils.sys.mjs:253-267`, `:298`), unless the request already had it, the browser is shutting down or offline, the request did not use a proxy, or this preference is false (`:255-261`). A channel with `bypassProxy` never asks the proxy service (`netwerk/protocol/http/nsHttpChannel.cpp:8074-8076`), so the retry leaves with the user's own address, to Mozilla's servers, against the user's proxy choice (issue #118). Glyph locks the preference false. Every reader of it in Firefox 162.0, outside tests, and what each does with false:
 
@@ -323,16 +324,26 @@ Firefox's Remote Settings, which carries CRLite, the blocklists and the site-fix
 | `HttpBaseChannel::BypassProxy` (`netwerk/protocol/http/HttpBaseChannel.cpp:4145-4147`) | false for every channel: proxy resolution always runs (`nsHttpChannel.cpp:8074-8076`); a content process sends the same value to the parent (`HttpChannelChild.cpp:2716`), whose `DoAsyncOpen` receives it and does not use it (`HttpChannelParent.cpp:430`) |
 | `HttpBaseChannel::SetBypassProxy` (`HttpBaseChannel.cpp:4157-4166`) | refuses, `NS_ERROR_FAILURE` |
 
+The second way out is the failover. When a request's proxy refuses the connection, cannot be found, times out or resets it, the channel asks the proxy service for the proxy's failover (`nsHttpChannel.cpp:9797-9802`, `:3992-4026`). With none (a single proxy, as the manual settings give unless an extension adds more, has no next entry: `netwerk/base/nsProtocolProxyService.cpp:1748`), a request with `beConservative` set is sent again with no proxy while `network.proxy.failover_direct` is true (`nsHttpChannel.cpp:4004-4014`). Every `ServiceRequest` sets `beConservative` (`ServiceRequest.sys.mjs:131`), so this covers Remote Settings, the plugin and add-on checks above, and the update check, which sets it too (`toolkit/mozapps/update/UpdateService.sys.mjs:5654`). Its only reader is that line. With it false:
+
+- such a request fails, as any other request whose proxy is down already does: a request without `beConservative` never fails over to no proxy;
+- a proxy list with more entries (from a PAC file, the system settings or an extension) still moves to its next entry, `DIRECT` included if the list names it, because the proxy service returns that entry before the preference is read (`nsProtocolProxyService.cpp:1748-1754`);
+- ordinary page loads are unchanged: they are not `beConservative`.
+
 The only callers that ask for `bypassProxy` are Remote Settings (`Utils.sys.mjs:266`, `:298`) and telemetry's ping sender (`toolkit/components/telemetry/app/TelemetrySend.sys.mjs:1450-1469`), which Glyph turns off ([Telemetry](#privacy-telemetry)) and which also checks `bypassProxyEnabled` (`:1455`) first. The other users of `ServiceRequest` never pass it: the plugin update checks (`toolkit/modules/GMPInstallManager.sys.mjs:75`, `:96`), add-on metadata and update checks (`toolkit/mozapps/extensions/internal/AddonRepository.sys.mjs:469`, `AddonUpdateChecker.sys.mjs:264`), `ProductAddonChecker.sys.mjs:105`, `:237`, `:461`, and the WebCompat add-on's own `moz-extension:` reads (`browser/extensions/webcompat/experiment-apis/remoteSettings.js:38-42`). What stays the same with the lock:
 
 - Remote Settings through a proxy that works: the request succeeds through it, and the retry is only for a failed request.
 - Users with no proxy: a request that used no proxy is never retried (`Utils.sys.mjs:259`), and `ServiceRequest` sets nothing more.
-- The updater and the captive portal check use a plain `XMLHttpRequest` (`toolkit/mozapps/update/UpdateService.sys.mjs:5646`, `toolkit/components/captivedetect/CaptiveDetect.sys.mjs:39`), with no `bypassProxy`; neither code nor `netwerk/base/CaptivePortalService.cpp` reads the preference.
-- A host the user wants reached without the proxy: the proxy settings' "No proxy for" list (`network.proxy.no_proxies_on`, `modules/libpref/init/all.js:1421`) is applied by the proxy service itself (`netwerk/base/nsProtocolProxyService.cpp:2258-2261`), whatever this preference is. That is why it is locked: nothing a user needs depends on it.
+- Users with a working proxy or none: neither preference is read; both act only after a request failed through a proxy.
+- The updater uses a plain `XMLHttpRequest` (`toolkit/mozapps/update/UpdateService.sys.mjs:5646`) with no `bypassProxy`. Its update check sets `beConservative` (`:5654`), so with the user's proxy down the check now fails instead of going to Glyph's feed without the proxy; it runs again at the next interval.
+- The captive portal check uses a plain `XMLHttpRequest` (`toolkit/components/captivedetect/CaptiveDetect.sys.mjs:39`) with neither flag; it and `netwerk/base/CaptivePortalService.cpp` read neither preference.
+- A host the user wants reached without the proxy: the proxy settings' "No proxy for" list (`network.proxy.no_proxies_on`, `modules/libpref/init/all.js:1421`) is applied by the proxy service itself (`netwerk/base/nsProtocolProxyService.cpp:2258-2261`), whatever these preferences are. That is why they are locked: nothing a user needs depends on them.
+
+This is about HTTP requests that fail through the proxy. It does not change what never used the proxy: plain DNS lookups to the system resolver (the connectivity service and the filtering-network checks, `tests/runtime/startup_dns.txt`, issue #119), and connections a page makes outside HTTP, such as WebRTC's.
 
 It is a preference rather than the build option because `--enable-proxy-bypass-protection` (`toolkit/moz.configure:1935-1946`) also changes other things: it turns off the "Share URL" menu item (`browser/app/profile/firefox.js:3733-3736`), shows "Email Link" on macOS (`browser/base/content/browser-menubar.inc.xhtml:48`), stops remote addresses in the GTK file picker (`widget/gtk/nsFilePicker.cpp:697-701`), and skips the host name lookup in the profile lock (`toolkit/profile/nsProfileLock.cpp:319`).
 
-**Checked by** `tests/runtime/proxy_bypass_check.py`, in a profile that does not set the preference and in one that sets it true: it reads false, locked and from the `glyph.cfg` Firefox loaded; no channel accepts `bypassProxy`; a Remote Settings poll of Mozilla's server through a proxy that refuses it is not retried without it; and Remote Settings still syncs through a working proxy and, with no proxy, from a local server. On Linux CI it runs under `scripts/ci/net_guard.py`, which fails on any lookup or packet beyond the machine. CI runs it after the Linux build and in the Windows runtime test.
+**Checked by** `tests/runtime/proxy_bypass_check.py`, in a profile that sets neither preference, in one that sets both true, and in one whose proxy port nothing listens on: both read false, locked and from the `glyph.cfg` Firefox loaded; no channel accepts `bypassProxy`; a Remote Settings poll of Mozilla's server is neither retried without the proxy (through a proxy that refuses it) nor failed over to no proxy (with the proxy unreachable); and Remote Settings still syncs through a working proxy and, with no proxy, from a local server. The check sets neither preference itself, unlike the other network checks' harness. On Linux CI it runs under `scripts/ci/net_guard.py`, which fails on any lookup or packet beyond the machine. CI runs it after the Linux build and in the Windows runtime test.
 
 ## Background connections: Location
 

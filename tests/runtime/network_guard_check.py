@@ -69,11 +69,14 @@ const P = Services.prefs;
 const name = "network.proxy.allow_bypass";
 const url = Utils.SERVER_URL + "/";
 const allow = arguments[0];
-const before = P.getBoolPref(name);
 const locked = P.prefIsLocked(name);
 if (locked) {
   P.unlockPref(name);
 }
+// Read after unlocking: a locked pref reads its default, not its user value
+// (modules/libpref/Preferences.cpp:1291).
+const before = P.getBoolPref(name);
+const hadUserValue = P.prefHasUserValue(name);
 P.setBoolPref(name, allow);
 let error = null, status = null;
 try {
@@ -81,12 +84,18 @@ try {
 } catch (e) {
   error = String(e);
 } finally {
-  P.setBoolPref(name, before);
+  // Put back what was there: the user value, or none.
+  if (hadUserValue) {
+    P.setBoolPref(name, before);
+  } else {
+    P.clearUserPref(name);
+  }
   if (locked) {
     P.lockPref(name);
   }
 }
-return { url, status, error, before, locked, relocked: P.prefIsLocked(name) };
+return { url, status, error, before, hadUserValue, userValueAfter: P.prefHasUserValue(name), locked,
+         relocked: P.prefIsLocked(name) };
 })();
 """
 
@@ -168,9 +177,11 @@ def main(argv=None):
             caught = [d for d in direct if d["left"] and urlsplit(d["url"]).hostname == host]
             check("2. with network.proxy.allow_bypass true, Remote Settings retries without the proxy, "
                   "and the stop observer catches it", caught, direct)
-            check("2. ... and the pref is false again afterwards, and locked again if it was",
+            check("2. ... and the pref is false again afterwards, locked again if it was, with a user value "
+                  "only if it had one",
                   browser.script("chrome", 'return Services.prefs.getBoolPref("network.proxy.allow_bypass");')
-                  is False and got["relocked"] == got["locked"], got)
+                  is False and got["relocked"] == got["locked"] and got["userValueAfter"] == got["hadUserValue"],
+                  got)
 
             # 3. A request without the proxy, on purpose.
             got, hosts, direct = step(DIRECT_FETCH, TARGET)
