@@ -195,6 +195,15 @@ zizmor) catch some of these; the rest only you can check.
   (`Firefox`, `Mozilla\Firefox`). List each hit in the description as removed,
   allowed by `docs/DECISIONS.md`, or left with an issue. The installer was
   shipped with an install ping and a key under Firefox's name (#34).
+- **Startup order is read in the code, not assumed.** When a change depends
+  on one startup step running before another (two modules' `init`, a
+  database being ready, a theme installed), name the line that orders
+  them. Listeners of one category run sorted by entry name, not in
+  manifest order (`xpcom/components/nsCategoryManager.cpp:199-214`, called
+  from `BrowserUtils.callModulesFromCategory`), and `final-ui-startup` work
+  can come after what a new profile shows first. The runtime test checks
+  the case that only the right order passes, counting what started rather
+  than waiting for it to finish (#44, #110).
 - **Every fetch a Firefox component can make is listed.** A design or change
   that runs a Firefox component (a page such as about:welcome, a module such
   as the DoH heuristics, a service) follows its code path, constructors and

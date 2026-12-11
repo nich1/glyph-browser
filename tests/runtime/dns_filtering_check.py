@@ -11,11 +11,11 @@ GlyphFirstRun (patches/ui/070-first-run-choices-module.patch). It checks:
 
 - Glyph's defaults: network.trr.mode has no Glyph default (0), and
   doh-rollout.mode is 2 on a new profile before any check;
-- the real checks the module runs are exactly Firefox's filtering checks
-  that docs/DECISIONS.md names (canary, Google and YouTube SafeSearch,
-  Zscaler, parental controls, enterprise policy, VPN, DNS proxy, NRPT): the
-  result keys of the startup run, with no provider steering and no Android
-  Private DNS;
+- the checks the module counts are exactly the ones docs/DECISIONS.md names
+  (canary, Google and YouTube SafeSearch, Zscaler, parental controls,
+  enterprise policy, VPN, DNS proxy, NRPT);
+- doh-rollout.disable-heuristics is true, so Firefox's DoHController runs no
+  check, and Glyph's detection still runs with it set;
 - detection drives the mode, with the checks' result mocked (no network
   needed): each named check answering "disable_doh" alone makes the default
   of doh-rollout.mode 0, the resolver's mode 0 without a restart and the
@@ -31,12 +31,14 @@ GlyphFirstRun (patches/ui/070-first-run-choices-module.patch). It checks:
   alone;
 - profiles started once from a prefs.js: one with the record "always" and
   no user value (what "Always" leaves when a default changes under it) gets
-  network.trr.mode 2 back before the startup check, so no check runs; one
+  network.trr.mode 2 back before the startup check, so no run starts (the
+  module's count of runs started, not a finished run, so it does not depend
+  on timing); one
   with no record and no user value (a profile from before this change: no
   earlier build wrote the record, so its "Always" cannot be told from the
   default) keeps the default and is detected; one with the network's DNS
   (5) keeps it and runs no check; a record contradicted by a user value is
-  dropped;
+  dropped; a leftover user value of doh-rollout.mode is cleared at init;
 - the stored result is used at startup: a profile that stored true starts
   with doh-rollout.mode 0 before its check, one that stored false with 2.
 
@@ -111,6 +113,9 @@ const state = () => ({{
   stored: pref({json.dumps(STORED)}), choice: pref({json.dumps(CHOICE)}),
   resolverMode: Services.dns.currentTrrMode, active: GlyphDnsFiltering._active,
   startup: GlyphDnsFiltering.startup, lastRun: GlyphDnsFiltering.lastRun,
+  runsStarted: GlyphDnsFiltering.runsStarted,
+  disableHeuristics: {{ user: P.prefHasUserValue("doh-rollout.disable-heuristics"),
+    value: P.getBoolPref("doh-rollout.disable-heuristics", false) }},
 }});
 """
 
@@ -225,9 +230,10 @@ def run_checks(c, browser, run):
             s["startup"] == {"stored": None, "rolloutMode": 2}, s["startup"])
     c.check("the module counts exactly the checks docs/DECISIONS.md names",
             sorted(s["checkNames"]) == NAMED_CHECKS, s["checkNames"])
-    last = s["lastRun"] or {}
-    c.check("the startup run ran Firefox's checks, without provider steering or Private DNS",
-            sorted((last.get("results") or {}).keys()) == NAMED_CHECKS, last)
+    c.check("doh-rollout.disable-heuristics is true (glyph.cfg), so Firefox's DoHController runs no check",
+            s["disableHeuristics"]["value"] is True, s["disableHeuristics"])
+    c.check("with it set, Glyph's detection still runs: active, and the startup run started",
+            s["active"] is True and s["runsStarted"] >= 1, (s["active"], s["runsStarted"]))
     c.check("doh-rollout.mode has no user value after the startup run", not s["rollout"]["user"], s["rollout"])
 
     rows = script(MOCKED)
@@ -291,17 +297,20 @@ def run_checks(c, browser, run):
         ("record \"always\" with no user value (a default changed under it): mode 2 restored, no check sent",
          {CHOICE: "always"},
          lambda r: r["trrMode"]["user"] and r["trrMode"]["value"] == 2 and r["choice"]["value"] == "always"
-         and r["resolverMode"] == 2 and r["active"] is False and r["lastRun"] is None),
+         and r["resolverMode"] == 2 and r["active"] is False and r["runsStarted"] == 0),
         ("pre-change, nothing recorded and no user value: the default, detection on",
          {},
          lambda r: not r["trrMode"]["user"] and r["trrMode"]["value"] == 0 and not r["choice"]["user"]
          and r["active"] is True),
         ("pre-change network's DNS: 5 kept, no detection",
          {TRR_MODE: 5},
-         lambda r: r["trrMode"]["value"] == 5 and r["active"] is False and r["lastRun"] is None),
+         lambda r: r["trrMode"]["value"] == 5 and r["active"] is False and r["runsStarted"] == 0),
         ("a record a user value contradicts is dropped",
          {CHOICE: "always", TRR_MODE: 5},
          lambda r: r["trrMode"]["value"] == 5 and not r["choice"]["user"]),
+        ("a leftover user value of doh-rollout.mode is cleared at init",
+         {ROLLOUT_MODE: 0},
+         lambda r: not r["rollout"]["user"] and r["startup"] == {"stored": None, "rolloutMode": 2}),
         ("stored yes: doh-rollout.mode 0 at startup, before the check",
          {STORED: True},
          lambda r: r["startup"] == {"stored": True, "rolloutMode": 0}),

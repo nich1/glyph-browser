@@ -14,13 +14,22 @@ network.trr.mode (the first-run screen's "Always" 2 or "Use the network's
 DNS" 5, Settings' Custom 2 or 3 and Off 5, config/privacy.mjs:3635-3660)
 wins, and the module stops checking while it is not 0.
 
-Why not Firefox's DoHController. It never runs a check in Glyph: Glyph's
-policies.json is active without DNSOverHTTPS, so maybeEnableHeuristics stops
-at "policy_without_doh" (toolkit/components/doh/DoHController.sys.mjs:
-222-249; DoHHeuristics.sys.mjs:299-305), and its init first waits for
-DoHConfig, which loads Remote Settings (DoHController.sys.mjs:148-149). It
-only ever sets or clears user values of doh-rollout.mode (:471-506), so the
-default branch this module writes survives it.
+Why not Firefox's DoHController, and how it is kept out. Its init first
+waits for DoHConfig, which loads Remote Settings
+(toolkit/components/doh/DoHController.sys.mjs:148-149), and its heuristics
+end in Heuristics.run() with provider steering (:359). glyph.cfg sets
+doh-rollout.disable-heuristics to true, so maybeEnableHeuristics returns at
+its first line (:218) before it reads a policy, runs a check or writes
+doh-rollout.mode or doh-rollout.uri (:253-284, :489). That holds whether or
+not an enterprise policy is active; with Glyph's policies.json active it
+would also stop at "policy_without_doh" (:222-249). Settings' "Default"
+clears only the user value of that pref (config/privacy.mjs:3666), so the
+default stays true; DoHController itself only ever sets it to true (:258,
+:669). The pref has no other reader in Firefox 161 (Settings declares it,
+config/privacy.mjs:3474-3477, without using it), and this module does not
+read it. DoHController only ever sets or clears user values of
+doh-rollout.mode (:471-506), so the default branch this module writes
+survives it.
 
 Why not Heuristics.run(). It runs the checks (DoHHeuristics.sys.mjs:41-62)
 and then, when none tripped, providerSteering() (:69-70), whose first line
@@ -102,10 +111,10 @@ index 1dc6dcb..8ad36e4 100644
  #endif
 diff --git a/browser/components/protections/GlyphDnsFiltering.sys.mjs b/browser/components/protections/GlyphDnsFiltering.sys.mjs
 new file mode 100644
-index 0000000..4a8bbdd
+index 0000000..9ce5b64
 --- /dev/null
 +++ b/browser/components/protections/GlyphDnsFiltering.sys.mjs
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,349 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -232,6 +241,12 @@ index 0000000..4a8bbdd
 +
 +  /** The last run: {reason, results, filtering, applied}. */
 +  lastRun: null,
++
++  /**
++   * How many runs have started this session, counted when a run begins, so
++   * a test can tell "no check was sent" without waiting for one to finish.
++   */
++  runsStarted: 0,
 +
 +  /**
 +   * Applies the stored result, then checks if the effective network.trr.mode
@@ -384,6 +399,7 @@ index 0000000..4a8bbdd
 +  run(reason) {
 +    let generation = ++this._generation;
 +    let start = Date.now();
++    this.runsStarted++;
 +    let running = (async () => {
 +      let results;
 +      try {

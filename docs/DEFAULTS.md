@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 86 preferences (28 `lockPref`, 58 `defaultPref`) and 13 top-level policies.
+Totals: 87 preferences (28 `lockPref`, 59 `defaultPref`) and 13 top-level policies.
 
 ## Summary by decision
 
@@ -236,6 +236,7 @@ All three are upstream defaults, pinned.
 |---|---|---|---|
 | `network.trr.mode` | not set (Firefox's 0: `doh-rollout.mode` decides) | 0 | `modules/libpref/init/StaticPrefList.yaml:16456-16459` |
 | `doh-rollout.mode` | `defaultPref` 2 (DoH first, system DNS fallback); set to 0 on the default branch by `GlyphDnsFiltering` while a filtering network is detected | not set | `netwerk/dns/TRRServiceBase.h:25`, read at `TRRServiceBase.cpp:140-145` |
+| `doh-rollout.disable-heuristics` | `defaultPref` true: Firefox's DoH rollout (`DoHController`) returns before running its checks or writing `doh-rollout.mode` or `doh-rollout.uri`, with or without an active policy | not set (read as false) | `toolkit/components/doh/DoHController.sys.mjs:86`, read at `:218` |
 | `network.trr.uri` | `defaultPref` `https://dns.quad9.net/dns-query` | empty | `modules/libpref/init/all.js:3244` |
 | `network.trr.custom_uri` | `defaultPref` `https://dns.quad9.net/dns-query` | empty | `modules/libpref/init/all.js:3247` |
 | `network.trr.default_provider_uri` | `defaultPref` `https://dns.quad9.net/dns-query` | `https://mozilla.cloudflare-dns.com/dns-query` | `modules/libpref/init/StaticPrefList.yaml:16462` |
