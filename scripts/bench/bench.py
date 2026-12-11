@@ -461,7 +461,7 @@ def browser_kind(exe):
 
 # ---------------------------------------------------------------- Windows processes
 
-def descendants(procs, root, created=None, since=None):
+def descendants(procs, root, created=None, since=None, known=None):
     """ROOT, if it still runs, and every process descended from it, given
     PROCS as {pid: (parent pid, name)}. A process whose parent has exited
     keeps that parent's pid, so the walk starts from ROOT's pid even after
@@ -473,7 +473,11 @@ def descendants(procs, root, created=None, since=None):
     runner's own, say, whose parent exited long ago) can name ROOT's id as its
     parent. With CREATED(pid), the creation time, and SINCE, the time just
     before ROOT was started, only processes created at or after SINCE are
-    taken: none of the browser's can be older than its launch."""
+    taken: none of the browser's can be older than its launch.
+
+    KNOWN are processes found in the tree before, now perhaps exited: the
+    walk starts from them too, so a browser that restarts itself (the old
+    main process starts a new one and exits) is still followed."""
     children = {}
     for pid, (ppid, _) in procs.items():
         if pid == ppid:
@@ -487,7 +491,7 @@ def descendants(procs, root, created=None, since=None):
         t = created(root)
         if t is None or t < since:
             return set()
-    seen, todo = set(), [root]
+    seen, todo = set(), [root, *(known or ())]
     while todo:
         pid = todo.pop()
         if pid in seen:
@@ -560,6 +564,7 @@ class Win32:
         self.WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         self.u32.EnumWindows.argtypes = [self.WNDENUMPROC, wintypes.LPARAM]
         self.wintypes = wintypes
+        self._known = {}  # (root, launch time): processes seen in that tree
 
     @staticmethod
     def _filetime(ft):
@@ -625,8 +630,15 @@ class Win32:
         """ROOT's process tree; SINCE is the time just before ROOT started
         (see descendants). This script and the processes above it are never
         part of it, whatever the process list says."""
-        pids = descendants(self.processes(), root, self.created, since)
-        return pids - self.protected
+        return self._walk(self.processes(), root, since)
+
+    def _walk(self, procs, root, since):
+        """The tree, remembering every process found in it for this launch
+        (see descendants, KNOWN)."""
+        known = self._known.setdefault((root, since), set())
+        pids = descendants(procs, root, self.created, since, known) - self.protected
+        known |= pids
+        return pids
 
     @property
     def protected(self):
@@ -659,7 +671,7 @@ class Win32:
     def tree_memory(self, root, since):
         """(total bytes, {pid: bytes or None}, {pid: exe name})."""
         procs = self.processes()
-        pids = descendants(procs, root, self.created, since) - self.protected
+        pids = self._walk(procs, root, since)
         each = {pid: self.private_working_set(pid) for pid in pids}
         return sum(v for v in each.values() if v), each, {pid: procs[pid][1] for pid in pids}
 
@@ -1333,6 +1345,10 @@ def selftest():
     expect(descendants(procs, 10) == {10, 11, 50, 51}, "without times the stale child is (wrongly) taken")
     expect(descendants({10: (1, "old")}, 10, {10: 1}.get, 5) == set(), "a root older than the launch")
     expect(descendants(procs, 10, {10: 5}.get, 5) == {10}, "an unreadable child is left out")
+    # The browser restarted itself: main process 11 started 12 and exited.
+    procs = {12: (11, "new main"), 13: (12, "content")}
+    expect(descendants(procs, 10, {12: 7, 13: 8}.get, 5, known={10, 11}) == {12, 13}, "followed across a restart")
+    expect(descendants(procs, 10, {12: 7, 13: 8}.get, 5) == set(), "lost without the known processes")
 
     bases = {"Glyph": "g", "Firefox": "f"}
     expect(parse_spec("Glyph", bases) == ("Glyph", "Glyph", []), "plain spec")
