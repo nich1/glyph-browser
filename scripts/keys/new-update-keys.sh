@@ -23,10 +23,14 @@
 #      (toolkit/mozapps/update/updater/moz.build, lines 110-131 in 161.0.1)
 #      to keys/update/: the primary slots get glyph-mar-1, the secondary
 #      slots glyph-mar-2;
-#   4. uploads the signing key to GitHub Actions secrets through stdin, never
-#      on a command line or the screen:
+#   4. uploads the signing key through stdin, never on a command line or the
+#      screen, as secrets of the GitHub environments `release` and `nightly`
+#      (docs/release.md, section 4), never as repository secrets, which any
+#      workflow on any branch could read:
 #        GLYPH_MAR_SIGNING_P12           base64 of glyph-mar-1.p12
 #        GLYPH_MAR_SIGNING_P12_PASSWORD  its passphrase
+#      it refuses to start while either secret still exists at repository
+#      level (gh secret list, names only);
 #   5. waits while you attach the private files to Vaultwarden;
 #   6. overwrites and deletes the temporary folder.
 # It never prints private material.
@@ -41,6 +45,9 @@ secondary_slots=(release_secondary.der nightly_aurora_level3_secondary.der dep2.
 out_dir="keys/update"
 secret_p12="GLYPH_MAR_SIGNING_P12"
 secret_pass="GLYPH_MAR_SIGNING_P12_PASSWORD"
+# The only places the signing secrets go: the environments of the two signing
+# jobs (release.yml and nightly.yml), never the repository level.
+secret_envs=(release nightly)
 signing="glyph-mar-1"
 recovery="glyph-mar-2"
 
@@ -74,7 +81,7 @@ release before any update is signed with it:
      primary slots and C in the secondary slots, still signed with A.
   2. Once most users run N or later, ship release M with C primary and the
      recovery key B secondary, still signed with A.
-  3. Point the CI secrets at C and sign every release after M with C.
+  3. Point the CI secrets (environments release and nightly) at C and sign every release after M with C.
 
 If A leaked, shorten this to one release signed with A that trusts only C and
 B, and ship it fast. docs/keys.md has the details.
@@ -123,6 +130,18 @@ if ((!dry_run)); then
   gh auth status > /dev/null 2>&1 || die "gh is not signed in: run gh auth login"
   repo="$(gh repo view --json nameWithOwner -q .nameWithOwner)" \
     || die "gh cannot tell which GitHub repository this is"
+  # The signing secrets belong in the release and nightly environments only.
+  # A repository-level copy would reach every workflow on every branch, so
+  # refuse before any key is made. gh lists names only, never values.
+  repo_secrets="$(gh secret list --repo "$repo" --json name --jq '.[].name')" \
+    || die "could not list the repository-level secrets of $repo"
+  for s in "$secret_p12" "$secret_pass"; do
+    if grep -qxF "$s" <<<"$repo_secrets"; then
+      die "$repo still has $s as a repository-level secret. Delete it first
+(gh secret delete $s --repo $repo); the script sets it only in the
+environments ${secret_envs[*]}."
+    fi
+  done
 fi
 
 # 2. A fresh folder only this user can read. Every file below is created
@@ -168,7 +187,7 @@ on_exit() {
       rm -f "${written[@]}"
       say "Stopped before the end: removed the certificates it had written."
       if ((!dry_run)); then
-        say "The GitHub secrets may already hold the discarded signing key. Run the"
+        say "The release or nightly environment may already hold the discarded signing key. Run the"
         say "script again; it replaces them."
       fi
     fi
@@ -252,12 +271,16 @@ for f in "${written[@]}"; do say "  $(basename "$f")  ($(wc -c < "$f" | tr -d ' 
 # 4. Upload the signing key. gh reads each value from stdin.
 say ""
 if ((dry_run)); then
-  say "Dry run: NOT uploading. A real run would set the GitHub Actions secrets"
-  say "$secret_p12 and $secret_pass with gh secret set."
+  say "Dry run: NOT uploading. A real run would set $secret_p12 and $secret_pass"
+  say "in the GitHub environments ${secret_envs[*]} with gh secret set --env <environment>."
 else
-  say "Uploading the signing key to the GitHub Actions secrets of $repo"
-  gh secret set "$secret_p12" --repo "$repo" < "$signing.p12.b64"
-  gh secret set "$secret_pass" --repo "$repo" < "$signing.p12.pass.txt"
+  for env in "${secret_envs[@]}"; do
+    say "Uploading the signing key to the $env environment of $repo"
+    gh secret set "$secret_p12" --env "$env" --repo "$repo" < "$signing.p12.b64" \
+      || die "could not set $secret_p12 in the $env environment. Create the environments release and nightly first (docs/release.md, section 5, step 6), then run the script again."
+    gh secret set "$secret_pass" --env "$env" --repo "$repo" < "$signing.p12.pass.txt" \
+      || die "could not set $secret_pass in the $env environment. Run the script again."
+  done
 fi
 
 # 5. Offline copies, in Vaultwarden only.
@@ -308,7 +331,10 @@ Next steps:
      git commit -m "chore: Glyph's update-signing certificates"
      git push -u origin chore/update-keys, then open a pull request.
   2. Record the two fingerprints above in docs/keys.md in that pull request.
-  3. Check the secrets exist (names only, values are never shown):
-     gh secret list
+  3. Check the secrets exist in both environments (names only, values are
+     never shown):
+     gh secret list --env release
+     gh secret list --env nightly
+     (The script refused to start while a repository-level copy existed.)
 EOF
 fi

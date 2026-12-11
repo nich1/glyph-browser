@@ -478,10 +478,10 @@ release tag and a release dispatched on `main` are both allowed; `v*-beta.*`
 is still listed and matches no new tag. `release` keeps its required
 reviewer.
 
-#55's script uploads the signing secrets as **repository** secrets, which any
-workflow on any branch of this repository could read. They move into the
-`release` and `nightly` environments, and the repository-level copies are
-deleted. The key script changes to upload with `gh secret set --env`.
+The signing secrets live in the `release` and `nightly` environments, not at
+the repository level, where any workflow on any branch of this repository
+could read them (the owner moved them on 2026-12-09). The key script uploads
+them with `gh secret set --env release` and `--env nightly` (plan step 0).
 
 **Which job sees what:**
 
@@ -627,7 +627,7 @@ touch builds prove themselves on a CI run.
 
 | # | Pull request | Files | Needs |
 |---|---|---|---|
-| 0 | Certificate names: #57 is being changed to consume #55's six slot-named `.der` files in `keys/update/`; check that they agree once both merge, and correct `docs/spikes/updater.md:364`, which still says `keys/mar/`. Make #55's script upload its secrets with `--env release` and `--env nightly` | `scripts/keys/new-update-keys.sh`, `docs/keys.md`, `docs/spikes/updater.md` | #55, #57 |
+| 0 | Certificate names: #57 consumes #55's six slot-named `.der` files in `keys/update/` (they agree: `scripts/updater.sh` and `scripts/keys/new-update-keys.sh` name the same six); `docs/spikes/updater.md` no longer says `keys/mar/`. #55's script uploads its secrets with `--env release` and `--env nightly` (built) | `scripts/keys/new-update-keys.sh`, `docs/keys.md`, `docs/spikes/updater.md` | #55, #57 |
 | 1 | `scripts/release/feed.py`: writes `update.xml` per channel and target, or `--empty`; selftest of the XML and target list, run by `scripts/check.sh` | `scripts/release/feed.py`, `scripts/check.sh` | none |
 | 2 | Seed `nich1/glyph-updates` (in that repository) | `.nojekyll`, `README.md`, `update/**/update.xml` | owner steps 1 to 3 |
 | 3 | Build workflows become callable (`workflow_call` with `channel`), default to the nightly channel, make the unsigned MAR, and upload `application.ini` and (Linux) `mar-tools` | `.github/workflows/build-linux.yml`, `build-windows.yml`, `build-macos.yml`, `scripts/ci/make-mar.sh`, `build/mozconfig.macos` | #4, #57 |
