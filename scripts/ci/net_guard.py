@@ -30,13 +30,20 @@ settings. `run`:
 3. fails if COMMAND failed, or if any packet was refused or any name looked
    up, other than what --expect-dst, --expect-dns, --allow-dns and
    --allow-dns-file name (tests/runtime/startup_dns.txt lists the lookups a
-   fresh profile may make, each with the decision or issue behind it). With
+   fresh profile may make, each with the decision or issue behind it), or
+   the machine's own host name, which most systems answer locally and a
+   runner without it in /etc/hosts sends to the resolver (run 48831215675).
+   With
    --expect-dst or --expect-dns it also fails unless each one was seen: the
    check that makes a request beyond the machine on purpose uses them.
 
 What it cannot do: it sees addresses and names, not which request of the
 browser's sent them; tests/runtime/newtab_network_check.py's stop observer
-names the request. It needs root through sudo without a password, iptables
+names the request. It cannot see traffic another process sends for the
+browser after a request over a Unix socket (D-Bus, or systemd-resolved if
+the system's name service asks it that way rather than on port 53): only the
+browser's own sockets carry its group. The probe's lookup reaching the DNS
+server shows lookups go through port 53 on the runner. It needs root through sudo without a password, iptables
 with the owner, LOG and REDIRECT targets, and setpriv: GitHub's Ubuntu
 runners have them. There is no Windows or macOS version (issue #115).
 
@@ -142,6 +149,17 @@ def search_domains(resolv_conf):
     return found
 
 
+def own_name(names, hostname):
+    """(names that are this machine's own host name, the rest). A lookup of
+    the machine's own name is answered on the machine on most systems (from
+    /etc/hosts or glibc's myhostname module); a runner whose hosts file lacks
+    it asks the resolver instead. Reported, never failed."""
+    host = hostname.lower().rstrip(".")
+    short = host.split(".")[0]
+    own = [n for n in names if n in (host, short)]
+    return own, [n for n in names if n not in own]
+
+
 def unsearched(names, domains):
     """Names with a search domain the resolver appended taken off: a lookup of
     x with search domain d also asks for x.d, which is still a lookup of x."""
@@ -157,8 +175,17 @@ def unsearched(names, domains):
 
 # iptables ---------------------------------------------------------------------
 
+# Runs a command; the selftest replaces it to run install() and uninstall()
+# against a model of iptables instead of the real one.
+SH = subprocess.run
+
+
 def sudo(*cmd, check=True):
-    return subprocess.run(["sudo", "-n", *cmd], check=check, capture_output=True, text=True)
+    return SH(["sudo", "-n", *cmd], check=check, capture_output=True, text=True)
+
+
+def group_exists():
+    return SH(["getent", "group", GROUP], check=False, capture_output=True, text=True).returncode == 0
 
 
 def ensure_chain(tool, table, chain):
@@ -172,10 +199,15 @@ def ensure_jump(tool, table, rule):
         sudo(tool, "-t", table, "-I", "OUTPUT", "1", *rule)
 
 
+OWNER = ["-m", "owner", "--gid-owner", GROUP]
+
+
 def install(dns_port):
-    """The rules of step 1, for iptables and ip6tables. Idempotent."""
+    """The rules of step 1, for iptables and ip6tables. Idempotent. Returns
+    whether it created the group."""
+    created = not group_exists()
     sudo("groupadd", "-f", GROUP)
-    owner = ["-m", "owner", "--gid-owner", GROUP]
+    owner = OWNER
     for tool in ("iptables", "ip6tables"):
         ensure_chain(tool, "filter", LEAK)
         sudo(tool, "-A", LEAK, "-j", "LOG", "--log-prefix", PREFIX, "--log-uid")
@@ -191,6 +223,21 @@ def install(dns_port):
     sudo("iptables", "-t", "nat", "-A", DNS_CHAIN, "-p", "udp", "--dport", "53",
          "-j", "REDIRECT", "--to-ports", str(dns_port))
     ensure_jump("iptables", "nat", owner + ["-j", DNS_CHAIN])
+    return created
+
+
+def uninstall(created_group):
+    """Undo install(): the OUTPUT jumps, then the chains, then the group if
+    install() created it. Goes on past what is already gone."""
+    jumps = [(tool, "filter", CHAIN) for tool in ("iptables", "ip6tables")] + [("iptables", "nat", DNS_CHAIN)]
+    for tool, table, chain in jumps:
+        while sudo(tool, "-t", table, "-C", "OUTPUT", *OWNER, "-j", chain, check=False).returncode == 0:
+            sudo(tool, "-t", table, "-D", "OUTPUT", *OWNER, "-j", chain, check=False)
+    for tool, table, chain in jumps + [(tool, "filter", LEAK) for tool in ("iptables", "ip6tables")]:
+        sudo(tool, "-t", table, "-F", chain, check=False)
+        sudo(tool, "-t", table, "-X", chain, check=False)
+    if created_group:
+        sudo("groupdel", GROUP, check=False)
 
 
 def refused_packets(listing):
@@ -279,19 +326,30 @@ def run(args):
             print(f"net_guard: {tool} not found", file=sys.stderr)
             return 2
     dns = RefusingDNS()
+    created = not group_exists()  # before install(), so a failed install still cleans up
     try:
-        install(dns.port)
-        zero()
-    except subprocess.CalledProcessError as e:
-        print(f"net_guard: could not set up the rules: {' '.join(e.cmd)}: {e.stderr.strip()}", file=sys.stderr)
-        return 2
+        try:
+            install(dns.port)
+            zero()
+        except subprocess.CalledProcessError as e:
+            print(f"net_guard: could not set up the rules: {' '.join(e.cmd)}: {e.stderr.strip()}",
+                  file=sys.stderr)
+            return 2
+        return guarded(args, dns)
+    finally:
+        uninstall(created)
+        dns.sock.close()
+
+
+def guarded(args, dns):
+    """Steps 2 and 3 of run(), with the rules in place."""
     before = len(leak_lines(kernel_log()))
     env_path = os.environ.get("PATH", "")
-    cmd = ["sudo", "-n", "-E", "setpriv", f"--reuid={os.getuid()}", f"--regid={GROUP}", "--init-groups",
+    cmd = ["sudo", "-n", "-E", "setpriv", f"--reuid={getattr(os, 'getuid', lambda: 0)()}", f"--regid={GROUP}", "--init-groups",
            "--", "env", f"PATH={env_path}", *args.command]
     print(f"net_guard: running {' '.join(args.command)} with group {GROUP}: nothing but this machine "
           f"is reachable, DNS goes to a refusing server on 127.0.0.1:{dns.port}", flush=True)
-    rc = subprocess.run(cmd).returncode
+    rc = SH(cmd).returncode
     time.sleep(1)  # the kernel log line of a last refused packet
     packets = counted()
     logged = leak_lines(kernel_log())[before:]
@@ -300,7 +358,9 @@ def run(args):
             domains = search_domains(f.read())
     except OSError:
         domains = []
-    names = unsearched(dns.names(), domains)
+    own, names = own_name(unsearched(dns.names(), domains), socket.gethostname())
+    if own:
+        print(f"net_guard: looked up this machine's own name, not failed: {', '.join(own)}")
     print(f"net_guard: {packets} packet(s) refused; names looked up: {', '.join(names) or 'none'}")
     for d in logged:
         print(f"net_guard:   refused: to {d.get('DST')} {d.get('PROTO', '')} port {d.get('DPT', '-')}")
@@ -371,6 +431,93 @@ def probe():
     return rc
 
 
+class FakeIptables:
+    """A model of sudo, getent, groupadd/groupdel and iptables for the
+    selftest: the chains, the OUTPUT jumps and the group, as SH."""
+
+    def __init__(self, group=False, child=0):
+        self.chains, self.jumps, self.group, self.child = set(), [], group, child
+
+    def __call__(self, argv, check=False, **kw):
+        a = list(argv)
+        a = a[2:] if a[:2] == ["sudo", "-n"] else a
+        rc = 0
+        if "setpriv" in a:
+            if isinstance(self.child, Exception):
+                raise self.child
+            rc = self.child
+        elif a[0] == "getent":
+            rc = 0 if self.group else 2
+        elif a[0] == "groupadd":
+            self.group = True
+        elif a[0] == "groupdel":
+            rc = 0 if self.group else 6
+            self.group = False
+        elif a[0] in ("iptables", "ip6tables"):
+            tool, rest, table = a[0], a[1:], "filter"
+            if rest[:1] == ["-t"]:
+                table, rest = rest[1], rest[2:]
+            rest = rest[1:] if rest[:1] == ["-n"] else rest
+            op, key = rest[0], (tool, table, rest[-1])
+            if op == "-L":
+                rc = 0 if key in self.chains else 1
+            elif op == "-N":
+                self.chains.add(key)
+            elif op == "-X":
+                if key not in self.chains or key in self.jumps:
+                    rc = 1
+                else:
+                    self.chains.discard(key)
+            elif op == "-C":
+                rc = 0 if key in self.jumps else 1
+            elif op == "-I":
+                self.jumps.append(key)
+            elif op == "-D":
+                rc = 0 if key in self.jumps else 1
+                if key in self.jumps:
+                    self.jumps.remove(key)
+        if check and rc:
+            raise subprocess.CalledProcessError(rc, argv, "", "")
+        return subprocess.CompletedProcess(argv, rc, "", "")
+
+    def empty(self):
+        return not self.chains and not self.jumps
+
+
+def cleanup_cases(case):
+    global SH
+    saved, which = SH, shutil.which
+    try:
+        SH = fake = FakeIptables()
+        created = install(10053)
+        case("install makes 5 chains and 3 jumps", len(fake.chains) == 5 and len(fake.jumps) == 3)
+        install(10053)
+        case("a second install adds no jump", len(fake.jumps) == 3)
+        case("install says it created the group", created is True and fake.group)
+        uninstall(created)
+        case("uninstall removes every jump and chain, and the group it created", fake.empty() and not fake.group)
+
+        SH = fake = FakeIptables(group=True)
+        created = install(10053)
+        uninstall(created)
+        case("uninstall leaves a group it did not create", created is False and fake.group and fake.empty())
+
+        shutil.which = lambda tool: "/usr/bin/" + tool
+        args = argparse.Namespace(expect_dst=[], expect_dns=[], allow_dns=[], allow_dns_file=[], command=["true"])
+        SH = fake = FakeIptables(child=3)
+        case("run fails when the command fails", run(args) == 1)
+        case("... and removes the rules and the group", fake.empty() and not fake.group)
+        SH = fake = FakeIptables(child=OSError("no setpriv"))
+        try:
+            run(args)
+            case("run raises when the command cannot start", False)
+        except OSError:
+            pass
+        case("... and still removes the rules and the group", fake.empty() and not fake.group)
+    finally:
+        SH, shutil.which = saved, which
+
+
 def selftest():
     fails = []
 
@@ -439,6 +586,12 @@ def selftest():
          read_names("# c\nA.example.  # why\n\nb.example\n") == {"a.example", "b.example"})
     case("a listed name passes", judge(0, [], ["a.example"], [], [], [], {"a.example"}) == [])
     case("a listed name is matched exactly", judge(0, [], ["x.a.example"], [], [], [], {"a.example"}) != [])
+
+    case("the machine's own name is set apart",
+         own_name(["ip-10-0-1-2", "example.org"], "ip-10-0-1-2") == (["ip-10-0-1-2"], ["example.org"]))
+    case("... by its short form too", own_name(["runner"], "runner.internal.example")[0] == ["runner"])
+    case("... and only it", own_name(["ip-10-0-1-3"], "ip-10-0-1-2") == ([], ["ip-10-0-1-3"]))
+    cleanup_cases(case)
 
     # The DNS server answers over a real socket.
     dns = RefusingDNS()

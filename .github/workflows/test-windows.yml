@@ -538,8 +538,10 @@ jobs:
       # every address but this machine's (127.0.0.0/8, ::1) while the network
       # checks run. A blocked connection fails at once, and the checks' stop
       # observer reports it. Not covered: name lookups, which Windows sends
-      # through its DNS Client service, not the browser, and a count of what
-      # was blocked (the firewall log does not name the program).
+      # through its DNS Client service, not the browser; a count of what was
+      # blocked (no firewall logging is set up); and any program other than
+      # the browser's own executable, so a helper it starts, such as
+      # pingsender.exe, is not blocked.
       - name: Block the browser from the network
         id: firewall
         env:
