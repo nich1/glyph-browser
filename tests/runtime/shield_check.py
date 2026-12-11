@@ -70,12 +70,46 @@ third party (network.dns.localDomains maps both to this machine):
 - in a private window on the same site the switch is hidden, and a click on
   it writes neither pref.
 
+What patches/ui/110-shield-strict.patch adds, on the same page of
+http://glyph-stricter.test, with GlyphStrict turned on and off by the script:
+
+- with Strict off, there is no Strict line and no "Resist fingerprinting on
+  this site" switch, and Firefox's tracking protection switch keeps its own
+  line; the same after Strict is turned off again;
+- with Strict on, the page resists fingerprinting
+  (WindowContext.shouldResistFingerprinting); the "Strict mode is on" line
+  and its Settings button are shown, the button's accessible name says what
+  it opens, and Firefox's switch has Glyph's line saying what it does under
+  Strict;
+- the switch is shown, on; its accessible name, read through
+  nsIAccessibilityService, includes the host, and its accessible description
+  says turning it off removes the site's fingerprinting protection;
+- Tab reaches it and Space turns it off: glyph.strict.exemptedDomains holds
+  an exception the test wrote before, then the site and "*.site";
+  privacy.resistFingerprinting.exemptedDomains holds Firefox's default entry
+  and both; the panel closes, the tab reloads and the page no longer
+  resists fingerprinting; Settings' Strict card lists both sites;
+- the switch shows off; a click turns it on: only the site's entries go, the
+  page resists fingerprinting again, and Settings lists only the other site;
+- Tab reaches the Settings button and Return opens
+  about:preferences#privacy-glyphStrict in a new tab, whose Strict card
+  carries that subcategory;
+- the switch is hidden while glyph.strict.exemptedDomains or
+  privacy.resistFingerprinting.exemptedDomains is locked, and on an IP
+  address, where GlyphStrict.setExempted refuses to write;
+- with uBlock Origin disabled, the section still shows the Strict line and
+  the switch;
+- in a private window the Strict line shows, the switch is hidden, and a
+  click on it writes no glyph.* pref and leaves Firefox's exempted domains
+  as they were.
+
 uBlock Origin missing takes the same path as disabled (no WebExtensionPolicy)
 and is not run separately: Glyph's policy does not allow uninstalling it.
 
 Stock Firefox 161.0.1, or a Glyph build without patch 090, fails the first
 check: the trust panel has no #glyph-shield-section. A build without patch
-100 fails "stricter: the switch is shown".
+100 fails "stricter: the switch is shown", and one without patch 110 fails
+"strict on: the Strict line is shown".
 
 With --out, a screenshot of the window with the panel open is saved there as
 shield.png.
@@ -645,6 +679,294 @@ async function BrowserTestUtils_close(w) {
 }
 """
 
+STRICT_CHECKS = HEAD + """
+const [, , SITE_URL] = arguments;
+const SITE = Services.io.newURI(SITE_URL).host;
+const { GlyphStrict } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/protections/GlyphStrict.sys.mjs");
+const GEX = "glyph.strict.exemptedDomains";
+const EX = "privacy.resistFingerprinting.exemptedDomains";
+const D = P.getDefaultBranch("");
+const firefoxDefault = D.getStringPref(EX, "");
+// An exception that was there before, as a user would have added it.
+const OTHER = "other.test,*.other.test";
+const PAIR = `${SITE},*.${SITE}`;
+const strictBox = (w = window) => $(w, "glyph-shield-strict-box");
+const strictShown = (w = window) => shown(strictBox(w)) && shown($(w, "glyph-shield-strict-on"));
+const settingsButton = () => $(window, "glyph-shield-strict-settings");
+const rfp = (w = window) => $(w, "glyph-shield-rfp");
+const rfpShown = (w = window) => shown($(w, "glyph-shield-rfp-box")) && shown(rfp(w));
+const etpLine = () => $(window, "trustpanel-etp-description");
+const windowContext = () => gBrowser.selectedBrowser.browsingContext.currentWindowContext;
+// Whether Firefox resists fingerprinting on the page: the document's own
+// answer, sent to the parent with its window context
+// (dom/ipc/WindowGlobalChild.cpp:451).
+const resists = () => windowContext()?.shouldResistFingerprinting;
+const reloaded = (before, url = SITE_URL) => until(() => {
+  const wc = windowContext();
+  return wc && wc != before && wc.documentURI?.spec == url;
+}, 30000);
+async function reloadTab() {
+  const before = windowContext();
+  gBrowser.reload();
+  return reloaded(before);
+}
+const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(
+  Ci.nsITextInputProcessor);
+function press(key, code, keyCode) {
+  const ev = new KeyboardEvent("", { key, code, keyCode });
+  tip.keydown(ev);
+  tip.keyup(ev);
+}
+async function tabTo(el) {
+  window.focus();
+  tip.beginInputTransactionForTests(window);
+  let tabs = 0;
+  while (el && document.activeElement != el && tabs < 30) {
+    press("Tab", "Tab", KeyboardEvent.DOM_VK_TAB);
+    tabs++;
+    await tick();
+  }
+  return [!!el && document.activeElement == el, `${tabs} presses, on ${document.activeElement?.id}`];
+}
+// The Strict card's exception list in Settings (patches/ui/085), opened in a
+// new tab: the sites its rows show, in order.
+async function settingsSites() {
+  const siteTab = gBrowser.selectedTab;
+  const tab = gBrowser.addTrustedTab("about:preferences#privacy");
+  gBrowser.selectedTab = tab;
+  let doc = null;
+  await until(() => {
+    doc = gBrowser.selectedBrowser.contentDocument;
+    return doc?.readyState == "complete" && doc.getElementById("glyphStrictExceptions");
+  }, 30000);
+  const rows = () => [...(doc?.getElementById("glyphStrictExceptions")
+    ?.querySelectorAll("moz-box-item") ?? [])]
+    .filter(i => i.getAttribute("slot") != "header" && i.id != "glyphStrictExceptionsNone")
+    .map(i => i.label);
+  await until(() => rows().length || doc?.getElementById("glyphStrictExceptionsNone"));
+  const sites = rows().join(",");
+  gBrowser.removeTab(tab);
+  gBrowser.selectedTab = siteTab;
+  return sites;
+}
+const glyphUserPrefs = () => Services.prefs.getChildList("glyph.")
+  .filter(n => P.prefHasUserValue(n)).sort()
+  .map(n => `${n}=${P.getPrefType(n) == P.PREF_STRING ? P.getStringPref(n) : "?"}`).join(";");
+
+// Strict off: no Strict line, no switch, Firefox's own line under its switch.
+check("strict: the page loaded", await load(window, SITE_URL), gBrowser.currentURI.spec);
+let popup = await openPanel(window);
+check("strict off: the trust panel opened", popup?.state == "open", popup?.state);
+check("strict off: no Strict line", !strictShown());
+check("strict off: the Resist fingerprinting switch is hidden", !rfpShown());
+check("strict off: Firefox's switch keeps its own line",
+      etpLine()?.getAttribute("data-l10n-id")?.startsWith("trustpanel-etp-description"),
+      etpLine()?.getAttribute("data-l10n-id"));
+await closePanel(window);
+
+check("strict: GlyphStrict turned Strict on", GlyphStrict.enable() && GlyphStrict.enabled);
+try {
+  P.setStringPref(GEX, OTHER);
+  check("strict on: the tab reloaded", await reloadTab());
+  check("strict on: Firefox resists fingerprinting on the page", await until(() => resists() === true),
+        resists());
+  popup = await openPanel(window);
+  check("strict on: the trust panel opened", popup?.state == "open", popup?.state);
+  check("strict on: the Strict line is shown", strictShown());
+  await until(() => $(window, "glyph-shield-strict-on")?.textContent);
+  check("strict on: the line says Strict mode is on",
+        /Strict mode is on/.test($(window, "glyph-shield-strict-on")?.textContent || ""),
+        $(window, "glyph-shield-strict-on")?.textContent);
+  check("strict on: the Settings button is shown", shown(settingsButton()));
+  const sb = settingsButton() ? await accessible(settingsButton()) : {};
+  check("strict on: the Settings button's accessible name says what it opens",
+        sb.name == "Strict mode settings", sb.name);
+  await until(() => etpLine()?.textContent.includes("resisting fingerprinting"));
+  check("strict on: Firefox's switch has a line saying what it does under Strict",
+        etpLine()?.getAttribute("data-l10n-id") == "glyph-shield-etp-strict-description" &&
+          /Blocks trackers on this site/.test(etpLine()?.textContent || ""),
+        etpLine()?.textContent);
+  check("strict on: the Resist fingerprinting switch is shown", rfpShown());
+  if (!rfp()) {
+    await closePanel(window);
+    return results;
+  }
+  check("strict on: the switch is on for a site without an exception", rfp().pressed === true);
+  const host = $(window, "trustpanel-popup-host").getAttribute("value");
+  let acc = {};
+  await until(async () => {
+    acc = await accessible(rfp().buttonEl);
+    return host && (acc.name || "").includes(host);
+  });
+  check("strict on: the switch's accessible name includes the host",
+        host && host.includes(SITE) && (acc.name || "").includes(host) &&
+          /Resist fingerprinting/.test(acc.name || ""),
+        `${acc.name} (host ${host})`);
+  check("strict on: the switch's accessible description says off removes the protection",
+        /no fingerprinting protection on this site/.test(acc.description || ""), acc.description);
+
+  // Off, by the keyboard: Tab reaches the switch, Space turns it off.
+  const [reached, how] = await tabTo(rfp());
+  check("strict on: keyboard: Tab reaches the switch", reached, how);
+  let before = windowContext();
+  if (reached) {
+    press(" ", "Space", KeyboardEvent.DOM_VK_SPACE);
+  } else {
+    rfp().buttonEl.click();
+  }
+  check("rfp off: the site is added to Glyph's exceptions after the others",
+        await until(() => userValue(GEX) == `${OTHER},${PAIR}`), userValue(GEX));
+  check("rfp off: Firefox's exempted domains hold them after its own entry",
+        await until(() => userValue(EX) == `${firefoxDefault},${OTHER},${PAIR}`), userValue(EX));
+  check("rfp off: the panel closed",
+        await until(() => $(window, "trustpanel-popup").state == "closed"));
+  check("rfp off: the tab reloaded", await reloaded(before));
+  check("rfp off: Firefox no longer resists fingerprinting on the page",
+        await until(() => resists() === false), resists());
+  const listed = await settingsSites();
+  check("rfp off: Settings lists the site with the other exception",
+        listed == ["other.test", SITE].sort().join(","), listed);
+  popup = await openPanel(window);
+  check("rfp off: the switch shows off", rfpShown() && rfp().pressed === false);
+
+  // On again, with the mouse.
+  before = windowContext();
+  rfp().buttonEl.click();
+  check("rfp on: the site is removed from Glyph's exceptions, the other stays",
+        await until(() => userValue(GEX) == OTHER), userValue(GEX));
+  check("rfp on: Firefox's exempted domains lose the site",
+        await until(() => userValue(EX) == `${firefoxDefault},${OTHER}`), userValue(EX));
+  check("rfp on: the tab reloaded", await reloaded(before));
+  check("rfp on: Firefox resists fingerprinting on the page again",
+        await until(() => resists() === true), resists());
+  const after = await settingsSites();
+  check("rfp on: Settings no longer lists the site", after == "other.test", after);
+
+  // The Settings button opens Strict mode's card, by the keyboard.
+  popup = await openPanel(window);
+  const tabsBefore = gBrowser.tabs.length;
+  const [reachedSettings, howSettings] = await tabTo(settingsButton());
+  check("settings link: keyboard: Tab reaches the Settings button", reachedSettings, howSettings);
+  if (reachedSettings) {
+    press("Enter", "Enter", KeyboardEvent.DOM_VK_RETURN);
+  } else {
+    settingsButton()?.doCommand();
+  }
+  check("settings link: the trust panel closed",
+        await until(() => $(window, "trustpanel-popup").state == "closed"));
+  check("settings link: Settings opened at Strict mode's card",
+        await until(() => gBrowser.tabs.length == tabsBefore + 1 &&
+          gBrowser.selectedBrowser.currentURI.spec == "about:preferences#privacy-glyphStrict", 30000),
+        gBrowser.selectedBrowser.currentURI.spec);
+  // gotoPref scrolls to the element with this data-subcategory.
+  check("settings link: the card is the anchor's target",
+        await until(() => gBrowser.selectedBrowser.contentDocument
+          ?.getElementById("glyphStrictEnabled")?.closest("setting-group")
+          ?.getAttribute("data-subcategory") == "glyphStrict", 30000));
+  if (gBrowser.tabs.length == tabsBefore + 1) {
+    gBrowser.removeTab(gBrowser.selectedTab);
+  }
+  check("back on the Strict test page", await load(window, SITE_URL));
+
+  // Where the switch could not take effect, it is hidden.
+  async function hiddenWhile(name, setup, undo) {
+    try {
+      setup();
+    } catch (e) {
+      check(`rfp: hidden ${name}: set up`, false, e);
+      return;
+    }
+    try {
+      const p = await openPanel(window);
+      check(`rfp: hidden ${name}`, p?.state == "open" && strictShown() && !rfpShown());
+      await closePanel(window);
+    } finally {
+      undo();
+    }
+  }
+  // Libpref locks only a pref that exists (shield_check's Stricter checks);
+  // glyph.strict.exemptedDomains has no default, so it gets one first. The
+  // lock hides the user value OTHER behind the empty default.
+  await hiddenWhile("while glyph.strict.exemptedDomains is locked",
+    () => {
+      D.setStringPref(GEX, "");
+      P.lockPref(GEX);
+    },
+    () => P.unlockPref(GEX));
+  // Firefox's pref has a default (modules/libpref/init/all.js:792).
+  await hiddenWhile("while privacy.resistFingerprinting.exemptedDomains is locked",
+    () => P.lockPref(EX), () => P.unlockPref(EX));
+  popup = await openPanel(window);
+  check("rfp: shown again once the locks are gone", rfpShown());
+  await closePanel(window);
+  // An IP address has no base domain.
+  check("rfp: the IP address page loaded", await load(window));
+  popup = await openPanel(window);
+  check("rfp: hidden on an IP address", popup?.state == "open" && strictShown() && !rfpShown());
+  await closePanel(window);
+  check("rfp: GlyphStrict refuses an IP address and writes nothing",
+        GlyphStrict.setExempted("127.0.0.1", true) === false && userValue(GEX) == OTHER,
+        userValue(GEX));
+
+  // Strict on, uBlock Origin disabled: the section still shows the Strict line.
+  const { AddonManager } = ChromeUtils.importESModule(
+    "resource://gre/modules/AddonManager.sys.mjs");
+  const addon = await AddonManager.getAddonByID(UBO_ID);
+  await addon.disable();
+  check("strict on: uBlock Origin disabled", await until(() => !WebExtensionPolicy.getByID(UBO_ID)));
+  check("strict on, no uBlock Origin: the Strict page loaded", await load(window, SITE_URL));
+  popup = await openPanel(window);
+  check("strict on, no uBlock Origin: the section shows the Strict line and the switch",
+        shown($(window, "glyph-shield-section")) && strictShown() && rfpShown());
+  await closePanel(window);
+  await addon.enable();
+  check("strict on: uBlock Origin enabled again",
+        await until(() => WebExtensionPolicy.getByID(UBO_ID), 30000));
+
+  // A private window: the Strict line shows, the switch is hidden, and a
+  // click on it writes nothing.
+  const prefsBefore = `${glyphUserPrefs()}|${userValue(EX)}`;
+  const { BrowserWindowTracker } = ChromeUtils.importESModule(
+    "resource:///modules/BrowserWindowTracker.sys.mjs");
+  const win = await Promise.race([
+    BrowserWindowTracker.promiseOpenWindow({ private: true }),
+    new Promise(r => setTimeout(() => r(null), 60000)),
+  ]);
+  check("strict, private: the window opened", !!win && PrivateBrowsingUtils.isWindowPrivate(win));
+  if (win) {
+    check("strict, private: the page loaded", await load(win, SITE_URL), win.gBrowser?.currentURI.spec);
+    win.focus();
+    popup = await openPanel(win);
+    check("strict, private: the Strict line is shown", popup?.state == "open" && strictShown(win));
+    check("strict, private: the Resist fingerprinting switch is hidden", !rfpShown(win));
+    const button = rfp(win)?.buttonEl;
+    button?.click();
+    await new Promise(r => setTimeout(r, 1000));
+    const prefsAfter = `${glyphUserPrefs()}|${userValue(EX)}`;
+    check("strict, private: a click on the switch writes no pref",
+          !!button && prefsAfter == prefsBefore, `before [${prefsBefore}], after [${prefsAfter}]`);
+    await closePanel(win);
+    const closed = new Promise(r => win.addEventListener("unload", r, { once: true }));
+    win.close();
+    await Promise.race([closed, new Promise(r => setTimeout(r, 5000))]);
+  }
+} finally {
+  GlyphStrict.disable();
+  P.clearUserPref(GEX);
+}
+check("strict: turned off again", !GlyphStrict.enabled);
+check("strict off again: the page loaded", await load(window, SITE_URL), gBrowser.currentURI.spec);
+popup = await openPanel(window);
+check("strict off again: the Strict line and the switch are hidden",
+      popup?.state == "open" && !strictShown() && !rfpShown());
+check("strict off again: Firefox's switch has its own line back",
+      etpLine()?.getAttribute("data-l10n-id")?.startsWith("trustpanel-etp-description"),
+      etpLine()?.getAttribute("data-l10n-id"));
+await closePanel(window);
+return results;
+"""
+
 SCREENSHOT_STATE = HEAD + """
 const popup = await openPanel(window);
 await new Promise(r => setTimeout(r, 500));
@@ -743,7 +1065,8 @@ def main(argv=None):
             if any(name == "the trust panel has #glyph-shield-section" and ok for name, ok, _ in normal):
                 for name, body in (("uBlock Origin disabled", DISABLED_CHECKS),
                                    ("Stricter switch", STRICTER_CHECKS),
-                                   ("private window", PRIVATE_CHECKS)):
+                                   ("private window", PRIVATE_CHECKS),
+                                   ("Strict mode", STRICT_CHECKS)):
                     try:
                         results += browser.script("chrome", _async(body), script_args)
                     except RuntimeError as e:
