@@ -733,16 +733,68 @@ check_updater_gate() {
 # Secrets go to GitHub environments, never the repository level: a
 # repository secret reaches any workflow on any branch, while an environment
 # gives its secrets only to jobs on the refs it allows (docs/release.md,
-# section 4). Every `gh secret set` in a script or workflow must name --env.
-# The matcher is first proved on a line without --env and one with it.
-secret_set_without_env() { grep -nE 'gh[[:space:]]+secret[[:space:]]+set' | grep -vE '(^|[[:space:]])(--env|-e)([[:space:]=]|$)' || true; }
+# section 4). Every `gh secret set` in a script or workflow must name --env
+# (or -e) in its own arguments: lines continued with \ are joined, comments
+# are dropped, and only the text up to the next ; | & < > or # counts, so an
+# --env in a comment or a later command does not. gh may be gh, gh.exe, a
+# path to either, or "$GH". Any `gh api` call on actions/secrets (the
+# repository-level secrets API) is flagged too. Prints "<line>: <text>".
+secret_set_without_env() {
+  awk '
+  function check(line, n,   rest, seg) {
+    sub(/(^|[ \t])#.*$/, "", line)
+    if (line ~ /(^|[^A-Za-z0-9_-])api([ \t]|$)/ && line ~ /actions\/secrets/) { print n ": " line; return }
+    rest = line
+    while (match(rest, /(^|[^A-Za-z0-9_-])("?\$[{]?GH[}]?"?|gh(\.exe)?)[ \t]+secret[ \t]+set([ \t]|$)/)) {
+      seg = substr(rest, RSTART + RLENGTH)
+      rest = seg
+      if (match(seg, /[;|&<>#]/)) seg = substr(seg, 1, RSTART - 1)
+      if (seg !~ /(^|[ \t])(--env|-e)([ \t=]|$)/) { print n ": " line; return }
+    }
+  }
+  {
+    sub(/\r$/, "")
+    if (buf == "") start = NR
+    if ($0 ~ /\\$/) { buf = buf substr($0, 1, length($0) - 1) " "; next }
+    check(buf $0, start)
+    buf = ""
+  }
+  END { if (buf != "") check(buf, start) }'
+}
 check_secret_envs() {
   local name="secrets are set per environment (gh secret set --env)"
-  local bad good
-  bad="$(printf '%s\n' 'gh secret set NAME --repo "$repo" < f' | secret_set_without_env)"
-  good="$(printf '%s\n' 'gh secret set NAME --env "$env" --repo "$repo" < f' | secret_set_without_env)"
-  if [[ -z "$bad" || -n "$good" ]]; then
-    fail "$name" "selftest: the matcher no longer tells a repository-level upload from one with --env"
+  # Each case: what the matcher must say (flag or pass), then the text.
+  local cases=(
+    'flag|gh secret set NAME --repo "$repo" < f'
+    'flag|gh secret \
+  set NAME --repo "$repo" < f'
+    'flag|gh secret set NAME --repo "$repo" < f   # not --env'
+    'flag|gh secret set NAME --repo "$repo" < f; gh secret list --env release'
+    'flag|gh secret set NAME < f && echo -e done'
+    'flag|gh.exe secret set NAME --repo "$repo" < f'
+    'flag|/usr/bin/gh secret set NAME < f'
+    'flag|"$GH" secret set NAME --repo "$repo" < f'
+    'flag|gh api -X PUT "repos/$repo/actions/secrets/NAME" -f encrypted_value=x'
+    'pass|gh secret set NAME --env "$env" --repo "$repo" < f'
+    'pass|gh secret set NAME -e release < f'
+    'pass|gh secret set NAME --env=release < f'
+    'pass|gh secret set NAME \
+  --env "$env" --repo "$repo" < f'
+    'pass|"$GH" secret set NAME --env "$env" < f'
+    'pass|say "with gh secret set --env <environment>."'
+    'pass|gh secret list --env release'
+    'pass|# gh secret set NAME --repo "$repo"'
+  )
+  local c want text got wrong=()
+  for c in "${cases[@]}"; do
+    want="${c%%|*}" text="${c#*|}"
+    got="$(printf '%s\n' "$text" | secret_set_without_env)"
+    if [[ "$want" == flag && -z "$got" ]] || [[ "$want" == pass && -n "$got" ]]; then
+      wrong+=("selftest: should $want: $text")
+    fi
+  done
+  if ((${#wrong[@]})); then
+    fail "$name" "${wrong[@]}"
     return
   fi
   local found=() f hits

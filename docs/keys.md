@@ -92,7 +92,9 @@ and `nightly` environments (create both first, [release.md](release.md),
 section 5, step 6), then waits while you
 attach the private files to two Vaultwarden items, which it names. When you
 press Enter it overwrites and deletes the folder. It refuses to run without a
-terminal, and refuses if `keys/update/` already holds certificates. Then
+terminal, refuses if `keys/update/` already holds certificates, and refuses
+while either signing secret still exists at repository level (it lists
+names only, with `gh secret list --json name`). Then
 commit `keys/update/*.der` and add the two fingerprints it printed to this
 page, in one pull request.
 

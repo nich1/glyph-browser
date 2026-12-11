@@ -29,6 +29,8 @@
 #      workflow on any branch could read:
 #        GLYPH_MAR_SIGNING_P12           base64 of glyph-mar-1.p12
 #        GLYPH_MAR_SIGNING_P12_PASSWORD  its passphrase
+#      it refuses to start while either secret still exists at repository
+#      level (gh secret list, names only);
 #   5. waits while you attach the private files to Vaultwarden;
 #   6. overwrites and deletes the temporary folder.
 # It never prints private material.
@@ -128,6 +130,18 @@ if ((!dry_run)); then
   gh auth status > /dev/null 2>&1 || die "gh is not signed in: run gh auth login"
   repo="$(gh repo view --json nameWithOwner -q .nameWithOwner)" \
     || die "gh cannot tell which GitHub repository this is"
+  # The signing secrets belong in the release and nightly environments only.
+  # A repository-level copy would reach every workflow on every branch, so
+  # refuse before any key is made. gh lists names only, never values.
+  repo_secrets="$(gh secret list --repo "$repo" --json name --jq '.[].name')" \
+    || die "could not list the repository-level secrets of $repo"
+  for s in "$secret_p12" "$secret_pass"; do
+    if grep -qxF "$s" <<<"$repo_secrets"; then
+      die "$repo still has $s as a repository-level secret. Delete it first
+(gh secret delete $s --repo $repo); the script sets it only in the
+environments ${secret_envs[*]}."
+    fi
+  done
 fi
 
 # 2. A fresh folder only this user can read. Every file below is created
@@ -321,7 +335,6 @@ Next steps:
      never shown):
      gh secret list --env release
      gh secret list --env nightly
-     and that no repository-level copy is left (gh secret list must not show
-     $secret_p12 or $secret_pass; delete one with gh secret delete <name>).
+     (The script refused to start while a repository-level copy existed.)
 EOF
 fi
