@@ -36,7 +36,9 @@ a setting is a failure.
    `media.eme.enabled` is `false` (until you allow DRM),
    `privacy.fingerprintingProtection` is `true`,
    `privacy.resistFingerprinting` is `false`,
-   `network.trr.mode` is `2`. If not, the build did not install
+   `doh-rollout.mode` is `2` (or `0` on a network that filters DNS) and
+   `network.trr.mode` is `0` unless the first-run screen or Settings chose
+   otherwise. If not, the build did not install
    `settings/glyph.cfg`; stop and file it.
 
 ## How to find the cause of a failure
@@ -49,7 +51,7 @@ the step. Undo it before the next site (or start a new profile).
 |---|---|---|
 | uBlock Origin | uBlock Origin's toolbar popup, the large power button (off for this site), reload | `settings/policies.json:3-23` (filter lists), `:53-57` (installed, private windows) |
 | Fingerprinting Protection (FPP) in normal windows | `about:config`: `privacy.fingerprintingProtection` to `false` | `settings/glyph.cfg:75` (upstream default `false`, `StaticPrefList.yaml:18670`, see `docs/DEFAULTS.md` "Privacy: Fingerprinting") |
-| DNS over HTTPS (Quad9) | `about:config`: `network.trr.mode` to `0` | `settings/glyph.cfg:93-96` |
+| DNS over HTTPS (Quad9) | `about:config`: `network.trr.mode` to `5` | `settings/glyph.cfg`, Privacy > DNS (`doh-rollout.mode` and the `network.trr.*` URIs) |
 | DRM off until asked | Click *Enable DRM* in the bar, or Settings > General > *Play DRM-controlled content* | `settings/glyph.cfg:168` |
 | Prefetch and speculative connections off | `about:config`: `network.prefetch-next` and `network.preconnect` to `true` | `settings/glyph.cfg:109-116` (slower first loads only; should never break a site) |
 | Canvas readback noise | Shield icon in the address bar > turn Enhanced Tracking Protection off for this site, reload. Turning Fingerprinting Protection off does not remove it (see section X) | `patches/fingerprinting/canvas-randomize-readback.patch` |

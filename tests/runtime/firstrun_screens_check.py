@@ -758,7 +758,7 @@ def run_checks(c, built_in, out):
                                     c.prefs([TRR_MODE])[TRR_MODE]["value"] == 5)),
     ], net)
 
-    # 7. Locked by an administrator: network.trr.mode (at Glyph's default 2)
+    # 7. Locked by an administrator: network.trr.mode (locked at 2, not Glyph's default 0)
     # and browser.search.suggest.enabled. Only the provider screen is left.
     reset()
     c.chrome(SET_PREFS, [{TRR_MODE: [2], SUGGEST: [True]}])
@@ -775,7 +775,7 @@ def run_checks(c, built_in, out):
         c.chrome(SET_PREFS, [{TRR_MODE: None, SUGGEST: None}])
         c.chrome("""
 const D = Services.prefs.getDefaultBranch("");
-D.setIntPref("network.trr.mode", 2);
+D.setIntPref("network.trr.mode", 0);
 D.setBoolPref("browser.search.suggest.enabled", true);
 """)
 

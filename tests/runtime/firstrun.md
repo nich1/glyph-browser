@@ -76,9 +76,8 @@ Expect `network.trr.mode` 5 and no user value for either input: the module
 applied the choice, cleared it, and cleared the use answer with it. Settings >
 Privacy & Security > DNS over HTTPS now shows **Off**.
 
-`"always"` gives mode 2 and Settings shows **Custom**. While `glyph.cfg`'s
-default mode is 2, Firefox keeps no user value equal to the default, so
-`show()` lists none. `"auto"` clears the user value. Any other value
+`"always"` gives mode 2 (a user value: Glyph's default is 0) and Settings
+shows **Custom**; it is also recorded in `glyph.dns.firstRunChoice`. `"auto"` clears the user value. Any other value
 (`"Always"`, `"3"`, a number) changes nothing and is cleared.
 
 ## 4. Provider
