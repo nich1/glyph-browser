@@ -730,6 +730,37 @@ check_updater_gate() {
   pass "$name; this checkout: $state"
 }
 
+# Secrets go to GitHub environments, never the repository level: a
+# repository secret reaches any workflow on any branch, while an environment
+# gives its secrets only to jobs on the refs it allows (docs/release.md,
+# section 4). Every `gh secret set` in a script or workflow must name --env.
+# The matcher is first proved on a line without --env and one with it.
+secret_set_without_env() { grep -nE 'gh[[:space:]]+secret[[:space:]]+set' | grep -vE '(^|[[:space:]])(--env|-e)([[:space:]=]|$)' || true; }
+check_secret_envs() {
+  local name="secrets are set per environment (gh secret set --env)"
+  local bad good
+  bad="$(printf '%s\n' 'gh secret set NAME --repo "$repo" < f' | secret_set_without_env)"
+  good="$(printf '%s\n' 'gh secret set NAME --env "$env" --repo "$repo" < f' | secret_set_without_env)"
+  if [[ -z "$bad" || -n "$good" ]]; then
+    fail "$name" "selftest: the matcher no longer tells a repository-level upload from one with --env"
+    return
+  fi
+  local found=() f hits
+  while IFS= read -r -d '' f; do
+    [[ "$f" == scripts/check.sh ]] && continue
+    case "$f" in scripts/*|.github/*) ;; *) continue ;; esac
+    [[ -f "$f" ]] || continue
+    hits="$(secret_set_without_env < "$f")"
+    [[ -z "$hits" ]] && continue
+    while IFS= read -r line; do found+=("$f:$line"); done <<<"$hits"
+  done < <(repo_files)
+  if ((${#found[@]})); then
+    fail "$name" "${found[@]}"
+  else
+    pass "$name"
+  fi
+}
+
 check_workflows
 check_scripts
 check_version
@@ -762,6 +793,7 @@ check_private_keys
 check_updater_gate
 check_make_mar
 check_allusers_readme
+check_secret_envs
 
 if ((failures)); then
   echo "check FAILED: $failures check(s) failed"
