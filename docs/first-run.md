@@ -543,10 +543,12 @@ is off. So the module does not add this fetch, but it would not avoid it
 either. It
 waits for the user's region (`loadRegion`, `:183-227`), then reads the Remote
 Settings collections `doh-providers` and `doh-config` (`:52-53`, `:320-322`).
-Neither has a dump in the 161 source (`services/settings/dumps/main/` holds
-no `doh-*.json` at the tag), and `get()` with an empty local database pulls
-from the server (`services/settings/RemoteSettingsClient.sys.mjs:476-500`).
-This was read in the code, not observed on the wire.
+`get()` with an empty local database imports the packaged dump, or pulls
+from the server when there is none
+(`services/settings/RemoteSettingsClient.sys.mjs:476-500`). This section first
+said neither has a dump; both do, in `services/settings/static-dumps/main/`
+(packaged by its `moz.build:8-11`), not in `services/settings/dumps/main/`.
+Removed by `patches/privacy/doh-no-remote-settings.patch` (#111).
 
 **`ms-action-allowlists`.** Opening about:welcome loads this collection
 through `AboutWelcomeParent`'s constructor (section 1.2), and ASRouter loads it

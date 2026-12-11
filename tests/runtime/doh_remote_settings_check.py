@@ -7,7 +7,7 @@ PATH is the browser executable of a build (glyph, or glyph.exe). The browser
 starts headless with a fresh profile and Glyph's own settings, driven over
 Marionette by tests/compat/run.py's Browser, behind the refusing proxy of
 tests/runtime/newtab_network_check.py: every HTTP and HTTPS request is
-recorded by host and refused, so nothing leaves the machine. It runs twice:
+recorded by host and refused. It runs twice:
 once with no home region, as a new Glyph profile starts, and once with
 browser.search.region US, the only way a user gets a home region in Glyph
 (the region lookup is off), which in Firefox 161.0.1 is what lets DoHConfig
@@ -45,6 +45,13 @@ dump Firefox ships, services/settings/dumps/main/moz.build:26), each newer
 than any copy. The control must be synced (its changeset requested and
 logged), or the poll proved nothing.
 
+The startup bundle. Before the poll, the check also pulls Remote Settings'
+startup bundle once, with its content replaced by changesets for the same
+three collections (Utils.fetchChangesetsBundle,
+services/settings/Utils.sys.mjs:648-674). Firefox imports every collection in
+it (remote-settings.sys.mjs:258-339), and Mozilla's bundle carries both DoH
+collections. The control must be read from it.
+
 The check fails if, in either run:
 
 - DoHController is loaded at startup, or DoHConfig is (nothing at startup
@@ -62,10 +69,12 @@ The check fails if, in either run:
   (DoHConfig.sys.mjs:64-74, :96-107, :128-134): set to Quad9, Mullvad and
   Cloudflare it must offer them, Quad9 first as the default, and offer only
   "Custom" again once cleared (first run only);
-- the poll did not sync the control collection;
+- the poll did not sync the control collection, or the bundle pull did not
+  read it;
 - the build ships a dump of either collection (in the browser's
   defaults/settings/main next to the executable, or as Remote Settings sees
-  it, Utils.hasLocalDump, services/settings/Utils.sys.mjs:415-426).
+  it, Utils.hasLocalDump, services/settings/Utils.sys.mjs:415-426), or
+  Remote Settings no longer sees the control's dump.
 
 Firefox 161.0.1 without patches/privacy/doh-no-remote-settings.patch fails:
 DoHController.init runs at every start (browser/components/
@@ -73,8 +82,10 @@ BrowserComponents.manifest:183) and imports DoHConfig, which creates both
 clients as it loads (DoHConfig.sys.mjs:52-53, :430); with a home region it
 reads both, which imports the packaged dumps
 (services/settings/static-dumps/main/moz.build:8-11;
-RemoteSettingsClient.sys.mjs:476-500), and the poll syncs both. Its output
-starts with what it saw ("[capture]" lines), the evidence for issue #111.
+RemoteSettingsClient.sys.mjs:476-500), and the poll syncs both. With no
+region, a build of main still imported both at startup from Mozilla's
+startup bundle (#113, CI run 48793248196). Its output starts with what it
+saw ("[capture]" lines), the evidence for issue #111.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
 start.
@@ -235,6 +246,39 @@ try {{
 return {{ error }};
 """)
 
+# One pull of Remote Settings' startup bundle, with the bundle replaced by
+# one changeset per collection named. Firefox pulls the bundle the first time
+# a client with no local data and no dump is read, and imports every
+# collection in it, registering a client for each
+# (remote-settings.sys.mjs:258-339; RemoteSettingsClient.sys.mjs:493). Mozilla's
+# bundle carries doh-config and doh-providers: a Glyph build of main imported
+# both from it at startup. The fake changesets carry no signature, so a
+# collection that is not skipped logs "Verify signature of bundled changeset"
+# and then its invalid signature, and is not imported.
+BUNDLE = _async("""
+const { Utils } = ChromeUtils.importESModule("resource://services-settings/Utils.sys.mjs");
+const { RemoteSettings } = ChromeUtils.importESModule("resource://services-settings/remote-settings.sys.mjs");
+const names = arguments[0];
+await RemoteSettings._ongoingExtractBundlePromise;
+RemoteSettings._ongoingExtractBundlePromise = null;
+const original = Utils.fetchChangesetsBundle;
+Utils.fetchChangesetsBundle = async () => names.map(c => ({
+  metadata: { bucket: "main", id: c },
+  timestamp: 4102444800000,
+  changes: [],
+}));
+let pulled = null;
+let error = null;
+try {
+  pulled = await RemoteSettings.pullStartupBundle();
+} catch (e) {
+  error = String(e);
+} finally {
+  Utils.fetchChangesetsBundle = original;
+}
+return { pulled, error };
+""")
+
 DUMPS = _async("""
 const { Utils } = ChromeUtils.importESModule("resource://services-settings/Utils.sys.mjs");
 const out = {};
@@ -353,6 +397,14 @@ def session(run, net, args, work, label, extra_prefs, check):
                   cleared["providerList"] == [] and cleared["configOptions"] == ["custom"], cleared)
 
         if args.poll:
+            bundle = script(BUNDLE, every)
+            time.sleep(2)
+            b = observe("startup bundle")
+            print(f"[capture] [{label}] startup bundle: {bundle}")
+            control = [line for line in b["log"][CONTROL] if "bundled changeset" in line]
+            check(f"[{label}] startup bundle: the control collection main/{CONTROL} was read from it",
+                  control, b["log"][CONTROL][-5:])
+
             poll = script(POLL, every)
             time.sleep(3)
             p = observe("Remote Settings poll")
@@ -362,7 +414,7 @@ def session(run, net, args, work, label, extra_prefs, check):
                   p["channelsFor"][CONTROL] and p["log"][CONTROL],
                   {"channels": p["channelsFor"][CONTROL], "log": p["log"][CONTROL][:5]})
 
-        dumps = script(DUMPS, COLLECTIONS)
+        dumps = script(DUMPS, every)
     finally:
         browser.stop()
         proxy.shutdown()
@@ -410,6 +462,8 @@ def main(argv=None):
             dumps = None
 
     if dumps is not None:
+        # A build's dist/bin has the dumps as files; a package has them inside
+        # browser/omni.ja, where only Remote Settings' own lookup sees them.
         main_dir = Path(args.browser).resolve().parent / "browser" / "defaults" / "settings" / "main"
         for c in COLLECTIONS:
             shipped = (main_dir / f"{c}.json").exists()
@@ -417,8 +471,7 @@ def main(argv=None):
                   f"file in {main_dir}: {shipped}")
             check(f"the build ships no dump of main/{c}", dumps[c] is False and not shipped,
                   {"hasLocalDump": dumps[c], "file": shipped})
-        check("the build still ships Remote Settings dumps (the control's)",
-              (main_dir / f"{CONTROL}.json").exists(), main_dir)
+        check(f"the build still ships Remote Settings dumps (main/{CONTROL}'s)", dumps[CONTROL] is True, dumps)
 
     failed = 0
     for name, ok, detail in check.results:
