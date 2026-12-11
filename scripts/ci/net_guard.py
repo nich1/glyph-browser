@@ -130,6 +130,29 @@ class RefusingDNS:
             return sorted({n for n, _ in self.seen})
 
 
+def search_domains(resolv_conf):
+    """The search domains of a resolv.conf's text (its last search line)."""
+    found = []
+    for line in resolv_conf.splitlines():
+        f = line.split()
+        if f and f[0] in ("search", "domain"):
+            found = [d.rstrip(".").lower() for d in f[1:]]
+    return found
+
+
+def unsearched(names, domains):
+    """Names with a search domain the resolver appended taken off: a lookup of
+    x with search domain d also asks for x.d, which is still a lookup of x."""
+    out = set()
+    for n in names:
+        for d in domains:
+            if n.endswith("." + d):
+                n = n[: -len(d) - 1]
+                break
+        out.add(n)
+    return sorted(out)
+
+
 # iptables ---------------------------------------------------------------------
 
 def sudo(*cmd, check=True):
@@ -260,7 +283,12 @@ def run(args):
     time.sleep(1)  # the kernel log line of a last refused packet
     packets = counted()
     logged = leak_lines(kernel_log())[before:]
-    names = dns.names()
+    try:
+        with open("/etc/resolv.conf") as f:
+            domains = search_domains(f.read())
+    except OSError:
+        domains = []
+    names = unsearched(dns.names(), domains)
     print(f"net_guard: {packets} packet(s) refused; names looked up: {', '.join(names) or 'none'}")
     for d in logged:
         print(f"net_guard:   refused: to {d.get('DST')} {d.get('PROTO', '')} port {d.get('DPT', '-')}")
@@ -378,6 +406,15 @@ def selftest():
     case("an allowed suffix is matched on a dot", judge(0, [], ["evilmozilla.com"], [], [], ["mozilla.com"]) != [])
     case("a lookup besides the allowed ones fails",
          judge(0, [], ["a.mozilla.com", "example.org"], [], [], ["mozilla.com"]) != [])
+
+    conf = "nameserver 127.0.0.53\noptions edns0 trust-ad\nsearch abc.internal.cloudapp.net Example.\n"
+    case("search domains are read", search_domains(conf) == ["abc.internal.cloudapp.net", "example"])
+    case("a later search line wins", search_domains(conf + "search other.test\n") == ["other.test"])
+    case("a search domain is taken off",
+         unsearched(["x.test", "x.test.abc.internal.cloudapp.net"], ["abc.internal.cloudapp.net"]) == ["x.test"])
+    case("only a whole search domain is taken off",
+         unsearched(["x.testabc.internal.cloudapp.net"], ["abc.internal.cloudapp.net"])
+         == ["x.testabc.internal.cloudapp.net"])
 
     # The DNS server answers over a real socket.
     dns = RefusingDNS()
