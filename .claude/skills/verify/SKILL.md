@@ -156,6 +156,9 @@ zizmor) catch some of these; the rest only you can check.
 - **Every number and claim in a document has a source.** A duration, size,
   count or "this works" names the file, command or CI run id (with its URL or
   `gh run view <id>`) it came from. If you did not measure it, say so.
+  A conclusion drawn from measurements gives its sample count, and names
+  every run that disagrees with it. One sample "suggests"; it does not show
+  (#109).
 - **A reason is a claim too.** A sentence that says why Firefox does or
   skips something ("Glyph shows neither: X is locked off") cites the line
   where that condition decides it, in the function that decides, not the
