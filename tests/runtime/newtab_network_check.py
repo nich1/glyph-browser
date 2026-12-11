@@ -34,13 +34,14 @@ Every connection the browser tries is recorded three ways:
   every HTTP channel and who started it (the system, a page, an add-on);
 - an observer of "http-on-stop-request" (WATCH) that records every channel to
   a host other than this machine that finished without a proxy and either
-  connected somewhere or failed on the network (NETWORK_STATUSES): a request
-  that tried to leave the machine on its own.
+  connected somewhere, failed on the network (NETWORK_STATUSES) or was opened
+  with bypassProxy set: a request that tried to leave the machine on its own.
 
-On Linux CI the whole check also runs under scripts/ci/net-guard.sh, which
+On Linux CI the whole check also runs under scripts/ci/net_guard.py, which
 refuses and counts any packet the browser sends that is not to this machine,
-and any DNS lookup, so nothing leaves the machine and the step fails if
-anything tried.
+and any DNS lookup, so nothing leaves the machine. The step fails if
+anything tried, except the lookups tests/runtime/startup_dns.txt lists with
+the decision or open issue behind each, which it reports.
 
 The pages the startup run opens come from a server on localhost, which
 Firefox never sends through a proxy (network.proxy.allow_hijacking_localhost,
@@ -351,6 +352,20 @@ if (!window.__glyphDirect) {
   const direct = [];
   const local = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
   const network = new Set(NETWORK_STATUSES);
+  // Channels told to skip the proxy (nsIHttpChannelInternal.bypassProxy),
+  // read as they open: such a channel tries the network without the proxy,
+  // whatever status it ends with.
+  const bypassed = new Set();
+  Services.obs.addObserver({
+    observe(subject) {
+      try {
+        const ch = subject.QueryInterface(Ci.nsIHttpChannelInternal);
+        if (ch.bypassProxy) {
+          bypassed.add(subject.QueryInterface(Ci.nsIIdentChannel).channelId);
+        }
+      } catch (e) {}
+    },
+  }, "http-on-opening-request");
   Services.obs.addObserver({
     observe(subject) {
       try {
@@ -369,11 +384,13 @@ if (!window.__glyphDirect) {
         } catch (e) {}
         const status = ChromeUtils.getXPCOMErrorName(ch.status);
         const loopback = /^(127\.|::1$|::ffff:127\.)/.test(remote);
+        const bypass = bypassed.has(ch.QueryInterface(Ci.nsIIdentChannel).channelId);
         direct.push({
           url: ch.URI.spec,
           remote,
           status,
-          left: (remote && !loopback) || network.has(status),
+          bypass,
+          left: (remote && !loopback) || network.has(status) || bypass,
         });
       } catch (e) {}
     },

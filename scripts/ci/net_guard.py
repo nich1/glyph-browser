@@ -2,7 +2,7 @@
 """Run a command that must reach nothing beyond this machine (Linux CI).
 
     scripts/ci/net_guard.py run [--expect-dst ADDR]... [--expect-dns NAME]...
-        [--allow-dns SUFFIX]... -- COMMAND...
+        [--allow-dns SUFFIX]... [--allow-dns-file FILE]... -- COMMAND...
     scripts/ci/net_guard.py probe       the guard's own live test: needs sudo
     scripts/ci/net_guard.py selftest    offline test of the parsing and judging
 
@@ -28,7 +28,9 @@ settings. `run`:
    the browser and everything it starts are under the rules, and this
    script, its DNS server and the runner are not;
 3. fails if COMMAND failed, or if any packet was refused or any name looked
-   up, other than what --expect-dst, --expect-dns and --allow-dns name. With
+   up, other than what --expect-dst, --expect-dns, --allow-dns and
+   --allow-dns-file name (tests/runtime/startup_dns.txt lists the lookups a
+   fresh profile may make, each with the decision or issue behind it). With
    --expect-dst or --expect-dns it also fails unless each one was seen: the
    check that makes a request beyond the machine on purpose uses them.
 
@@ -229,7 +231,17 @@ def kernel_log():
 
 # Judging ----------------------------------------------------------------------
 
-def judge(packets, logged, names, expect_dst, expect_dns, allow_dns):
+def read_names(text):
+    """The names of an --allow-dns-file: one per line, # starts a comment."""
+    out = set()
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip().lower().rstrip(".")
+        if line:
+            out.add(line)
+    return out
+
+
+def judge(packets, logged, names, expect_dst, expect_dns, allow_dns, allow_exact=()):
     """Problems with what the guard saw, as a list of lines; empty if none.
 
     packets: refused packets counted; logged: leak_lines() of this run;
@@ -251,7 +263,7 @@ def judge(packets, logged, names, expect_dst, expect_dns, allow_dns):
                      f"(uid {d.get('UID', '?')}, gid {d.get('GID', '?')})" for d in extra]
 
     def allowed(n):
-        return n in expect_dns or any(n == s or n.endswith("." + s) for s in allow_dns)
+        return n in expect_dns or n in allow_exact or any(n == s or n.endswith("." + s) for s in allow_dns)
     bad = [n for n in names if not allowed(n)]
     if bad:
         problems.append("names looked up (each would have left the machine through the system resolver): "
@@ -292,7 +304,14 @@ def run(args):
     print(f"net_guard: {packets} packet(s) refused; names looked up: {', '.join(names) or 'none'}")
     for d in logged:
         print(f"net_guard:   refused: to {d.get('DST')} {d.get('PROTO', '')} port {d.get('DPT', '-')}")
-    problems = judge(packets, logged, names, args.expect_dst, args.expect_dns, args.allow_dns)
+    allow_exact = set()
+    for path in args.allow_dns_file:
+        with open(path) as f:
+            allow_exact |= read_names(f.read())
+    problems = judge(packets, logged, names, args.expect_dst, args.expect_dns, args.allow_dns, allow_exact)
+    listed = [n for n in names if n in allow_exact]
+    if listed:
+        print(f"net_guard: looked up, listed in {', '.join(args.allow_dns_file)} so not failed: {', '.join(listed)}")
     for p in problems:
         print(f"::error::net_guard: {p}" if os.environ.get("GITHUB_ACTIONS") else f"net_guard: FAIL: {p}")
     if rc != 0:
@@ -345,7 +364,7 @@ def probe_child():
 def probe():
     """The guard's live test: the probe child must see what probe_child wants,
     and the guard must report the packet and the lookup it made."""
-    args = argparse.Namespace(expect_dst=[PROBE_V4], expect_dns=[PROBE_NAME], allow_dns=[],
+    args = argparse.Namespace(expect_dst=[PROBE_V4], expect_dns=[PROBE_NAME], allow_dns=[], allow_dns_file=[],
                               command=[sys.executable, "-I", os.path.abspath(__file__), "probe-child"])
     rc = run(args)
     print(f"probe: {'the guard blocked and reported each probe' if rc == 0 else 'FAILED'}")
@@ -416,6 +435,11 @@ def selftest():
          unsearched(["x.testabc.internal.cloudapp.net"], ["abc.internal.cloudapp.net"])
          == ["x.testabc.internal.cloudapp.net"])
 
+    case("an allow file is read, comments and case dropped",
+         read_names("# c\nA.example.  # why\n\nb.example\n") == {"a.example", "b.example"})
+    case("a listed name passes", judge(0, [], ["a.example"], [], [], [], {"a.example"}) == [])
+    case("a listed name is matched exactly", judge(0, [], ["x.a.example"], [], [], [], {"a.example"}) != [])
+
     # The DNS server answers over a real socket.
     dns = RefusingDNS()
     c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -451,6 +475,8 @@ def main(argv=None):
     r.add_argument("--expect-dst", action="append", default=[], help="an address a packet must be refused to")
     r.add_argument("--expect-dns", action="append", default=[], help="a name that must be looked up")
     r.add_argument("--allow-dns", action="append", default=[], help="a domain whose lookups are reported, not failed")
+    r.add_argument("--allow-dns-file", action="append", default=[],
+                   help="a file of names whose lookups are reported, not failed (exact names, # comments)")
     r.add_argument("command", nargs=argparse.REMAINDER)
     args = ap.parse_args(argv)
     if args.command[:1] == ["--"]:

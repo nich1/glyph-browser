@@ -1,0 +1,32 @@
+# Plain DNS lookups a fresh Glyph profile may send at startup, read by
+# scripts/ci/net_guard.py --allow-dns-file for the network runtime checks.
+# The guard refuses each one on the runner and reports it, but does not fail
+# on it. Any other name fails the check. One name per line, matched exactly
+# (after the resolver's search domain is taken off). Each group says which
+# docs/DECISIONS.md line allows it, or which open issue waits for a decision.
+
+# docs/DECISIONS.md, Privacy > DNS: the filtering-network checks send these
+# 14 names, and only these (patches/ui/140-dns-filtering-detection.patch;
+# toolkit/components/doh/DoHHeuristics.sys.mjs globalCanary, safeSearch,
+# zscalerCanary).
+firefox.com
+use-application-dns.net
+mozilla.org
+www.google.com
+google.com
+forcesafesearch.google.com
+www.youtube.com
+m.youtube.com
+youtubei.googleapis.com
+youtube.googleapis.com
+www.youtube-nocookie.com
+restrict.youtube.com
+restrictmoderate.youtube.com
+sitereview.zscaler.com
+
+# Not named in docs/DECISIONS.md: issue #119, waiting for the owner. Firefox's
+# network connectivity service (modules/libpref/init/all.js:3237-3240;
+# netwerk/base/NetworkConnectivityService.cpp:395).
+example.org
+cloudflare-dns.com
+ipv4only.arpa

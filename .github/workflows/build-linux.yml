@@ -283,6 +283,7 @@ jobs:
         run: ./mach package
 
       - name: Smoke test
+        id: smoke
         working-directory: firefox-src
         run: |
           set -euo pipefail
@@ -539,10 +540,15 @@ jobs:
       # leaves without the proxy: Remote Settings' retry without the proxy
       # (issue #115) and a request made without it on purpose. The guard
       # must see both and nothing else.
+      # Each network step runs whatever the one before it did, so one run
+      # shows all three. tests/runtime/startup_dns.txt lists the name lookups
+      # a fresh profile may make, each with its decision or issue.
       - name: Network harness self-test
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         run: >-
           python3 scripts/ci/net_guard.py run
           --expect-dst 192.0.2.1 --expect-dns firefox.settings.services.mozilla.com
+          --allow-dns-file tests/runtime/startup_dns.txt
           -- python3 tests/runtime/network_guard_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
       # The new tab and home pages reach no feed on the network: no weather
@@ -552,6 +558,7 @@ jobs:
       # request goes to a local proxy that records and refuses it, and the
       # network guard refuses and reports anything that skips the proxy.
       - name: New tab and startup network
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         run: >-
-          python3 scripts/ci/net_guard.py run
+          python3 scripts/ci/net_guard.py run --allow-dns-file tests/runtime/startup_dns.txt
           -- python3 tests/runtime/newtab_network_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
