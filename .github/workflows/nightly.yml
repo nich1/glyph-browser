@@ -15,14 +15,15 @@
 #                    signing secrets]       deploy key]              deploy key]
 #
 # - stage gathers the builds' unsigned MARs, packages and the Linux build's
-#   mar-tools. No secrets.
+#   mar-tools (scripts/release/stage.sh, which release.yml runs too). No
+#   secrets.
 # - sign, the only job with the signing secrets, signs the MARs with
 #   scripts/release/sign-mars.sh and checks them against the nightly's
 #   certificate, keys/update/nightly_aurora_level3_primary.der.
 # - feed-files writes update/nightly/<target>/update.xml with
-#   scripts/release/feed.py: Windows and Linux offer their MAR, a platform
-#   without one offers nothing, macOS always offers nothing (DECISIONS,
-#   Releases). No secrets.
+#   scripts/release/write-feed.sh and feed.py, as release.yml does: Windows
+#   and Linux offer their MAR, a platform without one offers nothing, macOS
+#   always offers nothing (DECISIONS, Releases). No secrets.
 # - feed-empty, publish, feed: the old nightly's MARs go when its release is
 #   replaced, so the feed offers nothing first, then the release is replaced,
 #   then every MAR address is checked and the new feed is pushed to
@@ -178,6 +179,9 @@ jobs:
       actions: read
       contents: read
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Download and stage the builds
         env:
           GH_TOKEN: ${{ github.token }}
@@ -187,52 +191,27 @@ jobs:
           STEM: ${{ needs.pick.outputs.stem }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
           [[ "$STEM" =~ ^nightly-[0-9]{8}-[0-9a-f]{7}$ ]] || { echo "Bad stem '$STEM'." >&2; exit 1; }
-          stage="$RUNNER_TEMP/stage"
-          mkdir -p "$stage/assets" "$stage/mars" dl
-          one() { # glob description
-            # The glob is meant to expand here.
-            # shellcheck disable=SC2206
-            local found=($1)
-            if [ "${#found[@]}" -ne 1 ]; then
-              echo "Expected one $2, found ${#found[@]}: ${found[*]:-none}" >&2
-              return 1
-            fi
-            printf '%s\n' "${found[0]}"
-          }
+          # Each artifact into the folder scripts/release/stage.sh reads.
           get() { # run artifact folder
             gh run download "$1" --repo "$GITHUB_REPOSITORY" -n "$2" -D "dl/$3"
           }
-          # mars/<platform>: the MAR this build named for this commit, so a MAR
-          # of another commit cannot slip in.
-          mar() { # run artifact platform
-            get "$1" "$2" "$3-update"
-            local m
-            m="$(one "dl/$3-update/glyph-$STEM-$3.complete.mar" "glyph-$STEM-$3.complete.mar in $2 of run $1")"
-            mkdir -p "$stage/mars/$3"
-            mv "$m" dl/"$3"-update/application.ini dl/"$3"-update/update-version.txt "$stage/mars/$3/"
-          }
-
           get "$WINDOWS" glyph-windows-x64-installer win64
-          mv "$(one "dl/win64/glyph-*.win64.installer.exe" "Windows installer")" "$stage/assets/glyph-$STEM-win64-setup.exe"
-          mar "$WINDOWS" glyph-windows-x64-update win64
-
+          get "$WINDOWS" glyph-windows-x64-update win64-update
           if [ -n "$LINUX" ]; then
             get "$LINUX" glyph-linux-x64 linux
-            mv "$(one "dl/linux/glyph-*.tar.xz" "Linux tarball")" "$stage/assets/glyph-$STEM-linux-x86_64.tar.xz"
-            mar "$LINUX" glyph-linux-x64-update linux-x86_64
+            get "$LINUX" glyph-linux-x64-update linux-x86_64-update
             get "$LINUX" glyph-linux-x64-mar-tools mar-tools
-            mv dl/mar-tools "$stage/mar-tools"
-          else
-            echo "::warning::No successful Linux build of this commit: no Linux tarball, and no MAR tools, so no MAR is signed and the feed offers nothing tonight."
           fi
           if [ -n "$MACOS" ]; then
             get "$MACOS" glyph-macos macos
-            mv "$(one "dl/macos/*.dmg" "macOS disk image")" "$stage/assets/glyph-$STEM-macos-arm64.dmg"
-            mar "$MACOS" glyph-macos-update macos-arm64
+            get "$MACOS" glyph-macos-update macos-arm64-update
           fi
-          find "$stage" -type f -printf '%10s  %P\n' | sort -k2
+          # The packages renamed to the stem, each MAR the build named for
+          # this commit (so a MAR of another commit cannot slip in), and the
+          # Linux build's MAR tools. A night without a Linux build signs
+          # nothing and its feed offers nothing.
+          bash scripts/release/stage.sh --stem "$STEM" --from dl --out "$RUNNER_TEMP/stage"
 
       - name: Upload the staged files
         uses: actions/upload-artifact@v7
@@ -361,34 +340,13 @@ jobs:
           STEM: ${{ needs.pick.outputs.stem }}
         run: |
           set -euo pipefail
-          stage="$RUNNER_TEMP/stage"
-          signed="$RUNNER_TEMP/signed"
-          feed="$RUNNER_TEMP/feed"
-          mkdir -p "$feed"
-          for platform in win64 linux-x86_64 macos-arm64; do
-            name="glyph-$STEM-$platform.complete.mar"
-            if [ "$platform" = macos-arm64 ] || [ ! -f "$signed/$name" ]; then
-              # macOS offers nothing until the owner has tested a real update
-              # on a Mac (docs/DECISIONS.md, Releases); feed.py refuses it.
-              echo "$platform: offers nothing tonight."
-              python3 -I scripts/release/feed.py --channel nightly --out "$feed" --empty --platform "$platform"
-              continue
-            fi
-            uv="$(tr -d '[:space:]' < "$stage/mars/$platform/update-version.txt")"
-            # The signed MAR is still this build's: channel glyph-nightly,
-            # its update version, one signature.
-            chmod +x "$stage/mar-tools/mar"
-            info="$("$stage/mar-tools/mar" -T "$signed/$name")"
-            echo "$info" | sed -n 1,4p
-            grep -qx 'Signature block found with 1 signature' <<<"$info"
-            grep -qxF '    - MAR channel name: glyph-nightly' <<<"$info"
-            grep -qxF "    - Product version: $uv" <<<"$info"
-            python3 -I scripts/release/feed.py --channel nightly --out "$feed" --platform "$platform" \
-              --application-ini "$stage/mars/$platform/application.ini" --app-version "$uv" \
-              --mar "$signed/$name" --tag nightly
-          done
-          (cd "$feed" && find . -type f | sort)
-          cat "$feed/update/nightly/WINNT_x86_64-msvc-x64/update.xml"
+          # Windows and Linux offer their signed MAR, after a check that it
+          # is still that build's (one signature, channel glyph-nightly, its
+          # update version); a platform without one, and macOS, offer
+          # nothing (scripts/release/write-feed.sh).
+          bash scripts/release/write-feed.sh --channel nightly --stem "$STEM" --stage "$RUNNER_TEMP/stage" \
+            --signed "$RUNNER_TEMP/signed" --out "$RUNNER_TEMP/feed"
+          cat "$RUNNER_TEMP/feed/update/nightly/WINNT_x86_64-msvc-x64/update.xml"
       - uses: actions/upload-artifact@v7
         with:
           name: nightly-feed
