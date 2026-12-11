@@ -13,7 +13,9 @@ in Firefox 161.0.1), so a message from Mozilla could write
 messaging-system-action.glyph.firstrun.*, which GlyphFirstRun
 (patches/ui/070-first-run-choices-module.patch) applies. settings/glyph.cfg
 locks ASRouter's two providers of Mozilla's messages, "cfr" (Remote Settings)
-and "messaging-experiments" (Nimbus), to "null".
+and "messaging-experiments" (Nimbus), to "null". Delivery is tested for
+"cfr" only: "messaging-experiments" is checked as a locked pref and as absent
+from ASRouter's providers, not by delivering a Nimbus message.
 
 In the browser's chrome context the check:
 
