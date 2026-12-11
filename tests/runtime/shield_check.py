@@ -97,8 +97,9 @@ http://glyph-stricter.test, with GlyphStrict turned on and off by the script:
   fingerprinting stays on; turned on again, the line is the "Blocks
   trackers" one;
 - Tab reaches the Settings button and Return opens
-  about:preferences#privacy-glyphStrict in a new tab, whose Strict card
-  carries that subcategory;
+  about:preferences#privacy-glyphStrict in a new tab (Settings then rewrites
+  the hash to #privacy), whose Strict card carries that subcategory and is
+  highlighted;
 - the switch is hidden while glyph.strict.exemptedDomains or
   privacy.resistFingerprinting.exemptedDomains is locked, and on an IP
   address, where GlyphStrict.setExempted refuses to write;
@@ -891,15 +892,23 @@ try {
   }
   check("settings link: the trust panel closed",
         await until(() => $(window, "trustpanel-popup").state == "closed"));
-  check("settings link: Settings opened at Strict mode's card",
+  // openPreferences loads #privacy-glyphStrict; gotoPref then replaces the
+  // hash with the pane's own, #privacy (browser/components/preferences/
+  // preferences.js:851-866), so either may be read here.
+  check("settings link: Settings opened on the privacy pane in a new tab",
         await until(() => gBrowser.tabs.length == tabsBefore + 1 &&
-          gBrowser.selectedBrowser.currentURI.spec == "about:preferences#privacy-glyphStrict", 30000),
+          ["about:preferences#privacy-glyphStrict", "about:preferences#privacy"]
+            .includes(gBrowser.selectedBrowser.currentURI.spec), 30000),
         gBrowser.selectedBrowser.currentURI.spec);
-  // gotoPref scrolls to the element with this data-subcategory.
+  const strictGroup = () => gBrowser.selectedBrowser.contentDocument
+    ?.getElementById("glyphStrictEnabled")?.closest("setting-group");
   check("settings link: the card is the anchor's target",
-        await until(() => gBrowser.selectedBrowser.contentDocument
-          ?.getElementById("glyphStrictEnabled")?.closest("setting-group")
-          ?.getAttribute("data-subcategory") == "glyphStrict", 30000));
+        await until(() => strictGroup()?.getAttribute("data-subcategory") == "glyphStrict", 30000));
+  // gotoPref's spotlight marks the element with that data-subcategory
+  // (preferences.js:1054-1080): the link landed on Strict mode's card.
+  check("settings link: Settings highlights Strict mode's card",
+        await until(() => strictGroup()?.classList.contains("spotlight"), 30000),
+        strictGroup()?.className);
   if (gBrowser.tabs.length == tabsBefore + 1) {
     gBrowser.removeTab(gBrowser.selectedTab);
   }
