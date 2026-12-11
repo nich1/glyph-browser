@@ -30,16 +30,17 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/release/glyph-version.sh
+. "$here/glyph-version.sh"
 
 die() { echo "publish.sh: $*" >&2; exit 1; }
 
-tag_re='^v(([0-9]+)\.([0-9]+)\.([0-9]+)-([0-9]+(\.[0-9]+)*))$'
 
 # Sets version, major, firefox from TAG, or dies.
 parse_tag() { # tag
-  [[ "$1" =~ $tag_re ]] || die "tag '$1' is not v<Glyph's version>, like v0.1.1-161.0.1."
-  version="${BASH_REMATCH[1]}" major="${BASH_REMATCH[2]}" firefox="${BASH_REMATCH[5]}"
-  glyph="${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.${BASH_REMATCH[4]}"
+  [[ "$1" == v* && "${1#v}" =~ $glyph_re ]] || die "tag '$1' is not v<Glyph's version>, like v0.1.1-161.0.1."
+  version="${1#v}" major="${BASH_REMATCH[1]}" firefox="${BASH_REMATCH[4]}"
+  glyph="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
 }
 
 title() { # tag
@@ -184,6 +185,11 @@ selftest() {
   expect "title, 1.0" "Glyph 1.0.0 (Firefox 162.0)" pass bash "$here/publish.sh" title v1.0.0-162.0
   expect "title, old tag format" "not v<Glyph's version>" fail bash "$here/publish.sh" title v0.1.0-beta.2
   expect "title, no v" "not v<Glyph's version>" fail bash "$here/publish.sh" title 0.1.1-161.0.1
+  local bad
+  for bad in v01.1.1-161.0.1 v0.01.1-161.0.1 v0.1.01-161.0.1 v0.1.1-161 v0.1.1-161.0.1.2; do
+    expect "title, $bad (glyph-version.sh)" "not v<Glyph's version>" fail bash "$here/publish.sh" title "$bad"
+  done
+  expect "title, two-part Firefox" "Glyph 0.2.0 Beta (Firefox 162.0)" pass bash "$here/publish.sh" title v0.2.0-162.0
 
   # notes, in a small repository with a previous release tag.
   local r="$t/repo" first sha

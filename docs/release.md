@@ -60,9 +60,10 @@ from main's tested builds, without the approval.
   so automation can dispatch this workflow but could not start it by pushing
   a tag. In this mode the first job creates the tag through the API.
 
-The first job, `meta`, refuses anything else: the tag must match
-`^v([0-9]+\.[0-9]+\.[0-9]+-([0-9]+(\.[0-9]+)*))$` with the Firefox part equal
-to `version` at the commit, its commit must be on main
+The first job, `meta`, refuses anything else: the tag must be `v` and a
+version `scripts/release/glyph-version.sh` accepts (the one pattern the builds
+and release scripts share), checked before the tag is used anywhere, with the
+Firefox part equal to `version` at the commit, its commit must be on main
 (`git merge-base --is-ancestor`), and the tag must not have a release yet. It
 reads `version` at that commit (the Firefox base) and outputs:
 

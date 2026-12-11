@@ -97,14 +97,21 @@ jobs:
         run: |
           set -euo pipefail
           sha="$GITHUB_SHA"
+          if [ "$EVENT" = push ]; then tag="$REF_NAME"; else tag="$INPUT_TAG"; fi
+          # v<Glyph's version>, the form every release script accepts
+          # (scripts/release/glyph-version.sh; docs/DECISIONS.md, Versions),
+          # checked before the tag is used anywhere.
+          if [[ "$tag" != v* ]] || ! firefox="$(bash scripts/release/glyph-version.sh "${tag#v}")"; then
+            echo "Tag '$tag' is not v<Glyph's version>, like v0.1.1-161.0.1." >&2
+            exit 1
+          fi
+          version="${tag#v}"
           git fetch -q --no-tags origin main
           if [ "$EVENT" = push ]; then
-            tag="$REF_NAME"
             [ "$REF" = "refs/tags/$tag" ] || { echo "Started by $REF, not a tag." >&2; exit 1; }
             git fetch -q origin "refs/tags/$tag:refs/tags/$tag"
             [ "$(git rev-parse "refs/tags/$tag^{commit}")" = "$sha" ] || { echo "Tag $tag is not $sha." >&2; exit 1; }
           else
-            tag="$INPUT_TAG"
             [ "$REF" = refs/heads/main ] || { echo "Dispatch the release on main, not $REF." >&2; exit 1; }
             if [ -n "$INPUT_COMMIT" ] && [ "$INPUT_COMMIT" != "$sha" ]; then
               echo "Input commit $INPUT_COMMIT is not $sha, the head of main this run checks out; the builds can only build that one." >&2
@@ -114,10 +121,6 @@ jobs:
               [ "$at" = "$sha" ] || { echo "Tag $tag exists at $at, not $sha." >&2; exit 1; }
             fi
           fi
-          # v<Glyph's number>-<Firefox base> (docs/DECISIONS.md, Versions).
-          re='^v([0-9]+\.[0-9]+\.[0-9]+-([0-9]+(\.[0-9]+)*))$'
-          [[ "$tag" =~ $re ]] || { echo "Tag '$tag' is not v<Glyph's version>, like v0.1.1-161.0.1." >&2; exit 1; }
-          version="${BASH_REMATCH[1]}" firefox="${BASH_REMATCH[2]}"
           base="$(git show "$sha:version" | tr -d '[:space:]')"
           [ "$base" = "$firefox" ] || { echo "$tag says Firefox $firefox, but version at $sha is $base." >&2; exit 1; }
           git merge-base --is-ancestor "$sha" origin/main || { echo "$sha is not on main." >&2; exit 1; }

@@ -24,6 +24,8 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/release/glyph-version.sh
+. "$here/glyph-version.sh"
 
 die() { echo "write-feed.sh: $*" >&2; exit 1; }
 
@@ -54,7 +56,7 @@ write_feed() {
       [[ "$stem" =~ ^nightly-[0-9]{8}-[0-9a-f]{7}$ ]] || die "bad nightly stem '$stem'."
       tag=nightly ;;
     release)
-      [[ "$stem" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(\.[0-9]+)*$ ]] || die "bad release version '$stem'."
+      [[ "$stem" =~ $glyph_re ]] || die "bad release version '$stem'."
       tag="v$stem"
       display=(--display-version "$stem") ;;
     *) die "--channel must be release or nightly." ;;
@@ -173,6 +175,10 @@ EOF
   run fail "another build's MAR" "not the build's update version" --channel release --stem "$v"
   setup release "$v" win64 linux-x86_64
   run fail "old version format" "bad release version" --channel release --stem 0.1.0-beta.2
+  local bad
+  for bad in 01.1.1-161.0.1 0.01.1-161.0.1 0.1.01-161.0.1 0.1.1-161 0.1.1-161.0.1.2; do
+    run fail "version $bad (glyph-version.sh)" "bad release version" --channel release --stem "$bad"
+  done
   run fail "a nightly stem on the release channel" "bad release version" --channel release --stem "$n"
   run fail "no channel" "must be release or nightly" --stem "$v"
 

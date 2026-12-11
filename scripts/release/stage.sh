@@ -36,6 +36,8 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/release/glyph-version.sh
+. "$here/glyph-version.sh"
 
 die() { echo "stage.sh: $*" >&2; exit 1; }
 
@@ -63,7 +65,7 @@ stage() {
       *) die "unknown argument '$1'." ;;
     esac
   done
-  [[ "$stem" =~ ^nightly-[0-9]{8}-[0-9a-f]{7}$ || "$stem" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+(\.[0-9]+)*$ ]] \
+  [[ "$stem" =~ ^nightly-[0-9]{8}-[0-9a-f]{7}$ || "$stem" =~ $glyph_re ]] \
     || die "bad stem '$stem': nightly-YYYYMMDD-sha7, or Glyph's version like 0.1.1-161.0.1."
   [[ -d "$from" ]] || die "no folder $from."
   [[ -n "$out" ]] || die "give --out."
@@ -187,6 +189,10 @@ selftest() {
   mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64
   run fail "old version format" "bad stem" --stem 0.1.0-beta.2 --all
   run fail "a tag, not a version" "bad stem" --stem "v$v" --all
+  local bad
+  for bad in 01.1.1-161.0.1 0.01.1-161.0.1 0.1.01-161.0.1 0.1.1-161 0.1.1-161.0.1.2; do
+    run fail "version $bad (glyph-version.sh)" "bad stem" --stem "$bad" --all
+  done
   run fail "a stem with a newline" "bad stem" --stem "$v
 x" --all
 
