@@ -877,9 +877,9 @@ detection for anyone who skips, and the privacy note (sections 2.2, 5 and 6).
    bool says only "the last network filtered", never which one, and never
    leaves the device.
 8. **The Remote Settings uses found in section 3.6**, none on Keep in
-   `docs/DECISIONS.md`: `doh-config` and `doh-providers` (fetched today by
-   `DoHController`'s import of `DoHConfig.sys.mjs`, and also by Glyph's own
-   detection module through `Heuristics.run()`), and `ms-action-allowlists`
+   `docs/DECISIONS.md`: `doh-config` and `doh-providers` (fetched, before #113
+   removed them for #111, by `DoHController`'s import of `DoHConfig.sys.mjs`;
+   Glyph's detection module never loads them, #110), and `ms-action-allowlists`
    (fetched when about:welcome opens, and by ASRouter's init). (a) Record them
    in `docs/DECISIONS.md` (Keep): `doh-providers` feeds Settings' DoH provider
    list (`config/privacy.mjs:3514-3520`), `ms-action-allowlists` lets Mozilla
