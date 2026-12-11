@@ -350,6 +350,8 @@ def markdown_summary(data):
     out.append("| Metric | Browser | Median | Min | Max | Spread | Runs |")
     out.append("|---|---|---:|---:|---:|---:|---:|")
     for metric, (label, unit, _) in METRICS.items():
+        if metric not in data["summary"]:
+            continue
         for name in names:
             s = data["summary"].get(metric, {}).get(name, {"n": 0})
             spread = "-" if s.get("spread_pct") is None else f"{s['spread_pct']:.1f}%"
@@ -368,10 +370,11 @@ def markdown_summary(data):
             if g and f:
                 out.append(f"- {label}: Glyph's median is {g / f * 100:.1f}% of Firefox's.")
     out.append("")
-    out.append("| Browser | Version | Executable |")
-    out.append("|---|---|---|")
+    out.extend(memory_breakdown(data.get("memory_detail") or []))
+    out.append("| Browser | Version | Made from | Executable |")
+    out.append("|---|---|---|---|")
     for name, info in data["browsers"].items():
-        out.append(f"| {name} | {info.get('version', '?')} | `{info.get('exe', '?')}` |")
+        out.append(f"| {name} | {info.get('version', '?')} | {info.get('changes', name)} | `{info.get('exe', '?')}` |")
     out.append("")
     runner = data.get("runner", {})
     out.append("Runner: " + ", ".join(f"{k} {v}" for k, v in runner.items()))
@@ -385,6 +388,40 @@ def markdown_summary(data):
         for e in data["errors"]:
             out.append(f"- {e}")
     return "\n".join(out) + "\n"
+
+
+def memory_breakdown(details):
+    """Markdown lines: each browser's memory by process type, the median
+    over its samples of each type's summed private working set, with the
+    number of processes. The type is Firefox's own (--procinfo) or else the
+    executable's name."""
+    if not details:
+        return []
+    per = {}  # browser: [ {type: (MB, count, explicit MB)} per sample ]
+    for d in details:
+        sums = {}
+        for p in d["processes"].values():
+            if p.get("pws_mb") is None:
+                continue
+            kind = p.get("type") or p.get("exe") or "?"
+            mb, n, ex = sums.get(kind, (0.0, 0, 0.0))
+            sums[kind] = (mb + p["pws_mb"], n + 1, ex + (p.get("explicit_mb") or 0))
+        per.setdefault(d["browser"], []).append(sums)
+    out = ["### Memory by process type", "",
+           "Median over the samples of each type's private working set (MB), with the process "
+           "count and, with --procinfo, about:memory's explicit total (MB).", "",
+           "| Browser | Process type | Private working set | Processes | Explicit |",
+           "|---|---|---:|---:|---:|"]
+    for browser, samples in per.items():
+        kinds = sorted({k for s in samples for k in s},
+                       key=lambda k: -statistics.median(s.get(k, (0, 0, 0))[0] for s in samples))
+        for k in kinds:
+            mb = statistics.median(s.get(k, (0, 0, 0))[0] for s in samples)
+            n = statistics.median(s.get(k, (0, 0, 0))[1] for s in samples)
+            ex = statistics.median(s.get(k, (0, 0, 0))[2] for s in samples)
+            out.append(f"| {browser} | {k} | {mb:.0f} | {n:g} | {ex:.0f} |")
+    out.append("")
+    return out
 
 
 # ---------------------------------------------------------------- versions
@@ -424,24 +461,77 @@ def browser_kind(exe):
 
 # ---------------------------------------------------------------- Windows processes
 
-def descendants(procs, root):
+def descendants(procs, root, created=None, since=None, known=None, unreadable=None):
     """ROOT, if it still runs, and every process descended from it, given
     PROCS as {pid: (parent pid, name)}. A process whose parent has exited
     keeps that parent's pid, so the walk starts from ROOT's pid even after
     ROOT is gone: a browser that starts again under a new process and exits
-    (Edge does) is still found."""
+    (Edge does) is still found.
+
+    Windows reuses process ids, and a process keeps its parent's id after the
+    parent exits. So a process that is no part of the browser (the Actions
+    runner's own, say, whose parent exited long ago) can name ROOT's id as its
+    parent. With CREATED(pid), the creation time, and SINCE, the time just
+    before ROOT was started, only processes created at or after SINCE are
+    taken: none of the browser's can be older than its launch.
+
+    KNOWN, {pid: creation time}, are processes found in the tree before, now
+    perhaps exited: the walk starts from them too, so a browser that restarts
+    itself (the old main process starts a new one and exits) is still
+    followed. If a known pid now belongs to a process with another creation
+    time, Windows has given the id to a new process: that process is not
+    taken, and of the processes naming the id as parent, only those created
+    before it are (they are the old process's children).
+
+    A would-be member whose creation time cannot be read is left out, and its
+    pid added to UNREADABLE (a set) if one is given."""
+    times = {}
+
+    def born(pid):
+        if pid not in times:
+            times[pid] = created(pid) if created else None
+        return times[pid]
+
     children = {}
     for pid, (ppid, _) in procs.items():
         if pid != ppid:
             children.setdefault(ppid, []).append(pid)
-    seen, todo = set(), [root]
+    known = known or {}
+    if since is not None and root in procs and root not in known:
+        t = born(root)
+        if t is None or t < since:
+            if t is None and unreadable is not None:
+                unreadable.add(root)
+            return set()
+    members, seen, todo = set(), set(), [root, *known]
     while todo:
         pid = todo.pop()
         if pid in seen:
             continue
         seen.add(pid)
-        todo.extend(children.get(pid, []))
-    return {pid for pid in seen if pid in procs}
+        # The children's cut-off: a reused id's children are the old
+        # process's only if older than the process now holding the id.
+        before = None
+        if pid in procs:
+            if since is not None and pid in known and born(pid) != known[pid]:
+                before = born(pid)
+                if before is None:
+                    if unreadable is not None:
+                        unreadable.add(pid)
+                    continue
+            else:
+                members.add(pid)
+        for child in children.get(pid, []):
+            if since is not None:
+                t = born(child)
+                if t is None:
+                    if unreadable is not None:
+                        unreadable.add(child)
+                    continue
+                if t < since or (before is not None and t >= before):
+                    continue
+            todo.append(child)
+    return members
 
 
 class Win32:
@@ -498,6 +588,59 @@ class Win32:
         self.k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
         self.k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
         self.k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        self.k32.GetSystemTimeAsFileTime.argtypes = [ctypes.POINTER(wintypes.FILETIME)]
+        self.u32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        self.u32.IsWindowVisible.argtypes = [wintypes.HWND]
+        self.u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        self.WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        self.u32.EnumWindows.argtypes = [self.WNDENUMPROC, wintypes.LPARAM]
+        self.wintypes = wintypes
+        self._known = {}  # (root, launch time): {pid: creation time} seen in that tree
+        self._reported = set()  # unreadable processes already logged
+
+    @staticmethod
+    def _filetime(ft):
+        return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+
+    def now(self):
+        """The system time as a FILETIME count, the clock process creation
+        times use."""
+        ft = self.wintypes.FILETIME()
+        self.k32.GetSystemTimeAsFileTime(self.ctypes.byref(ft))
+        return self._filetime(ft)
+
+    def created(self, pid):
+        """PID's creation time as a FILETIME count, or None if unreadable."""
+        handle = self.k32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            times = [self.wintypes.FILETIME() for _ in range(4)]
+            if not self.k32.GetProcessTimes(handle, *(self.ctypes.byref(t) for t in times)):
+                return None
+            return self._filetime(times[0])
+        finally:
+            self.k32.CloseHandle(handle)
+
+    def close_windows(self, pids):
+        """Posts WM_CLOSE to every visible top-level window of PIDS: the
+        same as clicking each window's close button, so the browser shuts
+        down normally and saves its profile."""
+        found = []
+
+        def each(hwnd, _):
+            owner = self.wintypes.DWORD()
+            self.u32.GetWindowThreadProcessId(hwnd, self.ctypes.byref(owner))
+            if owner.value in pids and self.u32.IsWindowVisible(hwnd):
+                found.append(hwnd)
+            return True
+
+        self.u32.EnumWindows(self.WNDENUMPROC(each), 0)
+        for hwnd in found:
+            self.u32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+        return len(found)
 
     def processes(self):
         """{pid: (parent pid, exe name)} for every process."""
@@ -517,8 +660,41 @@ class Win32:
         finally:
             self.k32.CloseHandle(snap)
 
-    def tree(self, root):
-        return descendants(self.processes(), root)
+    def tree(self, root, since):
+        """ROOT's process tree; SINCE is the time just before ROOT started
+        (see descendants). This script and the processes above it are never
+        part of it, whatever the process list says."""
+        return self._walk(self.processes(), root, since)
+
+    def _walk(self, procs, root, since):
+        """The tree, remembering every process found in it for this launch
+        (see descendants, KNOWN)."""
+        known = self._known.setdefault((root, since), {})
+        unreadable = set()
+        pids = descendants(procs, root, self.created, since, known, unreadable) - self.protected
+        # Keep the creation time each member had when first found, so a
+        # reused id is recognised later.
+        for pid in pids:
+            if pid not in known:
+                t = self.created(pid)
+                if t is not None:
+                    known[pid] = t
+        for pid in unreadable - self._reported:
+            self._reported.add(pid)
+            print(f"  note: left out process {pid} ({procs.get(pid, (0, '?'))[1]}): "
+                  "its creation time could not be read", flush=True)
+        return pids
+
+    @property
+    def protected(self):
+        """This process and its ancestors."""
+        if not hasattr(self, "_protected"):
+            procs, pid, seen = self.processes(), os.getpid(), set()
+            while pid in procs and pid not in seen:
+                seen.add(pid)
+                pid = procs[pid][0]
+            self._protected = seen
+        return self._protected
 
     def private_working_set(self, pid):
         """Bytes, or None if the process cannot be read."""
@@ -537,17 +713,12 @@ class Win32:
         finally:
             self.k32.CloseHandle(handle)
 
-    def tree_memory(self, root):
-        """(total bytes, process count, processes that could not be read)."""
-        total, unread = 0, 0
-        pids = self.tree(root)
-        for pid in pids:
-            value = self.private_working_set(pid)
-            if value is None:
-                unread += 1
-            else:
-                total += value
-        return total, len(pids), unread
+    def tree_memory(self, root, since):
+        """(total bytes, {pid: bytes or None}, {pid: exe name})."""
+        procs = self.processes()
+        pids = self._walk(procs, root, since)
+        each = {pid: self.private_working_set(pid) for pid in pids}
+        return sum(v for v in each.values() if v), each, {pid: procs[pid][1] for pid in pids}
 
     def terminate(self, pid):
         handle = self.k32.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
@@ -557,18 +728,256 @@ class Win32:
             finally:
                 self.k32.CloseHandle(handle)
 
-    def kill_tree(self, root, timeout=30):
+    def kill_tree(self, root, since, timeout=30):
         """Ends ROOT's whole tree; True once none of it is left. The tree is
         read again each pass, so a process started meanwhile goes too."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            alive = self.tree(root)
+            alive = self.tree(root, since)
             if not alive:
                 return True
             for pid in alive:
                 self.terminate(pid)
             time.sleep(0.5)
         return False
+
+
+# ---------------------------------------------------------------- Marionette
+
+# Run in the browser's chrome context by --procinfo, after the memory
+# readings: Firefox's own view of its processes (ChromeUtils.requestProcInfo,
+# dom/chrome-webidl/ChromeUtils.webidl), the about:memory reports of every
+# process (nsIMemoryReporterManager.getReports, xpcom/base/nsIMemoryReporter.idl)
+# summed by path, a few preferences and the active add-ons. The reports'
+# URLs stay in (anonymize false): they are the benchmark's own local pages.
+PROCINFO_PREFS = [
+    "dom.ipc.processCount",
+    "dom.ipc.processCount.webIsolated",
+    "dom.ipc.processPrelaunch.enabled",
+    "fission.autostart",
+    "fission.webContentIsolationStrategy",
+    "browser.newtab.preload",
+    "privacy.fingerprintingProtection",
+    "privacy.resistFingerprinting",
+    "network.trr.mode",
+    "extensions.installDistroAddons",
+]
+
+PROCINFO_SCRIPT = """
+const done = arguments[arguments.length - 1];
+const prefNames = arguments[0];
+(async () => {
+  const info = await ChromeUtils.requestProcInfo();
+  const procs = [{pid: info.pid, type: info.type, memory: info.memory, origin: "", windows: []}];
+  for (const c of info.children) {
+    procs.push({pid: c.pid, type: c.type, memory: c.memory, origin: c.origin,
+                windows: c.windows.map(w => w.documentURI ? w.documentURI.spec : "")});
+  }
+  // About:memory's numbers, per process: the explicit total, and explicit
+  // split by its second path segment (by its third under window-objects,
+  // which names the top document).
+  const reports = {};
+  const mgr = Cc["@mozilla.org/memory-reporter-manager;1"].getService(Ci.nsIMemoryReporterManager);
+  await new Promise(resolve => {
+    mgr.getReports((process, path, kind, units, amount) => {
+      if (units != Ci.nsIMemoryReporter.UNITS_BYTES) return;
+      const m = /\\(pid (\\d+)\\)/.exec(process);
+      const pid = m ? Number(m[1]) : info.pid;
+      const r = reports[pid] || (reports[pid] = {explicit: 0, buckets: {}, other: {}});
+      if (path.startsWith("explicit/")) {
+        r.explicit += amount;
+        const parts = path.split("/");
+        const key = parts.slice(0, parts[1] == "window-objects" ? 3 : 2).join("/").replace(/, id=.*$/, ")");
+        r.buckets[key] = (r.buckets[key] || 0) + amount;
+      } else if (["resident", "resident-unique", "private", "heap-allocated"].includes(path)) {
+        r.other[path] = amount;
+      }
+    }, null, resolve, null, false);
+  });
+  const prefs = {};
+  for (const name of prefNames) {
+    const t = Services.prefs.getPrefType(name);
+    prefs[name] = t == Services.prefs.PREF_STRING ? Services.prefs.getStringPref(name)
+      : t == Services.prefs.PREF_INT ? Services.prefs.getIntPref(name)
+      : t == Services.prefs.PREF_BOOL ? Services.prefs.getBoolPref(name) : null;
+  }
+  const {AddonManager} = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+  const addons = (await AddonManager.getAllAddons()).filter(a => a.isActive)
+    .map(a => `${a.id} ${a.version} (${a.type})`);
+  return {procs, reports, prefs, addons};
+})().then(done, e => done({error: String(e)}));
+"""
+
+
+class Marionette:
+    """The smallest Marionette client: one connection, one command at a
+    time. Messages are `length:json` (remote/marionette/server.sys.mjs and
+    packets.sys.mjs); a command is [0, id, name, params] and its answer
+    [1, id, error, result]."""
+
+    def __init__(self, port, timeout=120):
+        import socket
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        self.id = 0
+        self.buffer = b""
+        self._read()  # the server's hello: applicationType, marionetteProtocol
+
+    def _read(self):
+        while b":" not in self.buffer:
+            self._fill()
+        size, _, rest = self.buffer.partition(b":")
+        size = int(size)
+        self.buffer = rest
+        while len(self.buffer) < size:
+            self._fill()
+        body, self.buffer = self.buffer[:size], self.buffer[size:]
+        return json.loads(body.decode("utf-8"))
+
+    def _fill(self):
+        chunk = self.sock.recv(1 << 16)
+        if not chunk:
+            raise ConnectionError("Marionette closed the connection")
+        self.buffer += chunk
+
+    def send(self, name, params=None):
+        self.id += 1
+        body = json.dumps([0, self.id, name, params or {}]).encode("utf-8")
+        self.sock.sendall(str(len(body)).encode() + b":" + body)
+        while True:
+            msg = self._read()
+            if msg[0] == 1 and msg[1] == self.id:
+                if msg[2]:
+                    raise RuntimeError(f"{name}: {msg[2]}")
+                return msg[3]
+
+    def close(self):
+        self.sock.close()
+
+
+def procinfo(profile, timeout=60):
+    """PROCINFO_SCRIPT's result from the browser using PROFILE, which was
+    started with -marionette and marionette.port 0: Marionette then writes
+    the port it chose to MarionetteActivePort in the profile
+    (remote/components/Marionette.sys.mjs)."""
+    port_file = Path(profile) / "MarionetteActivePort"
+    deadline = time.monotonic() + timeout
+    while not port_file.is_file() or not port_file.read_text().strip():
+        if time.monotonic() > deadline:
+            raise RuntimeError("Marionette did not start")
+        time.sleep(0.5)
+    client = Marionette(int(port_file.read_text().strip()))
+    try:
+        client.send("WebDriver:NewSession", {"capabilities": {"alwaysMatch": {"timeouts": {"script": 120000}}}})
+        client.send("Marionette:SetContext", {"value": "chrome"})
+        result = client.send("WebDriver:ExecuteAsyncScript",
+                             {"script": PROCINFO_SCRIPT, "args": [PROCINFO_PREFS]})["value"]
+    finally:
+        client.close()
+    if not isinstance(result, dict) or result.get("error"):
+        raise RuntimeError(f"procinfo script failed: {result}")
+    return result
+
+
+# ---------------------------------------------------------------- variants
+
+UBO_ID = "uBlock0@raymondhill.net"
+MODS = ("no-ubo", "ubo", "ubo-default-lists", "no-policies", "no-cfg")
+
+
+def parse_spec(spec, bases):
+    """A browser to measure: a base name given with --browser, or
+    NAME=BASE+MOD+MOD..., a copy of BASE changed by each MOD:
+
+      no-ubo             without the bundled uBlock Origin: its file in
+                         distribution/extensions/ and its policies removed
+      ubo                with Glyph's uBlock Origin file and Glyph's policies
+                         for it (its filter lists, its toolbar place)
+      ubo-default-lists  without Glyph's filter-list policy, so uBlock Origin
+                         uses its own default lists
+      no-policies        without distribution/policies.json
+      no-cfg             without glyph.cfg and the file that loads it
+      pref:NAME=VALUE    a user preference in the profile's user.js
+
+    Returns (name, base, mods)."""
+    spec = spec.strip()
+    name, sep, rest = spec.partition("=")
+    name = name.strip()
+    if not sep:
+        if name not in bases:
+            raise ValueError(f"{spec!r}: no browser called {name!r} (have {', '.join(bases)})")
+        return name, name, []
+    base, *mods = [m.strip() for m in rest.split("+")]
+    if not name or not re.fullmatch(r"[A-Za-z0-9 ._()-]+", name):
+        raise ValueError(f"{spec!r}: a name is letters, digits, spaces and ._()-")
+    if base not in bases:
+        raise ValueError(f"{spec!r}: no browser called {base!r} (have {', '.join(bases)})")
+    for m in mods:
+        if m.startswith("pref:"):
+            if not re.fullmatch(r"pref:[A-Za-z0-9._-]+=[^\"\\\n]*", m):
+                raise ValueError(f"{spec!r}: {m!r} is not pref:NAME=VALUE")
+        elif m not in MODS:
+            raise ValueError(f"{spec!r}: unknown change {m!r} (have {', '.join(MODS)}, pref:NAME=VALUE)")
+    return name, base, mods
+
+
+def pref_line(mod):
+    """user.js line for pref:NAME=VALUE; true, false and whole numbers are
+    taken as such, anything else as a string."""
+    name, _, value = mod[len("pref:"):].partition("=")
+    if value in ("true", "false") or re.fullmatch(r"-?\d+", value):
+        literal = value
+    else:
+        literal = json.dumps(value)
+    return f'user_pref("{name}", {literal});\n'
+
+
+def prepare_variant(name, exe, mods, glyph_exe, work):
+    """A copy of EXE's folder changed by MODS; returns (exe, user.js lines).
+    GLYPH_EXE is where the `ubo` change takes uBlock Origin from."""
+    folder_mods = [m for m in mods if not m.startswith("pref:")]
+    prefs = "".join(pref_line(m) for m in mods if m.startswith("pref:"))
+    if not folder_mods:
+        return exe, prefs
+    if browser_kind(exe) != "gecko":
+        raise ValueError(f"{name}: {', '.join(folder_mods)} apply to Glyph and Firefox only")
+    src = Path(exe).parent
+    dest = Path(work) / ("install-" + re.sub(r"[^A-Za-z0-9]+", "-", name))
+    shutil.copytree(src, dest)
+    dist = dest / "distribution"
+    policies_file = dist / "policies.json"
+    policies = json.loads(policies_file.read_text(encoding="utf-8")) if policies_file.is_file() else {"policies": {}}
+    p = policies.setdefault("policies", {})
+    for m in folder_mods:
+        if m == "no-ubo":
+            (dist / "extensions" / f"{UBO_ID}.xpi").unlink(missing_ok=True)
+            p.get("3rdparty", {}).get("Extensions", {}).pop(UBO_ID, None)
+            # Without the file, the policy's normal_installed would fetch
+            # it from addons.mozilla.org (Policies.sys.mjs, ExtensionSettings).
+            p.get("ExtensionSettings", {}).pop(UBO_ID, None)
+        elif m == "ubo":
+            if not glyph_exe:
+                raise ValueError(f"{name}: `ubo` needs a browser called Glyph to take uBlock Origin from")
+            gdist = Path(glyph_exe).parent / "distribution"
+            (dist / "extensions").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(gdist / "extensions" / f"{UBO_ID}.xpi", dist / "extensions" / f"{UBO_ID}.xpi")
+            gp = json.loads((gdist / "policies.json").read_text(encoding="utf-8"))["policies"]
+            if UBO_ID in gp.get("3rdparty", {}).get("Extensions", {}):
+                p.setdefault("3rdparty", {}).setdefault("Extensions", {})[UBO_ID] = gp["3rdparty"]["Extensions"][UBO_ID]
+            if UBO_ID in gp.get("ExtensionSettings", {}):
+                p.setdefault("ExtensionSettings", {})[UBO_ID] = gp["ExtensionSettings"][UBO_ID]
+        elif m == "ubo-default-lists":
+            p.get("3rdparty", {}).get("Extensions", {}).pop(UBO_ID, None)
+        elif m == "no-policies":
+            p.clear()
+        elif m == "no-cfg":
+            (dest / "defaults" / "pref" / "glyph-autoconfig.js").unlink(missing_ok=True)
+            (dest / "glyph.cfg").unlink(missing_ok=True)
+    if p:
+        dist.mkdir(exist_ok=True)
+        policies_file.write_text(json.dumps(policies, indent=2), encoding="utf-8")
+    else:
+        policies_file.unlink(missing_ok=True)
+    return str(dest / Path(exe).name), prefs
 
 
 # ---------------------------------------------------------------- launching
@@ -603,10 +1012,15 @@ def command(exe, profile, url):
 
 
 class Bench:
-    def __init__(self, browsers, speedometer_dir, work, iterations):
+    def __init__(self, browsers, speedometer_dir, work, iterations, prefs=None, settle=MEMORY_SETTLE,
+                 warm=0, with_procinfo=False):
         self.browsers = browsers  # {name: exe}
+        self.prefs = prefs or {}  # {name: extra user.js lines}
         self.work = Path(work)
         self.iterations = iterations
+        self.settle = settle
+        self.warm = warm
+        self.with_procinfo = with_procinfo
         self.results = Results()
         self.server = make_server(speedometer_dir, self.results)
         self.port = self.server.server_address[1]
@@ -614,36 +1028,54 @@ class Bench:
         self.win = Win32()
         self.count = 0
         self.observed = {}  # name: last report with window sizes
+        self.details = []  # one per memory sample: its processes
 
     def url(self, page, token, **extra):
         q = urllib.parse.urlencode({"t": token, **extra})
         return f"http://127.0.0.1:{self.port}/bench/{page}?{q}"
 
-    def launch(self, name, page, timeout, **extra):
-        """Start NAME on PAGE with a fresh profile; returns (process, token,
-        start time, report or None). The caller must call finish()."""
+    def new_profile(self, name):
         self.count += 1
-        token = f"{self.count}-{os.urandom(4).hex()}"
-        profile = self.work / f"profile-{token}"
+        profile = self.work / f"profile-{self.count}-{os.urandom(4).hex()}"
         profile.mkdir(parents=True)
+        if browser_kind(self.browsers[name]) == "gecko":
+            (profile / "user.js").write_text(USER_JS + self.prefs.get(name, ""), encoding="utf-8")
+        return profile
+
+    def launch(self, name, page, timeout, profile=None, marionette=False, **extra):
+        """Start NAME on PAGE, with PROFILE or a fresh one; returns (process,
+        profile, start time, launch time for Win32.tree, report or None). The
+        caller must call finish()."""
+        token = f"{self.count}-{os.urandom(4).hex()}"
+        profile = profile or self.new_profile(name)
         exe = self.browsers[name]
-        if browser_kind(exe) == "gecko":
-            (profile / "user.js").write_text(USER_JS, encoding="utf-8")
         cmd = command(exe, profile, self.url(page, token, **extra))
+        env = None
+        if marionette:
+            # Marionette on a port of its choosing, without its automation
+            # preferences (remote.prefs.recommended, all.js; applyPreferences
+            # in remote/shared/RecommendedPreferences.sys.mjs), and allowed
+            # into the chrome context (MOZ_REMOTE_ALLOW_SYSTEM_ACCESS,
+            # remote/components/RemoteAgent.sys.mjs).
+            with open(profile / "user.js", "a", encoding="utf-8") as f:
+                f.write('user_pref("marionette.port", 0);\nuser_pref("remote.prefs.recommended", false);\n')
+            cmd.insert(1, "-marionette")
+            env = dict(os.environ, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1")
+        since = self.win.now()
         start = time.perf_counter()
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         # Stop waiting once nothing of the browser is left running.
         report = self.results.wait(
-            token, timeout, alive=lambda: proc.poll() is None or bool(self.win.tree(proc.pid)))
-        return proc, profile, start, report
+            token, timeout, alive=lambda: proc.poll() is None or bool(self.win.tree(proc.pid, since)))
+        return proc, profile, start, since, report
 
-    def finish(self, proc, profile):
-        self.win.kill_tree(proc.pid)
+    def finish(self, proc, profile, since, keep=False):
+        self.win.kill_tree(proc.pid, since)
         try:
             proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             pass
-        for _ in range(10):
+        for _ in range(0 if keep else 10):
             try:
                 shutil.rmtree(profile)
                 break
@@ -651,7 +1083,7 @@ class Bench:
                 time.sleep(1)
 
     def startup(self, name):
-        proc, profile, start, report = self.launch(name, "startup.html", STARTUP_TIMEOUT)
+        proc, profile, start, since, report = self.launch(name, "startup.html", STARTUP_TIMEOUT)
         try:
             if report is None:
                 raise RuntimeError(f"no report within {STARTUP_TIMEOUT} s (exit code {proc.poll()})")
@@ -659,28 +1091,80 @@ class Bench:
             self.observed[name] = body
             return (arrived - start) * 1000
         finally:
-            self.finish(proc, profile)
+            self.finish(proc, profile, since)
+
+    def warm_profile(self, name):
+        """A profile that has been used once: the browser is started on it,
+        left alone for self.warm seconds (first-run work, uBlock Origin's
+        first filter-list compile and the cache it saves) and closed as a
+        user closes it, by its window's close button."""
+        proc, profile, _, since, report = self.launch(name, "startup.html", STARTUP_TIMEOUT)
+        try:
+            if report is None:
+                raise RuntimeError(f"warm-up: no report within {STARTUP_TIMEOUT} s")
+            time.sleep(self.warm)
+            if not self.win.close_windows(self.win.tree(proc.pid, since)):
+                raise RuntimeError("warm-up: no window to close")
+            try:
+                proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("warm-up: the browser did not exit within 60 s of closing its window")
+            return profile
+        except BaseException:
+            self.finish(proc, profile, since)
+            raise
+        finally:
+            self.finish(proc, profile, since, keep=True)
 
     def memory(self, name):
-        proc, profile, _, report = self.launch(name, "memory.html", MEMORY_TIMEOUT)
+        profile = self.warm_profile(name) if self.warm else None
+        gecko = browser_kind(self.browsers[name]) == "gecko"
+        marionette = self.with_procinfo and gecko
+        proc, profile, _, since, report = self.launch(name, "memory.html", MEMORY_TIMEOUT, profile=profile,
+                                                      marionette=marionette)
         try:
             if report is None:
                 raise RuntimeError(f"pages did not load within {MEMORY_TIMEOUT} s (exit code {proc.poll()})")
-            time.sleep(MEMORY_SETTLE)
-            samples = []
+            time.sleep(self.settle)
+            samples, per_pid, names = [], {}, {}
             for _ in range(3):
-                total, count, unread = self.win.tree_memory(proc.pid)
+                total, each, names = self.win.tree_memory(proc.pid, since)
+                unread = [pid for pid, v in each.items() if v is None]
                 if unread:
-                    raise RuntimeError(f"could not read {unread} of {count} processes")
+                    raise RuntimeError(f"could not read {len(unread)} of {len(each)} processes")
                 samples.append(total)
+                for pid, v in each.items():
+                    per_pid.setdefault(pid, []).append(v)
                 time.sleep(2)
-            return statistics.median(samples) / (1024 * 1024)
+            value = statistics.median(samples) / (1024 * 1024)
+            detail = {"browser": name, "total_mb": value, "processes": {
+                str(pid): {"exe": names.get(pid), "pws_mb": statistics.median(v) / (1024 * 1024)}
+                for pid, v in per_pid.items()}}
+            if marionette:
+                try:
+                    info = procinfo(profile)
+                    detail.update(prefs=info["prefs"], addons=info["addons"])
+                    for p in info["procs"]:
+                        entry = detail["processes"].setdefault(str(p["pid"]), {"exe": None, "pws_mb": None})
+                        entry.update(type=p["type"], origin=p["origin"], windows=p["windows"],
+                                     commit_mb=p["memory"] / (1024 * 1024))
+                    for pid, r in info["reports"].items():
+                        entry = detail["processes"].setdefault(str(pid), {"exe": None, "pws_mb": None})
+                        entry["explicit_mb"] = r["explicit"] / (1024 * 1024)
+                        entry["other_mb"] = {k: v / (1024 * 1024) for k, v in r["other"].items()}
+                        entry["buckets_mb"] = {k: round(v / (1024 * 1024), 2) for k, v in
+                                               sorted(r["buckets"].items(), key=lambda kv: -kv[1])
+                                               if v >= 512 * 1024}
+                except Exception as e:  # noqa: BLE001 - the total stands without the breakdown
+                    detail["procinfo_error"] = str(e)
+            self.details.append(detail)
+            return value
         finally:
-            self.finish(proc, profile)
+            self.finish(proc, profile, since)
 
     def speedometer(self, name):
-        proc, profile, _, report = self.launch(name, "speedometer.html", SPEEDOMETER_TIMEOUT,
-                                               n=self.iterations)
+        proc, profile, _, since, report = self.launch(name, "speedometer.html", SPEEDOMETER_TIMEOUT,
+                                                      n=self.iterations)
         try:
             if report is None:
                 raise RuntimeError(f"no result within {SPEEDOMETER_TIMEOUT} s (exit code {proc.poll()})")
@@ -691,7 +1175,7 @@ class Bench:
                 raise RuntimeError(f"the page was {body.get('visibility')} while Speedometer ran")
             return float(body["score"])
         finally:
-            self.finish(proc, profile)
+            self.finish(proc, profile, since)
 
 
 def runner_info():
@@ -726,33 +1210,54 @@ def runner_info():
 def run(args):
     if os.name != "nt":
         sys.exit("bench.py run: Windows only")
-    browsers = {}
+    bases = {}
     for item in args.browser:
         name, sep, exe = item.partition("=")
         if not sep or not name or not Path(exe).is_file():
             sys.exit(f"--browser {item}: want NAME=PATH to an existing executable")
-        browsers[name] = str(Path(exe).resolve())
+        bases[name] = str(Path(exe).resolve())
     speedometer = Path(args.speedometer)
     if not (speedometer / "index.html").is_file():
         sys.exit(f"{speedometer}: no Speedometer index.html")
+    metrics = [m.strip() for m in args.metrics.split(",") if m.strip()]
+    if not metrics or any(m not in METRICS for m in metrics):
+        sys.exit(f"--metrics {args.metrics}: want a comma-separated list of {', '.join(METRICS)}")
+    try:
+        specs = [parse_spec(s, bases) for s in (args.measure or ";".join(bases)).split(";") if s.strip()]
+    except ValueError as e:
+        sys.exit(f"--measure: {e}")
+    if len({n for n, _, _ in specs}) != len(specs):
+        sys.exit("--measure: each browser needs its own name")
+
+    work = Path(tempfile.mkdtemp(prefix="glyph-bench-"))
+    browsers, prefs, changes = {}, {}, {}
+    for name, base, mods in specs:
+        try:
+            browsers[name], prefs[name] = prepare_variant(name, bases[base], mods, bases.get("Glyph"), work)
+        except (ValueError, OSError) as e:
+            sys.exit(f"--measure {name}: {e}")
+        changes[name] = f"{base}" + "".join(f" + {m}" for m in mods)
 
     data = {
         "schema": 1,
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "source": args.source,
         "runner": runner_info(),
-        "settings": {"rounds": args.rounds, "startup runs per round": args.startup_runs,
-                     "Speedometer iterations": args.iterations, "window": f"{WINDOW[0]}x{WINDOW[1]}"},
+        "settings": {"rounds": args.rounds, "metrics": ",".join(metrics),
+                     "startup runs per round": args.startup_runs,
+                     "Speedometer iterations": args.iterations, "window": f"{WINDOW[0]}x{WINDOW[1]}",
+                     "memory settle (s)": args.settle, "warm profile (s)": args.warm,
+                     "procinfo": args.procinfo},
         "browsers": {},
-        "samples": {m: {n: [] for n in browsers} for m in METRICS},
+        "samples": {m: {n: [] for n in browsers} for m in metrics},
         "errors": [],
     }
     for name, exe in browsers.items():
         version = chrome_version(exe) if browser_kind(exe) == "chromium" else ini_version(exe)
-        data["browsers"][name] = {"exe": exe, "version": version or "unknown"}
+        data["browsers"][name] = {"exe": exe, "version": version or "unknown", "changes": changes[name]}
 
-    work = Path(tempfile.mkdtemp(prefix="glyph-bench-"))
-    bench = Bench(browsers, speedometer, work, args.iterations)
+    bench = Bench(browsers, speedometer, work, args.iterations, prefs=prefs, settle=args.settle,
+                  warm=args.warm, with_procinfo=args.procinfo)
     names = list(browsers)
 
     def attempt(metric, name, fn, record=True):
@@ -776,17 +1281,21 @@ def run(args):
     for r in range(args.rounds):
         order = names[r % len(names):] + names[:r % len(names)]
         print(f"Round {r + 1} of {args.rounds}: {', '.join(order)}", flush=True)
-        for name in order:
-            for _ in range(args.startup_runs):
-                attempt("startup", name, bench.startup)
-        for name in order:
-            attempt("memory", name, bench.memory)
-        for name in order:
-            attempt("speedometer", name, bench.speedometer)
+        if "startup" in metrics:
+            for name in order:
+                for _ in range(args.startup_runs):
+                    attempt("startup", name, bench.startup)
+        if "memory" in metrics:
+            for name in order:
+                attempt("memory", name, bench.memory)
+        if "speedometer" in metrics:
+            for name in order:
+                attempt("speedometer", name, bench.speedometer)
 
     data["window"] = {n: {k: b.get(k) for k in ("inner", "outer", "screen", "dpr", "visibility")}
                       for n, b in bench.observed.items()}
     data["summary"] = {m: {n: summarize(v) for n, v in per.items()} for m, per in data["samples"].items()}
+    data["memory_detail"] = bench.details
     data["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     bench.server.shutdown()
     shutil.rmtree(work, ignore_errors=True)
@@ -873,6 +1382,51 @@ def selftest():
     expect(descendants(procs, 99) == {30, 31}, f"tree of an exited root: {descendants(procs, 99)}")
     expect(descendants(procs, 40) == {40}, "a process that is its own parent")
     expect(descendants(procs, 5) == set(), "no such process")
+    # The runner's process 50 was started at time 1 by a process 10 that
+    # has long exited; the browser got pid 10 again at time 5.
+    procs = {10: (1, "browser"), 11: (10, "content"), 50: (10, "Runner.Listener"), 51: (50, "Runner.Worker")}
+    born = {10: 5, 11: 6, 50: 1, 51: 2}.get
+    expect(descendants(procs, 10, born, 5) == {10, 11}, f"stale parent id: {descendants(procs, 10, born, 5)}")
+    expect(descendants(procs, 10) == {10, 11, 50, 51}, "without times the stale child is (wrongly) taken")
+    expect(descendants({10: (1, "old")}, 10, {10: 1}.get, 5) == set(), "a root older than the launch")
+    expect(descendants(procs, 10, {10: 5}.get, 5) == {10}, "an unreadable child is left out")
+    # The browser restarted itself: main process 11 started 12 and exited.
+    procs = {12: (11, "new main"), 13: (12, "content")}
+    expect(descendants(procs, 10, {12: 7, 13: 8}.get, 5, known={10: 5, 11: 6}) == {12, 13},
+           "followed across a restart")
+    # Known process 11 exited and its id went to an unrelated process at
+    # time 9, which started 14. 12 is the old 11's child (time 7).
+    procs = {11: (1, "unrelated"), 12: (11, "new main"), 14: (11, "unrelated's child")}
+    born = {11: 9, 12: 7, 14: 10}.get
+    got = descendants(procs, 10, born, 5, known={10: 5, 11: 6})
+    expect(got == {12}, f"a reused known id and its new children are left out: {got}")
+    expect(descendants(procs, 10, {11: 6, 12: 7, 14: 10}.get, 5, known={10: 5, 11: 6}) == {11, 12, 14},
+           "a known process still running is kept")
+    unread = set()
+    expect(descendants({10: (1, "b"), 11: (10, "c")}, 10, {10: 5}.get, 5, unreadable=unread) == {10}
+           and unread == {11}, f"an unreadable child is reported: {unread}")
+    expect(descendants(procs, 10, {12: 7, 13: 8}.get, 5) == set(), "lost without the known processes")
+
+    bases = {"Glyph": "g", "Firefox": "f"}
+    expect(parse_spec("Glyph", bases) == ("Glyph", "Glyph", []), "plain spec")
+    expect(parse_spec("Firefox uBO=Firefox+ubo+pref:a.b=1", bases) == ("Firefox uBO", "Firefox", ["ubo", "pref:a.b=1"]),
+           "variant spec")
+    for bad in ("Chrome", "X=Chrome", "X=Glyph+nope", "X=Glyph+pref:a", 'X=Glyph+pref:a="b', "$x=Glyph"):
+        try:
+            parse_spec(bad, bases)
+            failures.append(f"parse_spec accepted {bad!r}")
+        except ValueError:
+            pass
+    expect(pref_line("pref:a.b=true") == 'user_pref("a.b", true);\n', "bool pref")
+    expect(pref_line("pref:a.b=-4") == 'user_pref("a.b", -4);\n', "int pref")
+    expect(pref_line("pref:a.b=x y") == 'user_pref("a.b", "x y");\n', "string pref")
+
+    details = [{"browser": "G", "processes": {
+        "1": {"pws_mb": 100, "type": "browser", "explicit_mb": 50},
+        "2": {"pws_mb": 40, "type": "web"}, "3": {"pws_mb": 20, "type": "web"},
+        "4": {"pws_mb": None, "type": "gpu"}}}]
+    md = "\n".join(memory_breakdown(details))
+    expect("| G | browser | 100 | 1 | 50 |" in md and "| G | web | 60 | 2 | 0 |" in md, f"breakdown: {md}")
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -887,6 +1441,84 @@ def selftest():
         expect(ini_version(tmp / "ff" / "firefox.exe") == "Firefox 161.0.1 (build 20261201000000)",
                f"application.ini: {ini_version(tmp / 'ff' / 'firefox.exe')}")
         expect(ini_version(tmp / "nothing" / "x.exe") is None, "no application.ini")
+
+        # Variants: a Glyph-like and a Firefox-like folder.
+        g = tmp / "g" / "glyph"
+        (g / "distribution" / "extensions").mkdir(parents=True)
+        (g / "defaults" / "pref").mkdir(parents=True)
+        (g / "glyph.exe").write_text("")
+        (g / "glyph.cfg").write_text("")
+        (g / "defaults" / "pref" / "glyph-autoconfig.js").write_text("")
+        (g / "distribution" / "extensions" / f"{UBO_ID}.xpi").write_text("xpi")
+        (g / "distribution" / "policies.json").write_text(json.dumps({"policies": {
+            "3rdparty": {"Extensions": {UBO_ID: {"toOverwrite": {"filterLists": ["a"]}}}},
+            "DisableTelemetry": True,
+            "ExtensionSettings": {"*": {"installation_mode": "allowed"}, UBO_ID: {"installation_mode": "normal_installed"}}}}))
+        f = tmp / "f" / "core"
+        f.mkdir(parents=True)
+        (f / "firefox.exe").write_text("")
+        work = tmp / "work"
+        work.mkdir()
+        exe, prefs = prepare_variant("Glyph", str(g / "glyph.exe"), [], str(g / "glyph.exe"), work)
+        expect(exe == str(g / "glyph.exe") and prefs == "", "no change, no copy")
+        exe, prefs = prepare_variant("G no", str(g / "glyph.exe"), ["no-ubo", "no-cfg", "pref:x=1"],
+                                     str(g / "glyph.exe"), work)
+        d = Path(exe).parent
+        pol = json.loads((d / "distribution" / "policies.json").read_text())["policies"]
+        expect(d != g and not (d / "distribution" / "extensions" / f"{UBO_ID}.xpi").exists()
+               and UBO_ID not in pol["ExtensionSettings"] and UBO_ID not in pol["3rdparty"]["Extensions"]
+               and pol["DisableTelemetry"] is True, f"no-ubo: {pol}")
+        expect(not (d / "glyph.cfg").exists() and not (d / "defaults" / "pref" / "glyph-autoconfig.js").exists(),
+               "no-cfg")
+        expect(prefs == 'user_pref("x", 1);\n' and (g / "glyph.cfg").exists(), "pref, and the original untouched")
+        exe, _ = prepare_variant("F u", str(f / "firefox.exe"), ["ubo"], str(g / "glyph.exe"), work)
+        d = Path(exe).parent
+        pol = json.loads((d / "distribution" / "policies.json").read_text())["policies"]
+        expect((d / "distribution" / "extensions" / f"{UBO_ID}.xpi").read_text() == "xpi"
+               and pol == {"3rdparty": {"Extensions": {UBO_ID: {"toOverwrite": {"filterLists": ["a"]}}}},
+                           "ExtensionSettings": {UBO_ID: {"installation_mode": "normal_installed"}}},
+               f"ubo: {pol}")
+        exe, _ = prepare_variant("G d", str(g / "glyph.exe"), ["ubo-default-lists"], str(g / "glyph.exe"), work)
+        pol = json.loads((Path(exe).parent / "distribution" / "policies.json").read_text())["policies"]
+        expect(UBO_ID not in pol["3rdparty"]["Extensions"] and UBO_ID in pol["ExtensionSettings"], "default lists")
+        exe, _ = prepare_variant("G p", str(g / "glyph.exe"), ["no-policies"], str(g / "glyph.exe"), work)
+        expect(not (Path(exe).parent / "distribution" / "policies.json").exists(), "no-policies")
+        try:
+            prepare_variant("C", str(tmp / "chrome.exe"), ["no-ubo"], None, work)
+            failures.append("a folder change accepted for Chrome")
+        except ValueError:
+            pass
+
+        # Marionette framing, against a fake server.
+        import socket
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def fake():
+            conn, _ = listener.accept()
+            hello = b'{"applicationType":"gecko","marionetteProtocol":3}'
+            conn.sendall(str(len(hello)).encode() + b":" + hello)
+            buf = b""
+            while buf.count(b":") < 1 or len(buf) < int(buf.split(b":")[0]) + len(buf.split(b":")[0]) + 1:
+                buf += conn.recv(4096)
+            msg = json.loads(buf.split(b":", 1)[1])
+            reply = json.dumps([1, msg[1], None, {"value": msg[3]}]).encode()
+            # In two pieces, to exercise the reassembly.
+            framed = str(len(reply)).encode() + b":" + reply
+            conn.sendall(framed[:5])
+            time.sleep(0.1)
+            conn.sendall(framed[5:])
+            conn.close()
+
+        threading.Thread(target=fake, daemon=True).start()
+        client = Marionette(listener.getsockname()[1], timeout=10)
+        try:
+            got = client.send("Echo", {"a": [1, 2]})
+            expect(got == {"value": {"a": [1, 2]}}, f"Marionette reply: {got}")
+        finally:
+            client.close()
+            listener.close()
 
         sp = tmp / "sp"
         (sp / "resources").mkdir(parents=True)
@@ -957,6 +1589,17 @@ def main():
                    help="startup launches per browser per round")
     r.add_argument("--iterations", type=int, default=5, choices=range(1, 21), metavar="1-20",
                    help="Speedometer iterationCount")
+    r.add_argument("--measure", default="",
+                   help="the browsers to measure, separated by ';': names given with --browser, or "
+                        "NAME=BASE+CHANGE+... (see parse_spec). Default: every --browser")
+    r.add_argument("--metrics", default=",".join(METRICS), help="comma-separated: " + ", ".join(METRICS))
+    r.add_argument("--settle", type=int, default=MEMORY_SETTLE, choices=range(0, 601), metavar="0-600",
+                   help="seconds the browser idles after the memory page loads, before the readings")
+    r.add_argument("--warm", type=int, default=0, choices=range(0, 601), metavar="0-600",
+                   help="memory on a profile used once before: started, left SECONDS, closed. 0: a new profile")
+    r.add_argument("--procinfo", action="store_true",
+                   help="Glyph and Firefox: start with Marionette and record each process's type and "
+                        "about:memory totals (adds Marionette to the measured browser)")
     r.add_argument("--out", default="bench-results/results.json")
     r.add_argument("--summary", help="append the Markdown summary to this file ($GITHUB_STEP_SUMMARY)")
     r.add_argument("--source", default="", help="where the Glyph build came from, for the record")

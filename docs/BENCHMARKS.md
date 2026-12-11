@@ -17,8 +17,35 @@ numbers.
 - on a pull request that changes the benchmark itself (the workflow or
   `scripts/bench/`), against main's latest Windows build;
 - by hand (Actions, "Benchmark (Windows)", Run workflow), optionally with
-  the run id of another Windows build of this repository and a number of
-  rounds.
+  the run id of another Windows build of this repository, a number of
+  rounds and the diagnostic switches below.
+
+### Diagnostic switches
+
+Run by hand, the workflow also takes (all passed to `bench.py run`):
+
+- **metrics**: which of `startup`, `memory`, `speedometer` to run;
+- **measure**: the browsers, separated by `;`. Besides `Glyph`, `Firefox`
+  and `Chrome`, a browser can be a copy of Glyph or Firefox with changes,
+  written `NAME=BASE+CHANGE+...`: `no-ubo` (no bundled uBlock Origin and no
+  policies for it), `ubo` (Glyph's uBlock Origin file and Glyph's policies
+  for it), `ubo-default-lists` (no filter-list policy: uBlock Origin's own
+  defaults), `no-policies`, `no-cfg` (no `glyph.cfg`), and
+  `pref:NAME=VALUE` (a line in the profile's `user.js`). For example
+  `Firefox uBO=Firefox+ubo`;
+- **settle**: seconds of idle before the memory readings (15 by default);
+- **warm**: memory on a profile that has run once: the browser starts on
+  it, idles that many seconds, and is closed by its window's close button
+  before the measured launch;
+- **procinfo**: Glyph and Firefox start with Marionette (without its
+  automation preferences: `remote.prefs.recommended` false), and after the
+  readings the benchmark records each process's type from
+  `ChromeUtils.requestProcInfo`, about:memory's reports of every process,
+  a few preferences and the active add-ons. The summary gains a table of
+  memory by process type. Marionette itself is then part of what is
+  measured, so compare totals from runs without it.
+
+`docs/perf/memory.md` used these to explain Glyph's memory against Firefox.
 
 Results are in the run's job summary and in its `bench-results` artifact
 (`results.json`: every sample, the browsers' versions, the runner, the
@@ -139,9 +166,14 @@ its settings). Chrome is there as an outside reference.
   work counts in every sample. For Glyph that includes installing and
   starting the bundled uBlock Origin and loading its filter lists, which a
   user's browser does once; Firefox and Chrome have no such extension. Part
-  of any gap between Glyph and Firefox may be this. A variant that measures
-  a profile which has already started once would separate the two; it is
-  not built yet.
+  of any gap between Glyph and Firefox may be this. The **warm** switch
+  measures a profile that has started once; `docs/perf/memory.md` has the
+  numbers.
+- The process tree is every process started after the launch whose parent
+  is the browser or one of its processes. Windows reuses process ids and a
+  process keeps the id of a parent that has exited, so without the
+  start-time condition an unrelated older process (the Actions runner's own)
+  could be counted, and killed at the end of the run.
 - Memory counts every process the browser started, its uBlock Origin
   extension process included for Glyph. It does not count memory shared
   between processes, so it is not the whole cost of a browser either.
