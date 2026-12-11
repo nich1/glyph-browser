@@ -336,9 +336,13 @@ jobs:
       # collections: not at startup, not when Settings opens, not at a poll;
       # the build ships no dump of them, and Settings' DNS over HTTPS provider
       # menu still works (patches/privacy/doh-no-remote-settings.patch). Every
-      # request goes to a local proxy that records and refuses it.
+      # request goes to a local proxy that records and refuses it, the poll
+      # goes to a local Remote Settings server, and the network guard refuses
+      # and reports anything that skips the proxy (scripts/ci/net_guard.py).
       - name: DoH Remote Settings collections removed
-        run: python3 tests/runtime/doh_remote_settings_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+        run: >-
+          python3 scripts/ci/net_guard.py run --allow-dns-file tests/runtime/startup_dns.txt
+          -- python3 tests/runtime/doh_remote_settings_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back

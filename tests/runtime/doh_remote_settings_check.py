@@ -6,8 +6,9 @@
 PATH is the browser executable of a build (glyph, or glyph.exe). The browser
 starts headless with a fresh profile and Glyph's own settings, driven over
 Marionette by tests/compat/run.py's Browser, behind the refusing proxy of
-tests/runtime/newtab_network_check.py: every HTTP and HTTPS request is
-recorded by host and refused. It runs twice:
+tests/runtime/newtab_network_check.py with its prefs (proxy_prefs): every
+HTTP and HTTPS request is recorded by host and refused, and none may skip the
+proxy (the stop observer of its WATCH; issue #115). It runs twice:
 once with no home region, as a new Glyph profile starts, and once with
 browser.search.region US, the only way a user gets a home region in Glyph
 (the region lookup is off), which in Firefox 161.0.1 is what lets DoHConfig
@@ -42,8 +43,13 @@ lists that has a registered client, a local database or a packaged dump
 Utils.fetchLatestChanges for one poll with a server answer listing
 main/doh-config, main/doh-providers and, as a control, main/example (whose
 dump Firefox ships, services/settings/dumps/main/moz.build:26), each newer
-than any copy. The control must be synced (its changeset requested and
-logged), or the poll proved nothing.
+than any copy, and for that poll points Utils.SERVER_URL (read by each
+client's sync, RemoteSettingsClient.sys.mjs:392) at a local Remote Settings
+server (LocalServer), which records each changeset asked for and answers with
+an empty one. The control must be synced (its changeset asked of the local
+server, its sync logged), or the poll proved nothing; neither DoH collection
+may be asked for. Before issue #115 the poll's requests went to Mozilla's
+server: the proxy refused them, and Remote Settings retried them without it.
 
 The startup bundle. Before the poll, the check also pulls Remote Settings'
 startup bundle once, with its content replaced by changesets for the same
@@ -69,8 +75,9 @@ The check fails if, in either run:
   (DoHConfig.sys.mjs:64-74, :96-107, :128-134): set to Quad9, Mullvad and
   Cloudflare it must offer them, Quad9 first as the default, and offer only
   "Custom" again once cleared (first run only);
-- the poll did not sync the control collection, or the bundle pull did not
-  read it;
+- the poll did not sync the control collection, or asked the local server
+  for either DoH collection, or the bundle pull did not read the control;
+- any request tried the network without the proxy (the stop observer);
 - the build ships a dump of either collection (in the browser's
   defaults/settings/main next to the executable, or as Remote Settings sees
   it, Utils.hasLocalDump, services/settings/Utils.sys.mjs:415-426), or
@@ -84,7 +91,8 @@ reads both, which imports the packaged dumps
 (services/settings/static-dumps/main/moz.build:8-11;
 RemoteSettingsClient.sys.mjs:476-500), and the poll syncs both. With no
 region, a build of main still imported both at startup from Mozilla's
-startup bundle (#113, CI run 48793248196). Its output starts with what it
+startup bundle (#113, CI run 48793248196; it reached Mozilla by
+skipping the proxy, issue #115). Its output starts with what it
 saw ("[capture]" lines), the evidence for issue #111.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
@@ -92,9 +100,11 @@ start.
 """
 
 import argparse
+import http.server
 import importlib.util
 import json
 import re
+import socketserver
 import sys
 import tempfile
 import threading
@@ -220,12 +230,14 @@ return {{
 """
 
 # One poll, with the server's answer replaced: each collection named changed
-# at a time newer than any copy. The poll's own requests for each collection
-# then go out as usual (and the proxy refuses them).
+# at a time newer than any copy, and the server is the local one (arguments[1])
+# for the poll's duration, so each collection's changeset request goes there.
 POLL = _async(f"""
 const {{ Utils }} = ChromeUtils.importESModule("resource://services-settings/Utils.sys.mjs");
 const {{ RemoteSettings }} = ChromeUtils.importESModule("resource://services-settings/remote-settings.sys.mjs");
 const names = arguments[0];
+const server = Object.getOwnPropertyDescriptor(Utils, "SERVER_URL");
+Object.defineProperty(Utils, "SERVER_URL", {{ get: () => arguments[1], configurable: true }});
 const stamp = 4102444800000;
 const original = Utils.fetchLatestChanges;
 Utils.fetchLatestChanges = async () => ({{
@@ -242,8 +254,9 @@ try {{
   error = String(e);
 }} finally {{
   Utils.fetchLatestChanges = original;
+  Object.defineProperty(Utils, "SERVER_URL", server);
 }}
-return {{ error }};
+return {{ error, server: Utils.SERVER_URL }};
 """)
 
 # One pull of Remote Settings' startup bundle, with the bundle replaced by
@@ -318,10 +331,53 @@ class Check:
         return ok
 
 
+class LocalServer(socketserver.ThreadingTCPServer):
+    """A Remote Settings server on localhost for the poll: it records the path
+    of each request and answers a changeset request with an empty changeset
+    (no signature, so the sync then fails its signature check, which is
+    logged), anything else with 404."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self):
+        self.paths = []
+        super().__init__(("127.0.0.1", 0), LocalHandler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        self.url = f"http://localhost:{self.server_address[1]}/v1"
+
+    def asked_for(self, collection):
+        pat = re.compile(r"/collections/" + re.escape(collection) + r"(/|\?|$)")
+        return [p for p in list(self.paths) if pat.search(p)]
+
+
+class LocalHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.server.paths.append(self.path)
+        m = re.search(r"/buckets/([^/]+)/collections/([^/?]+)/changeset", self.path)
+        if not m:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        stamp = 4102444800000
+        body = json.dumps({"metadata": {"bucket": m.group(1), "id": m.group(2), "last_modified": stamp},
+                           "changes": [], "timestamp": stamp}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
 def session(run, net, args, work, label, extra_prefs, check):
     proxy = net.RefusingProxy()
     port = proxy.server_address[1]
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    local = LocalServer()
     prefs = {
         # Marionette's recommended prefs point Remote Settings at a dummy
         # server and turn its logging off (remote/shared/
@@ -330,13 +386,7 @@ def session(run, net, args, work, label, extra_prefs, check):
         "services.settings.loglevel": "debug",
         "browser.dom.window.dump.enabled": True,
         **extra_prefs,
-        "network.proxy.type": 1,
-        "network.proxy.http": "127.0.0.1",
-        "network.proxy.http_port": port,
-        "network.proxy.ssl": "127.0.0.1",
-        "network.proxy.ssl_port": port,
-        "network.proxy.no_proxies_on": "",
-        "network.proxy.failover_direct": False,
+        **net.proxy_prefs(port),
     }
     browser = run.Browser(args.browser, Path(work) / label)
     every = COLLECTIONS + [CONTROL]
@@ -405,19 +455,28 @@ def session(run, net, args, work, label, extra_prefs, check):
             check(f"[{label}] startup bundle: the control collection main/{CONTROL} was read from it",
                   control, b["log"][CONTROL][-5:])
 
-            poll = script(POLL, every)
+            poll = script(POLL, every, local.url)
             time.sleep(3)
             p = observe("Remote Settings poll")
-            print(f"[capture] [{label}] poll: {poll}")
+            print(f"[capture] [{label}] poll: {poll}; the local server was asked for: {local.paths}")
             check(f"[{label}] poll: the control collection main/{CONTROL} was synced "
-                  "(its changeset requested, its sync logged)",
-                  p["channelsFor"][CONTROL] and p["log"][CONTROL],
-                  {"channels": p["channelsFor"][CONTROL], "log": p["log"][CONTROL][:5]})
+                  "(its changeset asked of the local server, its sync logged)",
+                  local.asked_for(CONTROL) and p["log"][CONTROL],
+                  {"local": local.paths, "log": p["log"][CONTROL][:5]})
+            check(f"[{label}] poll: the server was the local one for the poll only",
+                  poll.get("server") != local.url, poll)
+            for c in COLLECTIONS:
+                check(f"[{label}] poll: the local server was not asked for main/{c}",
+                      not local.asked_for(c), local.paths)
 
         dumps = script(DUMPS, every)
+        direct = script("return window.__glyphDirect || [];")
     finally:
         browser.stop()
         proxy.shutdown()
+        local.shutdown()
+
+    net.judge_direct(f"[{label}]", direct, check)
 
     for moment, s in moments:
         for c in COLLECTIONS:
