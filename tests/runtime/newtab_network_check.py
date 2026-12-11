@@ -20,15 +20,28 @@ Marionette by tests/compat/run.py's Browser. It runs twice:
    subscribe to push; and restarts the browser on the same profile with a
    push subscription stored.
 
-Every connection the browser tries is recorded two ways:
+Every connection the browser tries is recorded three ways:
 
 - a proxy on 127.0.0.1, set in the profile for HTTP and HTTPS, from the first
-  moment the browser runs. It records the host of each request (and of each
-  CONNECT tunnel, so HTTPS and WebSocket hosts too) and refuses it with 403,
-  so nothing leaves the machine;
+  moment the browser runs (proxy_prefs). It records the host of each request
+  (and of each CONNECT tunnel, so HTTPS and WebSocket hosts too) and refuses
+  it with 403. The profile also sets network.proxy.allow_bypass false:
+  without it, Remote Settings retries a request the proxy refused without the
+  proxy (services/settings/Utils.sys.mjs:253-267), and in #113's CI runs it
+  reached Mozilla's servers that way (issue #115);
 - an observer of "http-on-opening-request" in the browser's chrome context,
   from the moment Marionette is connected. It records the full address of
-  every HTTP channel and who started it (the system, a page, an add-on).
+  every HTTP channel and who started it (the system, a page, an add-on);
+- an observer of "http-on-stop-request" (WATCH) that records every channel to
+  a host other than this machine that finished without a proxy and either
+  connected somewhere, failed on the network (NETWORK_STATUSES) or was opened
+  with bypassProxy set: a request that tried to leave the machine on its own.
+
+On Linux CI the whole check also runs under scripts/ci/net_guard.py, which
+refuses and counts any packet the browser sends that is not to this machine,
+and any DNS lookup, so nothing leaves the machine. The step fails if
+anything tried, except the lookups tests/runtime/startup_dns.txt lists with
+the decision or open issue behind each, which it reports.
 
 The pages the startup run opens come from a server on localhost, which
 Firefox never sends through a proxy (network.proxy.allow_hijacking_localhost,
@@ -56,7 +69,9 @@ The check fails if, in either run before the AFTER_STEPS:
 - a host is outside ALLOWED_HOSTS, the connections docs/DECISIONS.md
   ("Background connections") allows, and is not one of NOT_JUDGED, the
   connections this check reports but does not judge;
-- a channel the observer saw did not go through the proxy;
+- a channel the observer saw did not go through the proxy: its host never
+  reached the proxy, or the stop observer saw a channel leave without it
+  (direct_channels), at any time, the AFTER_STEPS and the restart included;
 - a new tab pref Glyph sets (NEWTAB_PREFS) does not read false, the widget
   panel offers a widget that loads from the network (NETWORK_WIDGETS), or a
   weather widget is drawn.
@@ -79,10 +94,7 @@ with them the check could not fail. In the new tab run, browser.search.region
 (--region; toolkit/modules/Region.sys.mjs:90, :172), because the weather
 widget is only offered in regions on Firefox's list
 (browser/app/profile/firefox.js:2027); the startup run sets none. Then the
-proxy prefs (modules/libpref/init/all.js:1414-1422,
-StaticPrefList.yaml:16274) and network.proxy.failover_direct false, so a
-request the proxy refuses is not retried without it
-(netwerk/protocol/http/nsHttpChannel.cpp:4009-4019).
+proxy prefs (proxy_prefs).
 
 A Glyph build of 161.0.1 with the settings of main before the new tab prefs
 (built 2026-12-06) fails: it asks Merino for the weather, draws the weather
@@ -296,7 +308,95 @@ class ProxyHandler(socketserver.StreamRequestHandler):
             pass
 
 
+def proxy_prefs(port):
+    """The prefs that send every request of a profile to the refusing proxy on
+    127.0.0.1:port, with no way around it. Every check that runs behind
+    RefusingProxy uses these."""
+    return {
+        # Manual proxy for HTTP and HTTPS (modules/libpref/init/all.js:1414-1422,
+        # StaticPrefList.yaml:16274), with no host exempt.
+        "network.proxy.type": 1,
+        "network.proxy.http": "127.0.0.1",
+        "network.proxy.http_port": port,
+        "network.proxy.ssl": "127.0.0.1",
+        "network.proxy.ssl_port": port,
+        "network.proxy.no_proxies_on": "",
+        # A request the proxy refuses is not retried without it
+        # (netwerk/protocol/http/nsHttpChannel.cpp:4009-4019).
+        "network.proxy.failover_direct": False,
+        # No channel may skip the proxy. Remote Settings' fetch retries a
+        # request that failed through a proxy with bypassProxy set
+        # (services/settings/Utils.sys.mjs:253-267, :298), which
+        # ServiceRequest passes on to the channel while this pref is true
+        # (toolkit/modules/ServiceRequest.sys.mjs:131-135, :149-151), and
+        # such a channel never asks the proxy service
+        # (nsHttpChannel.cpp:8048-8050; HttpBaseChannel.cpp:4144-4146). The
+        # pref is true unless Firefox is built with proxy bypass protection
+        # (StaticPrefList.yaml:16329-16336). Issue #115.
+        "network.proxy.allow_bypass": False,
+    }
+
+
+# Network errors after which a channel that used no proxy did try to reach the
+# network: a name lookup, a connection, or an answer. A channel stopped before
+# any of that (cancelled, blocked) ends with another status.
+NETWORK_STATUSES = [
+    "NS_OK", "NS_ERROR_UNKNOWN_HOST", "NS_ERROR_CONNECTION_REFUSED", "NS_ERROR_NET_TIMEOUT",
+    "NS_ERROR_NET_RESET", "NS_ERROR_NET_INTERRUPT", "NS_ERROR_NET_PARTIAL_TRANSFER",
+    "NS_ERROR_NET_TIMEOUT_EXTERNAL",
+]
+
 WATCH = r"""
+if (!window.__glyphDirect) {
+  // Channels to a host other than this machine that stopped without a proxy.
+  const direct = [];
+  const local = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+  const network = new Set(NETWORK_STATUSES);
+  // Channels told to skip the proxy (nsIHttpChannelInternal.bypassProxy),
+  // read as they open: such a channel tries the network without the proxy,
+  // whatever status it ends with.
+  const bypassed = new Set();
+  Services.obs.addObserver({
+    observe(subject) {
+      try {
+        const ch = subject.QueryInterface(Ci.nsIHttpChannelInternal);
+        if (ch.bypassProxy) {
+          bypassed.add(subject.QueryInterface(Ci.nsIIdentChannel).channelId);
+        }
+      } catch (e) {}
+    },
+  }, "http-on-opening-request");
+  Services.obs.addObserver({
+    observe(subject) {
+      try {
+        const ch = subject.QueryInterface(Ci.nsIChannel);
+        const pi = ch.QueryInterface(Ci.nsIProxiedChannel).proxyInfo;
+        if (pi && pi.type != "direct") {
+          return;
+        }
+        const host = ch.URI.host;
+        if (local.has(host) || host.endsWith(".localhost")) {
+          return;
+        }
+        let remote = "";
+        try {
+          remote = ch.QueryInterface(Ci.nsIHttpChannelInternal).remoteAddress;
+        } catch (e) {}
+        const status = ChromeUtils.getXPCOMErrorName(ch.status);
+        const loopback = /^(127\.|::1$|::ffff:127\.)/.test(remote);
+        const bypass = bypassed.has(ch.QueryInterface(Ci.nsIIdentChannel).channelId);
+        direct.push({
+          url: ch.URI.spec,
+          remote,
+          status,
+          bypass,
+          left: (remote && !loopback) || network.has(status) || bypass,
+        });
+      } catch (e) {}
+    },
+  }, "http-on-stop-request");
+  window.__glyphDirect = direct;
+}
 if (!window.__glyphNet) {
   const seen = [];
   Services.obs.addObserver({
@@ -316,7 +416,7 @@ if (!window.__glyphNet) {
   window.__glyphNet = seen;
 }
 return true;
-"""
+""".replace("NETWORK_STATUSES", json.dumps(NETWORK_STATUSES))
 
 OPEN_TABS = r"""
 const sys = Services.scriptSecurityManager.getSystemPrincipal();
@@ -480,6 +580,11 @@ class Recorder:
     def __init__(self, browser, proxy):
         self.browser = browser
         self.proxy = proxy
+        self.direct = []  # what WATCH's stop observer saw, from each start
+
+    def collect_direct(self):
+        """Keep what the stop observer saw; call before the browser stops."""
+        self.direct += self.browser.script("chrome", "return window.__glyphDirect || [];")
 
     def mark(self):
         return len(self.proxy.seen), len(self.channels())
@@ -631,9 +736,11 @@ def run_restart(rec, check, origin, wait):
     stored = b.script("chrome", STORE_SUBSCRIPTION, [origin + "/"])
     check("a push subscription was stored for the restart", stored == 1, json.dumps(stored))
     profile = b.profile
+    rec.collect_direct()
     b.stop()
     p0 = len(rec.proxy.seen)
     b.start(prefs=rec.prefs, profile=profile)
+    b.script("chrome", WATCH)
     start = time.time()
     while time.time() - start < wait:
         if any(matches(h, {"push.services.mozilla.com"}) for _, _, h, _ in rec.proxy.seen[p0:] if h):
@@ -679,8 +786,18 @@ def judge_startup(tag, proxy_seen, channels, check):
           ", ".join(outside))
 
     bypassed = sorted(observed - proxied - LOCAL_HOSTS)
-    check(f"{tag}: every channel the observer saw went through the proxy", not bypassed, ", ".join(bypassed))
+    check(f"{tag}: every host the observer saw reached the proxy", not bypassed, ", ".join(bypassed))
     return elsewhere
+
+
+def judge_direct(tag, direct, check):
+    """No channel left the machine without the proxy (WATCH's stop observer).
+    Returns the channels that stopped without a proxy before the network."""
+    left = [d for d in direct if d["left"]]
+    check(f"{tag}: no channel tried to reach the network without the proxy", not left,
+          ", ".join(f"{d['url'][:100]} ({d['status']}{', ' + d['remote'] if d['remote'] else ''})"
+                    for d in left[:10]))
+    return [d for d in direct if not d["left"]]
 
 
 def print_traffic(tag, proxy_seen, channels):
@@ -694,20 +811,15 @@ def print_traffic(tag, proxy_seen, channels):
 
 def session(run, args, work, name, extra_prefs, body):
     """Start a fresh profile behind a new refusing proxy, run body(recorder),
-    stop. Returns (proxy, body's result), or None if the browser did not start."""
+    stop. Returns (proxy, body's result, the channels WATCH's stop observer
+    saw stop without a proxy), or None if the browser did not start."""
     proxy = RefusingProxy()
     port = proxy.server_address[1]
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     prefs = {
         "remote.prefs.recommended": False,
         **extra_prefs,
-        "network.proxy.type": 1,
-        "network.proxy.http": "127.0.0.1",
-        "network.proxy.http_port": port,
-        "network.proxy.ssl": "127.0.0.1",
-        "network.proxy.ssl_port": port,
-        "network.proxy.no_proxies_on": "",
-        "network.proxy.failover_direct": False,
+        **proxy_prefs(port),
     }
     browser = run.Browser(args.browser, Path(work) / name)
     try:
@@ -722,7 +834,9 @@ def session(run, args, work, name, extra_prefs, body):
         browser.script("chrome", WATCH)
         rec = Recorder(browser, proxy)
         rec.prefs = prefs
-        return proxy, body(rec)
+        got = body(rec)
+        rec.collect_direct()
+        return proxy, got, rec.direct
     finally:
         browser.stop()
         proxy.shutdown()
@@ -788,7 +902,7 @@ def main(argv=None):
         r1 = session(run, args, work, "newtab", {"browser.search.region": args.region}, newtab_body)
         if r1 is None:
             return 2
-        proxy1, got1 = r1
+        proxy1, got1, direct1 = r1
 
         def startup_with_work(rec):
             rec.work = work
@@ -797,7 +911,7 @@ def main(argv=None):
         r2 = session(run, args, work, "startup", {}, startup_with_work)
         if r2 is None:
             return 2
-        _, got2 = r2
+        _, got2, direct2 = r2
 
     channels1 = got1["state"]["requests"]
     print_traffic("new tab run", proxy1.seen, channels1)
@@ -806,6 +920,10 @@ def main(argv=None):
 
     elsewhere = judge_startup("new tab run", proxy1.seen, channels1, check)
     elsewhere += judge_startup("startup run", got2["startup_proxy"], got2["startup_channels"], check)
+    stopped = judge_direct("new tab run", direct1, check)
+    stopped += judge_direct("startup run, the steps and the restart included", direct2, check)
+    for d in stopped:
+        print(f"NOTE: stopped without a proxy before reaching the network: {d['url'][:120]} ({d['status']})")
 
     for name, p in got1["state"]["prefs"].items():
         check(f"{name} is false", p["value"] is False, json.dumps(p))
@@ -826,6 +944,7 @@ def main(argv=None):
             "newtab": {"proxy": proxy1.seen, "channels": channels1, "prefs": got1["state"]["prefs"],
                        "widgets": widgets, "page": page},
             "startup": got2,
+            "direct": {"newtab": direct1, "startup": direct2},
         }, indent=2))
 
     for h in sorted(set(elsewhere)):

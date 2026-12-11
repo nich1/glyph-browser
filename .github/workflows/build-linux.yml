@@ -283,6 +283,7 @@ jobs:
         run: ./mach package
 
       - name: Smoke test
+        id: smoke
         working-directory: firefox-src
         run: |
           set -euo pipefail
@@ -335,9 +336,13 @@ jobs:
       # collections: not at startup, not when Settings opens, not at a poll;
       # the build ships no dump of them, and Settings' DNS over HTTPS provider
       # menu still works (patches/privacy/doh-no-remote-settings.patch). Every
-      # request goes to a local proxy that records and refuses it.
+      # request goes to a local proxy that records and refuses it, the poll
+      # goes to a local Remote Settings server, and the network guard refuses
+      # and reports anything that skips the proxy (scripts/ci/net_guard.py).
       - name: DoH Remote Settings collections removed
-        run: python3 tests/runtime/doh_remote_settings_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+        run: >-
+          python3 scripts/ci/net_guard.py run --allow-dns-file tests/runtime/startup_dns.txt
+          -- python3 tests/runtime/doh_remote_settings_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back
@@ -543,10 +548,35 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # The network guard the checks below run under: a process of its
+      # group reaches this machine, and a connection beyond it or a name
+      # lookup is refused at once and reported (scripts/ci/net_guard.py).
+      - name: Network guard self-test
+        run: python3 scripts/ci/net_guard.py probe
+
+      # The refusing-proxy harness of the checks below catches a request that
+      # leaves without the proxy: Remote Settings' retry without the proxy
+      # (issue #115) and a request made without it on purpose. The guard
+      # must see both and nothing else.
+      # Each network step runs whatever the one before it did, so one run
+      # shows all three. tests/runtime/startup_dns.txt lists the name lookups
+      # a fresh profile may make, each with its decision or issue.
+      - name: Network harness self-test
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        run: >-
+          python3 scripts/ci/net_guard.py run
+          --expect-dst 192.0.2.1 --expect-dns firefox.settings.services.mozilla.com
+          --allow-dns-file tests/runtime/startup_dns.txt
+          -- python3 tests/runtime/network_guard_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
       # The new tab and home pages reach no feed on the network: no weather
       # from Merino, no wallpaper downloads (settings/glyph.cfg). A fresh
       # profile reaches no push server, plugin download or region lookup at
       # startup, and DRM, WebRTC and push still reach theirs once used. Every
-      # request goes to a local proxy that records and refuses it.
+      # request goes to a local proxy that records and refuses it, and the
+      # network guard refuses and reports anything that skips the proxy.
       - name: New tab and startup network
-        run: python3 tests/runtime/newtab_network_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        run: >-
+          python3 scripts/ci/net_guard.py run --allow-dns-file tests/runtime/startup_dns.txt
+          -- python3 tests/runtime/newtab_network_check.py --browser firefox-src/obj-glyph/dist/bin/glyph

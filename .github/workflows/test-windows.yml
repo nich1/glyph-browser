@@ -533,6 +533,35 @@ jobs:
           if [ ! -f tests/runtime/accent_check.py ]; then echo "::notice::The build's commit has no tests/runtime/accent_check.py; nothing to check."; exit 0; fi
           python tests/runtime/accent_check.py --browser "$EXE" --out accent-windows
 
+      # Best effort for issue #115, where Linux has scripts/ci/net_guard.py:
+      # an outbound Windows Firewall rule blocks the browser's executable from
+      # every address but this machine's (127.0.0.0/8, ::1) while the network
+      # checks run. A blocked connection fails at once, and the checks' stop
+      # observer reports it. Not covered: name lookups, which Windows sends
+      # through its DNS Client service, not the browser; a count of what was
+      # blocked (no firewall logging is set up); and any program other than
+      # the browser's own executable, so a helper it starts, such as
+      # pingsender.exe, is not blocked.
+      - name: Block the browser from the network
+        id: firewall
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path $env:EXE).Path
+          New-NetFirewallRule -DisplayName glyph-net-guard -Direction Outbound -Action Block -Program $exe `
+            -RemoteAddress 0.0.0.0-126.255.255.255, 128.0.0.0-255.255.255.255, ::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff | Out-Null
+          Get-NetFirewallRule -DisplayName glyph-net-guard | Format-List DisplayName, Direction, Action, Enabled
+
+      # The refusing-proxy harness catches a request that leaves without the
+      # proxy (tests/runtime/network_guard_check.py).
+      - name: Network harness self-test
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: |
+          if [ ! -f tests/runtime/network_guard_check.py ]; then echo "::notice::The build's commit has no tests/runtime/network_guard_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/network_guard_check.py --browser "$EXE"
+
       # The new tab and home pages reach no feed on the network, and a fresh
       # profile no push server, plugin download or region lookup at startup
       # (tests/runtime/newtab_network_check.py).
@@ -542,6 +571,12 @@ jobs:
         run: |
           if [ ! -f tests/runtime/newtab_network_check.py ]; then echo "::notice::The build's commit has no tests/runtime/newtab_network_check.py; nothing to check."; exit 0; fi
           python tests/runtime/newtab_network_check.py --browser "$EXE"
+
+      # The smoke test below loads real sites.
+      - name: Unblock the browser
+        if: always() && steps.firewall.outcome != 'skipped'
+        shell: pwsh
+        run: Remove-NetFirewallRule -DisplayName glyph-net-guard -ErrorAction SilentlyContinue
 
       - name: Upload accent screenshot
         if: always() && steps.unpack.outcome == 'success'
