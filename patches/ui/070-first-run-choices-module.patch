@@ -51,6 +51,19 @@ https://dns.mullvad.net/dns-query (the unfiltered server,
 mullvad.net/en/help/dns-over-https-and-dns-over-tls), Cloudflare
 https://cloudflare-dns.com/dns-query
 (developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests).
+
+The DNS choice is also recorded in glyph.dns.firstRunChoice ("always",
+"auto" or "network"; a new string pref with no default). libpref keeps no
+user value set equal to the default (Pref::SetUserValue,
+modules/libpref/Preferences.cpp:936-946), so while glyph.cfg's default network.trr.mode was
+2, "always" left no trace and a change of that default would silently
+override it (Glyph issue #99). At startup, while the record stands and
+network.trr.mode has no user value and is not locked, the module sets
+network.trr.mode back to the recorded behaviour. When network.trr.mode is
+changed to another behaviour (Settings, about:config, the screen again), the
+record is cleared. A profile from before the record existed has none; one
+without a user value of network.trr.mode cannot be told apart from the
+default and keeps it.
 ---
 diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
 index a96b576..b47e8bd 100644
@@ -66,10 +79,10 @@ index a96b576..b47e8bd 100644
  #endif
 diff --git a/browser/components/protections/GlyphFirstRun.sys.mjs b/browser/components/protections/GlyphFirstRun.sys.mjs
 new file mode 100644
-index 0000000..a7a741f
+index 0000000..3175083
 --- /dev/null
 +++ b/browser/components/protections/GlyphFirstRun.sys.mjs
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,339 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -96,7 +109,8 @@ index 0000000..a7a741f
 + * - glyph.firstrun.dnsMode: "always" (network.trr.mode 2, TRR first),
 + *   "network" (network.trr.mode 5, explicitly off) or "auto" (no user value
 + *   for network.trr.mode, so Glyph's default applies). These are the values
-+ *   Firefox's own Settings write for Custom, Off and Default.
++ *   Firefox's own Settings write for Custom, Off and Default. The choice is
++ *   also recorded in glyph.dns.firstRunChoice (DNS_CHOICE_PREF), below.
 + * - glyph.firstrun.dns: a provider id from PROVIDERS, or "custom". A provider
 + *   sets network.trr.uri and network.trr.custom_uri to its URL, as Settings
 + *   does for a custom provider; Glyph's default provider clears both, so
@@ -107,6 +121,19 @@ index 0000000..a7a741f
 + *
 + * A value of any other type or spelling is ignored and cleared. The module
 + * opens no connection of its own.
++ *
++ * The DNS choice is recorded because libpref keeps no user value equal to
++ * the default: while Glyph's default network.trr.mode was 2, "always" left
++ * no trace, and a later change of the default would have overridden it.
++ * glyph.dns.firstRunChoice has no default, so the record stays. While it
++ * stands, a network.trr.mode that no longer gives the recorded behaviour
++ * and has no user value (the default changed under it) is set back at
++ * startup. When the user changes network.trr.mode to another behaviour
++ * (in Settings, about:config or a later first-run screen), the record is
++ * cleared: the newer choice wins. A locked network.trr.mode is left alone.
++ * Profiles from before the record existed have none; one whose
++ * network.trr.mode has no user value cannot be told apart from Glyph's
++ * default and keeps it.
 + */
 +
 +const INPUT_PREFIX = "messaging-system-action.glyph.firstrun.";
@@ -124,6 +151,9 @@ index 0000000..a7a741f
 +const PREF_TRR_URI = "network.trr.uri";
 +const PREF_TRR_CUSTOM_URI = "network.trr.custom_uri";
 +const PREF_SUGGEST = "browser.search.suggest.enabled";
++
++/** The DNS behaviour chosen on the first-run screen, while it stands. */
++export const DNS_CHOICE_PREF = "glyph.dns.firstRunChoice";
 +
 +/** The accepted answers to "Where will you mostly use Glyph?". */
 +export const USES = Object.freeze(["personal", "work", "shared"]);
@@ -179,9 +209,11 @@ index 0000000..a7a741f
 +      return;
 +    }
 +    this._initialized = true;
++    this._keepDnsChoice();
 +    for (let pref of INPUTS) {
 +      Services.prefs.addObserver(pref, this);
 +    }
++    Services.prefs.addObserver(PREF_TRR_MODE, this);
 +    Services.prefs.clearUserPref(INPUT_PREFS.use);
 +    this._applyDnsMode();
 +    this._applyDns();
@@ -195,6 +227,71 @@ index 0000000..a7a741f
 +    this._initialized = false;
 +    for (let pref of INPUTS) {
 +      Services.prefs.removeObserver(pref, this);
++    }
++    Services.prefs.removeObserver(PREF_TRR_MODE, this);
++  },
++
++  /**
++   * The DNS behaviour network.trr.mode gives now: "auto" for 0 (doh-rollout
++   * decides), "always" for 2 or 3, "network" for anything else (Settings
++   * shows those as Off).
++   *
++   * @returns {string}
++   */
++  currentDnsMode() {
++    let mode = Services.prefs.getIntPref(PREF_TRR_MODE, 0);
++    if (mode == Ci.nsIDNSService.MODE_NATIVEONLY) {
++      return "auto";
++    }
++    if (
++      mode == Ci.nsIDNSService.MODE_TRRFIRST ||
++      mode == Ci.nsIDNSService.MODE_TRRONLY
++    ) {
++      return "always";
++    }
++    return "network";
++  },
++
++  /** The recorded first-run DNS choice, or null. */
++  _dnsChoice() {
++    if (Services.prefs.getPrefType(DNS_CHOICE_PREF) != Services.prefs.PREF_STRING) {
++      return null;
++    }
++    let value = Services.prefs.getStringPref(DNS_CHOICE_PREF);
++    return Object.hasOwn(DNS_MODES, value) ? value : null;
++  },
++
++  /**
++   * At startup: sets network.trr.mode back to the recorded choice when only
++   * its default changed, or drops a record a user value contradicts.
++   */
++  _keepDnsChoice() {
++    let choice = this._dnsChoice();
++    if (choice === null) {
++      Services.prefs.clearUserPref(DNS_CHOICE_PREF);
++      return;
++    }
++    if (Services.prefs.prefIsLocked(PREF_TRR_MODE) || choice == this.currentDnsMode()) {
++      return;
++    }
++    if (Services.prefs.prefHasUserValue(PREF_TRR_MODE)) {
++      Services.prefs.clearUserPref(DNS_CHOICE_PREF);
++    } else if (DNS_MODES[choice] !== null) {
++      Services.prefs.setIntPref(PREF_TRR_MODE, DNS_MODES[choice]);
++    }
++    // "auto" with no user value always gives mode 0's behaviour unless the
++    // default is not 0; then the default is Glyph's and is kept.
++  },
++
++  /** network.trr.mode changed: a choice made elsewhere replaces the record. */
++  _onTrrModeChanged() {
++    let choice = this._dnsChoice();
++    if (
++      choice !== null &&
++      !Services.prefs.prefIsLocked(PREF_TRR_MODE) &&
++      choice != this.currentDnsMode()
++    ) {
++      Services.prefs.clearUserPref(DNS_CHOICE_PREF);
 +    }
 +  },
 +
@@ -224,6 +321,9 @@ index 0000000..a7a741f
 +        break;
 +      case INPUT_PREFS.suggest:
 +        this._applySuggest();
++        break;
++      case PREF_TRR_MODE:
++        this._onTrrModeChanged();
 +        break;
 +    }
 +  },
@@ -266,6 +366,9 @@ index 0000000..a7a741f
 +    try {
 +      if (Object.hasOwn(DNS_MODES, value)) {
 +        let mode = DNS_MODES[value];
++        // Recorded first, so the network.trr.mode change below agrees
++        // with it.
++        Services.prefs.setStringPref(DNS_CHOICE_PREF, value);
 +        if (mode === null) {
 +          Services.prefs.clearUserPref(PREF_TRR_MODE);
 +        } else {

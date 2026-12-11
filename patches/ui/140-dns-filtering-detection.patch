@@ -1,0 +1,509 @@
+Add GlyphDnsFiltering: encrypted DNS except on networks that filter DNS
+(docs/DECISIONS.md, Privacy, DNS; docs/first-run.md section 3.4 in Glyph's
+repository). Line numbers are Firefox 161.0.1's.
+
+How Glyph's mode is decided. settings/glyph.cfg no longer sets
+network.trr.mode (Firefox's default 0, modules/libpref/init/
+StaticPrefList.yaml:16456-16459) and sets doh-rollout.mode to 2. While
+network.trr.mode is 0 the resolver uses doh-rollout.mode
+(netwerk/dns/TRRServiceBase.cpp:129-145) and re-reads it when it changes
+(netwerk/dns/TRRService.cpp:185-187, :373-377). This module writes only the
+default branch of doh-rollout.mode: 0 (the network's DNS) while a filtering
+check trips, 2 (DNS over HTTPS first) otherwise. A user value of
+network.trr.mode (the first-run screen's "Always" 2 or "Use the network's
+DNS" 5, Settings' Custom 2 or 3 and Off 5, config/privacy.mjs:3635-3660)
+wins, and the module stops checking while it is not 0.
+
+Why not Firefox's DoHController, and how it is kept out. Its init first
+waits for DoHConfig, which loads Remote Settings
+(toolkit/components/doh/DoHController.sys.mjs:148-149), and its heuristics
+end in Heuristics.run() with provider steering (:359). glyph.cfg sets
+doh-rollout.disable-heuristics to true, so maybeEnableHeuristics returns at
+its first line (:218) before it reads a policy, runs a check or writes
+doh-rollout.mode or doh-rollout.uri (:253-284, :489). That holds whether or
+not an enterprise policy is active; with Glyph's policies.json active it
+would also stop at "policy_without_doh" (:222-249). Settings' "Default"
+clears only the user value of that pref (config/privacy.mjs:3666), so the
+default stays true; DoHController itself only ever sets it to true (:258,
+:669). The pref has no other reader in Firefox 161 (Settings declares it,
+config/privacy.mjs:3474-3477, without using it), and this module does not
+read it. DoHController only ever sets or clears user values of
+doh-rollout.mode (:471-506), so the default branch this module writes
+survives it.
+
+Why not Heuristics.run(). It runs the checks (DoHHeuristics.sys.mjs:41-62)
+and then, when none tripped, providerSteering() (:69-70), whose first line
+reads lazy.DoHConfigController (:429-432), a lazy import of DoHConfig.sys.mjs
+(:28-30). Importing DoHConfig.sys.mjs runs DoHConfigController.init()
+(DoHConfig.sys.mjs:430), which reads the Remote Settings collections
+doh-providers and doh-config (:52-53), which docs/DECISIONS.md lists to be
+removed. So this patch exports the three check functions DoHHeuristics keeps
+private (safeSearch, zscalerCanary, platform), and the module calls them,
+with the already exported globalCanary and parentalControls and
+Heuristics.checkEnterprisePolicy, as run() does at :43-60, without
+providerSteering and without Android's privateDns. The module never touches
+DoHConfig and opens no Remote Settings collection. It does not depend on
+doh-config or doh-providers.
+
+What the checks send. Every lookup goes through dnsLookup with
+RESOLVE_TRR_DISABLED_MODE, IPv4 only and the cache bypassed (:189-193), so to
+the network's own resolver, unencrypted. The names, all fixed in the file:
+firefox.com, use-application-dns.net, mozilla.org (globalCanary, :32,
+:251-259); www.google.com, google.com, forcesafesearch.google.com,
+www.youtube.com, m.youtube.com, youtubei.googleapis.com,
+youtube.googleapis.com, www.youtube-nocookie.com, restrict.youtube.com,
+restrictmoderate.youtube.com (safeSearch, :321-337); sitereview.zscaler.com
+(zscalerCanary, :374). That is the 14 names docs/DECISIONS.md lists, and no
+other: parentalControls reads nsIParentalControlsService (:286-292),
+enterprisePolicy reads Services.policies (:294-318), platform reads
+nsINetworkLinkService.platformDNSIndications (:390-424); none of them opens a
+connection. doh.test, the only other name in the file, is queried only by
+providerSteering (:433-445), which the module never calls.
+
+The checks that count (FILTERING_CHECKS): canary, google, youtube,
+zscalerCanary, browserParent (parental controls), policy, vpn, proxy, nrpt,
+each answering "disable_doh" (the docs/DECISIONS.md list). policy answers
+"disable_doh" only for a DNSOverHTTPS policy with Enabled false (:307-313).
+
+When it checks. Only while the effective network.trr.mode is 0: at startup,
+when network.trr.mode changes to 0,
+and after network:link-status-changed (debounced 1 second) or
+network:captive-portal-connectivity-changed, at most once per 15 seconds,
+with one coalesced run at the end of the 15 seconds if more were asked for:
+DoHController's timings (DoHController.sys.mjs:34-54, :287-350, :675-740),
+without its rate-limit extension. A run is discarded, as DoHController does
+(:361-376), when the network changed or the link went down during it, a
+captive portal is locked, or a newer run started. Unlike DoHController, a
+link service whose status is not known (linkStatusKnown false,
+netwerk/base/nsINetworkLinkService.idl:46-48) counts as up.
+
+Startup order. Both modules are browser-before-ui-startup listeners, which
+BrowserUtils.callModulesFromCategory calls one after another in the order
+the category manager enumerates them (toolkit/modules/BrowserUtils.sys.mjs:
+35-41), sorted by entry name (xpcom/components/nsCategoryManager.cpp:
+199-214): GlyphDnsFiltering's URL sorts before GlyphFirstRun's. So init
+applies the stored result and starts observing network.trr.mode at once, but
+starts the startup check from a main-thread runnable, after GlyphFirstRun
+has restored or applied a DNS choice: a profile whose choice is "Always"
+sends none of the checks' queries.
+
+The stored result. After each run that is not discarded, the result is kept
+as one bool user pref, glyph.dns.filteringNetwork, in the profile's prefs.js
+on this device: whether the last network checked filtered, never which
+network. At init, before the first check, doh-rollout.mode's default is set
+from it (0 for true, 2 for false or none), so a launch uses the last result
+until its own check finishes. Lookups made before browser-before-ui-startup
+use glyph.cfg's 2. Init also clears any user value of doh-rollout.mode (left
+by Firefox's DoHController in a profile that came from Firefox), which would
+otherwise hide the default branch.
+---
+diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
+index 1dc6dcb..8ad36e4 100644
+--- a/browser/components/BrowserComponents.manifest
++++ b/browser/components/BrowserComponents.manifest
+@@ -26,6 +26,7 @@ category browser-before-ui-startup moz-src:///browser/components/AccountsGlue.sy
+ category browser-before-ui-startup moz-src:///browser/modules/ObserverForwarder.sys.mjs ObserverForwarder.init
+ category browser-before-ui-startup moz-src:///browser/components/protections/GlyphFirstRun.sys.mjs GlyphFirstRun.init
+ category browser-before-ui-startup moz-src:///browser/components/protections/GlyphFirstRunScreens.sys.mjs GlyphFirstRunScreens.init
++category browser-before-ui-startup moz-src:///browser/components/protections/GlyphDnsFiltering.sys.mjs GlyphDnsFiltering.init
+ #ifdef XP_WIN
+ category browser-before-ui-startup moz-src:///browser/components/shell/StartupOSIntegration.sys.mjs StartupOSIntegration.applyCustomIconOnStartup
+ #endif
+diff --git a/browser/components/protections/GlyphDnsFiltering.sys.mjs b/browser/components/protections/GlyphDnsFiltering.sys.mjs
+new file mode 100644
+index 0000000..9ce5b64
+--- /dev/null
++++ b/browser/components/protections/GlyphDnsFiltering.sys.mjs
+@@ -0,0 +1,349 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Glyph's detection of networks that filter DNS.
++ *
++ * Glyph's default DNS behaviour is "encrypted, except on networks that
++ * filter": network.trr.mode has no Glyph default (Firefox's 0), so the
++ * resolver uses doh-rollout.mode (2, DNS over HTTPS first, from glyph.cfg).
++ * While Firefox's own filtering-network checks say a network filters, this
++ * module sets the default-branch value of doh-rollout.mode to 0 (the
++ * network's DNS), and back to 2 when they pass.
++ *
++ * It runs the checks Firefox's DoH rollout runs, from DoHHeuristics.sys.mjs,
++ * but not through Heuristics.run(), which ends with provider steering and
++ * so loads DoHConfig.sys.mjs and its Remote Settings collections. The
++ * checks it counts are FILTERING_CHECKS.
++ *
++ * It checks only while the effective network.trr.mode is 0 (the first-run
++ * screen's "Encrypted, except on networks that filter", or Settings'
++ * "Default"): at startup, and after a network change, debounced by 1 second
++ * and at most once per 15 seconds, as DoHController does. A run during which
++ * the network changed or went down, or a captive portal was locked, is
++ * discarded.
++ *
++ * The last result is kept on this device in one bool user pref,
++ * glyph.dns.filteringNetwork, and applied at startup until that launch's
++ * check finishes. It says only whether the last network checked filtered,
++ * never which network.
++ */
++
++const lazy = {};
++
++ChromeUtils.defineESModuleGetters(lazy, {
++  Heuristics: "moz-src:///toolkit/components/doh/DoHHeuristics.sys.mjs",
++  globalCanary: "moz-src:///toolkit/components/doh/DoHHeuristics.sys.mjs",
++  parentalControls: "moz-src:///toolkit/components/doh/DoHHeuristics.sys.mjs",
++  platform: "moz-src:///toolkit/components/doh/DoHHeuristics.sys.mjs",
++  safeSearch: "moz-src:///toolkit/components/doh/DoHHeuristics.sys.mjs",
++  zscalerCanary: "moz-src:///toolkit/components/doh/DoHHeuristics.sys.mjs",
++  clearTimeout: "resource://gre/modules/Timer.sys.mjs",
++  setTimeout: "resource://gre/modules/Timer.sys.mjs",
++});
++
++const PREF_TRR_MODE = "network.trr.mode";
++const PREF_ROLLOUT_MODE = "doh-rollout.mode";
++/** The last result, true when the last network checked filtered. */
++export const PREF_FILTERING = "glyph.dns.filteringNetwork";
++
++const LINK_TOPIC = "network:link-status-changed";
++const CONNECTIVITY_TOPIC = "network:captive-portal-connectivity-changed";
++
++const DEBOUNCE_MS = 1000;
++const THROTTLE_MS = 15000;
++
++/** doh-rollout.mode values: DNS over HTTPS first, or the network's DNS. */
++const MODE_ENCRYPTED = Ci.nsIDNSService.MODE_TRRFIRST;
++const MODE_NETWORK = Ci.nsIDNSService.MODE_NATIVEONLY;
++
++/**
++ * The checks that count: any of them answering "disable_doh" means the
++ * network filters. Names are Heuristics.run()'s result keys.
++ */
++export const FILTERING_CHECKS = Object.freeze([
++  "canary",
++  "google",
++  "youtube",
++  "zscalerCanary",
++  "browserParent",
++  "policy",
++  "vpn",
++  "proxy",
++  "nrpt",
++]);
++
++/**
++ * Runs Firefox's checks as Heuristics.run() does, without provider steering
++ * or Android's Private DNS.
++ *
++ * @returns {Promise<object>} check name to "enable_doh" or "disable_doh"
++ *   (policy may also be "policy_without_doh" or "no_policy_set").
++ */
++export async function runFirefoxChecks() {
++  let [safeSearchChecks, zscaler, canary] = await Promise.all([
++    lazy.safeSearch(),
++    lazy.zscalerCanary(),
++    lazy.globalCanary(),
++  ]);
++  let platformChecks = await lazy.platform();
++  return {
++    canary,
++    google: safeSearchChecks.google,
++    youtube: safeSearchChecks.youtube,
++    zscalerCanary: zscaler,
++    browserParent: await lazy.parentalControls(),
++    policy: await lazy.Heuristics.checkEnterprisePolicy(),
++    vpn: platformChecks.vpn,
++    proxy: platformChecks.proxy,
++    nrpt: platformChecks.nrpt,
++  };
++}
++
++export const GlyphDnsFiltering = {
++  _initialized: false,
++  _active: false,
++  _generation: 0,
++  _lastNetworkChange: 0,
++  _debounceTimer: null,
++  _throttleTimer: null,
++  _pendingWhileThrottled: false,
++  _running: null,
++
++  /** The checks to run; replaceable in tests. */
++  checks: runFirefoxChecks,
++
++  /**
++   * What init applied from the stored result: {stored, rolloutMode}, where
++   * stored is the pref's value (null when it had none) and rolloutMode the
++   * effective doh-rollout.mode read back afterwards. For tests and the
++   * Browser Console; nothing reads it.
++   */
++  startup: null,
++
++  /** The last run: {reason, results, filtering, applied}. */
++  lastRun: null,
++
++  /**
++   * How many runs have started this session, counted when a run begins, so
++   * a test can tell "no check was sent" without waiting for one to finish.
++   */
++  runsStarted: 0,
++
++  /**
++   * Applies the stored result, then checks if the effective network.trr.mode
++   * is 0. Called at browser-before-ui-startup (BrowserComponents.manifest).
++   * The category's listeners run in the order of their entry names, so this
++   * runs before GlyphFirstRun, which may still restore or apply a DNS
++   * choice. The startup check therefore starts from a main-thread runnable,
++   * after every listener of the category has run.
++   */
++  init() {
++    if (this._initialized) {
++      return;
++    }
++    this._initialized = true;
++    // A user value of doh-rollout.mode (left by Firefox's DoHController in a
++    // profile that came from Firefox) would hide the default branch this
++    // module writes.
++    Services.prefs.clearUserPref(PREF_ROLLOUT_MODE);
++    let stored = Services.prefs.prefHasUserValue(PREF_FILTERING)
++      ? Services.prefs.getBoolPref(PREF_FILTERING)
++      : null;
++    this._setRolloutMode(stored === true);
++    this.startup = {
++      stored,
++      rolloutMode: Services.prefs.getIntPref(PREF_ROLLOUT_MODE, -1),
++    };
++    Services.prefs.addObserver(PREF_TRR_MODE, this);
++    Services.tm.dispatchToMainThread(() => {
++      if (this._initialized) {
++        this._update("startup");
++      }
++    });
++  },
++
++  uninit() {
++    if (!this._initialized) {
++      return;
++    }
++    this._initialized = false;
++    Services.prefs.removeObserver(PREF_TRR_MODE, this);
++    this._stop();
++  },
++
++  /** True while network.trr.mode leaves the choice to doh-rollout.mode. */
++  get detecting() {
++    return Services.prefs.getIntPref(PREF_TRR_MODE, 0) == 0;
++  },
++
++  /** Resolves when no run is in progress. */
++  async whenIdle() {
++    while (this._running) {
++      await this._running;
++    }
++  },
++
++  observe(subject, topic, data) {
++    switch (topic) {
++      case "nsPref:changed":
++        if (data == PREF_TRR_MODE) {
++          this._update("mode");
++        }
++        break;
++      case LINK_TOPIC:
++        this._onLinkChanged();
++        break;
++      case CONNECTIVITY_TOPIC:
++        if (!this._debounceTimer) {
++          this._runThrottled("connectivity");
++        }
++        break;
++    }
++  },
++
++  _update(reason) {
++    if (this.detecting && !this._active) {
++      this._active = true;
++      Services.obs.addObserver(this, LINK_TOPIC);
++      Services.obs.addObserver(this, CONNECTIVITY_TOPIC);
++      this._runThrottled(reason);
++    } else if (!this.detecting && this._active) {
++      this._stop();
++    }
++  },
++
++  _stop() {
++    if (!this._active) {
++      return;
++    }
++    this._active = false;
++    Services.obs.removeObserver(this, LINK_TOPIC);
++    Services.obs.removeObserver(this, CONNECTIVITY_TOPIC);
++    for (let timer of ["_debounceTimer", "_throttleTimer"]) {
++      if (this[timer]) {
++        lazy.clearTimeout(this[timer]);
++        this[timer] = null;
++      }
++    }
++    this._pendingWhileThrottled = false;
++    // A run still in flight is discarded (_run checks the generation).
++    this._generation++;
++  },
++
++  _onLinkChanged() {
++    this._lastNetworkChange = Date.now();
++    if (!this._linkUp()) {
++      if (this._debounceTimer) {
++        lazy.clearTimeout(this._debounceTimer);
++        this._debounceTimer = null;
++      }
++      return;
++    }
++    if (this._debounceTimer) {
++      return;
++    }
++    this._debounceTimer = lazy.setTimeout(() => {
++      this._debounceTimer = null;
++      if (this._linkUp() && !this._portalLocked()) {
++        this._runThrottled("netchange");
++      }
++    }, DEBOUNCE_MS);
++  },
++
++  _runThrottled(reason) {
++    if (!this._active) {
++      return;
++    }
++    if (this._throttleTimer) {
++      this._pendingWhileThrottled = true;
++      return;
++    }
++    this._throttleTimer = lazy.setTimeout(() => {
++      this._throttleTimer = null;
++      if (this._pendingWhileThrottled) {
++        this._pendingWhileThrottled = false;
++        this._runThrottled("throttled");
++      }
++    }, THROTTLE_MS);
++    this.run(reason);
++  },
++
++  /**
++   * Runs the checks once and applies the result, unless the run is
++   * discarded. Not throttled: callers other than tests go through
++   * _runThrottled.
++   *
++   * @param {string} reason
++   * @returns {Promise<boolean|null>} whether the network filters, or null
++   *   when the run was discarded.
++   */
++  run(reason) {
++    let generation = ++this._generation;
++    let start = Date.now();
++    this.runsStarted++;
++    let running = (async () => {
++      let results;
++      try {
++        results = await this.checks();
++      } catch (e) {
++        console.error("Glyph DNS filtering checks failed", e);
++        return null;
++      }
++      let filtering = FILTERING_CHECKS.some(
++        name => results[name] == "disable_doh"
++      );
++      let applied =
++        generation == this._generation &&
++        this._lastNetworkChange <= start &&
++        this._linkUp() &&
++        !this._portalLocked();
++      this.lastRun = { reason, results, filtering, applied };
++      if (!applied) {
++        return null;
++      }
++      Services.prefs.setBoolPref(PREF_FILTERING, filtering);
++      this._setRolloutMode(filtering);
++      return filtering;
++    })();
++    this._running = running;
++    running.finally(() => {
++      if (this._running === running) {
++        this._running = null;
++      }
++    });
++    return running;
++  },
++
++  _setRolloutMode(filtering) {
++    Services.prefs
++      .getDefaultBranch("")
++      .setIntPref(PREF_ROLLOUT_MODE, filtering ? MODE_NETWORK : MODE_ENCRYPTED);
++  },
++
++  _linkUp() {
++    try {
++      let link = Cc["@mozilla.org/network/network-link-service;1"].getService(
++        Ci.nsINetworkLinkService
++      );
++      // A link service that cannot tell says it is up.
++      return !link.linkStatusKnown || link.isLinkUp;
++    } catch (e) {
++      return true;
++    }
++  },
++
++  _portalLocked() {
++    try {
++      let portal = Cc["@mozilla.org/network/captive-portal-service;1"].getService(
++        Ci.nsICaptivePortalService
++      );
++      return portal.state == portal.LOCKED_PORTAL;
++    } catch (e) {
++      return false;
++    }
++  },
++};
++
++GlyphDnsFiltering.QueryInterface = ChromeUtils.generateQI([Ci.nsIObserver]);
+diff --git a/browser/components/protections/moz.build b/browser/components/protections/moz.build
+index 162cee5..7710ecf 100644
+--- a/browser/components/protections/moz.build
++++ b/browser/components/protections/moz.build
+@@ -10,6 +10,7 @@ JAR_MANIFESTS += ["jar.mn"]
+ 
+ MOZ_SRC_FILES += [
+     "ContentBlockingPrefs.sys.mjs",
++    "GlyphDnsFiltering.sys.mjs",
+     "GlyphFirstRun.sys.mjs",
+     "GlyphFirstRunScreens.sys.mjs",
+     "GlyphStrict.sys.mjs",
+diff --git a/toolkit/components/doh/DoHHeuristics.sys.mjs b/toolkit/components/doh/DoHHeuristics.sys.mjs
+index 093f1fe..e56f7ed 100644
+--- a/toolkit/components/doh/DoHHeuristics.sys.mjs
++++ b/toolkit/components/doh/DoHHeuristics.sys.mjs
+@@ -317,7 +317,7 @@ async function enterprisePolicy() {
+   return "no_policy_set";
+ }
+ 
+-async function safeSearch() {
++export async function safeSearch() {
+   const providerList = [
+     {
+       name: "google",
+@@ -370,7 +370,7 @@ async function safeSearch() {
+   );
+ }
+ 
+-async function zscalerCanary() {
++export async function zscalerCanary() {
+   const ZSCALER_CANARY = "sitereview.zscaler.com.";
+ 
+   let { addresses } = await dnsLookup(ZSCALER_CANARY);
+@@ -387,7 +387,7 @@ async function zscalerCanary() {
+   return "enable_doh";
+ }
+ 
+-async function platform() {
++export async function platform() {
+   let platformChecks = {};
+ 
+   let indications = Ci.nsINetworkLinkService.NONE_DETECTED;

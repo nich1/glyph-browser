@@ -329,6 +329,16 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+      # Filtering-network detection drives doh-rollout.mode, with the checks'
+      # result mocked; "Always" and the stored result survive restarts and
+      # profiles from earlier builds (patches/ui/140-dns-filtering-detection.patch).
+      - name: DNS filtering detection runtime check
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: |
+          if [ ! -f tests/runtime/dns_filtering_check.py ]; then echo "::notice::The build's commit has no tests/runtime/dns_filtering_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/dns_filtering_check.py --browser "$EXE"
+
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back
       # (patches/ui/080-strict-mode-settings.patch); a screenshot is kept.
