@@ -730,6 +730,61 @@ check_updater_gate() {
   pass "$name; this checkout: $state"
 }
 
+# Runs a bash script's selftest, as check_sign_mars does.
+run_bash_selftest() {
+  local name="$1 selftest" out
+  if out="$(bash "$1" selftest 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
+# scripts/release/stage.sh, which nightly.yml and release.yml run on the
+# builds' artifacts: it renames the packages to the stem, takes only the MAR
+# each build named for that stem, requires every platform for a release, and
+# refuses a bad stem, a second installer, a missing update version or MAR
+# tools.
+check_stage() { run_bash_selftest scripts/release/stage.sh; }
+
+# scripts/release/write-feed.sh, the feed-files job of nightly.yml and
+# release.yml: it offers only a MAR with one signature, its channel and its
+# build's update version, keeps macOS empty, and on the release channel
+# refuses a platform without a signed MAR. Its selftest uses a stand-in mar.
+check_write_feed() { run_bash_selftest scripts/release/write-feed.sh; }
+
+# scripts/release/publish.sh, release.yml's notes and GitHub release: the
+# title, the notes' changes since the previous tag and filled placeholders,
+# a release of exactly the six files with SHA256SUMS, made as a draft then
+# published, and refusals for a released tag, a tag at another commit and a
+# failed draft. Its selftest uses a stand-in gh.
+check_publish() { run_bash_selftest scripts/release/publish.sh; }
+
+# Artifact names are unique in a run that calls other workflows: release.yml
+# calls the builds and test-windows.yml, all uploading into one run
+# (scripts/ci/artifact-names.py). The selftest first proves a clash is found.
+check_artifact_names() {
+  local name="artifact names are unique in a run (scripts/ci/artifact-names.py)"
+  if [[ -z "$python" ]]; then
+    skip "$name: no working python3 or python found"
+    return
+  fi
+  if ! "$python" -c 'import yaml' > /dev/null 2>&1; then
+    skip "$name: PyYAML is not installed (pip install pyyaml)"
+    return
+  fi
+  local out
+  if out="$("$python" scripts/ci/artifact-names.py selftest 2>&1 && "$python" scripts/ci/artifact-names.py check 2>&1)"; then
+    pass "$name"
+  else
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  fi
+}
+
 # Secrets go to GitHub environments, never the repository level: a
 # repository secret reaches any workflow on any branch, while an environment
 # gives its secrets only to jobs on the refs it allows (docs/release.md,
@@ -838,6 +893,10 @@ check_feed
 check_sign_mars
 check_push_feed
 check_feed_urls
+check_stage
+check_write_feed
+check_publish
+check_artifact_names
 check_decisions_dates
 check_regex_guard
 check_unnumbered

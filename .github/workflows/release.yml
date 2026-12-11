@@ -1,0 +1,390 @@
+# Builds, tests, signs and publishes a versioned Glyph release, and feeds the
+# release update channel (docs/release.md, section 1; docs/DECISIONS.md,
+# Versions, Releases and Updates).
+#
+# A release is built from scratch at its tag, for the release channel, not
+# copied from a nightly. Its tag is v<Glyph's version>: Glyph's number, then
+# the Firefox version it is based on, v0.1.1-161.0.1 (DECISIONS, Versions).
+#
+#   meta ─┬─► build-linux ───────────────────┐
+#         ├─► build-windows ─► test-windows ─┼─► stage ─► sign ─► feed-files ─► publish ─► feed
+#         └─► build-macos ───────────────────┘          [release env,                     [feed env,
+#                                                         owner approves]                  deploy key]
+#
+# - meta checks the tag and the commit, and that the tag has no release yet.
+# - build-* are build-linux.yml, build-windows.yml and build-macos.yml called
+#   with channel release: each runs its own tests and makes its platform's
+#   unsigned MAR. test-windows is test-windows.yml called on this run's
+#   Windows build. No secrets.
+# - stage gathers the packages, MARs and MAR tools (scripts/release/stage.sh)
+#   and writes the notes (scripts/release/publish.sh notes) into the run
+#   summary, with every file's SHA-256, before the owner is asked to approve.
+# - sign, the only job with the signing secrets, waits for the owner's
+#   approval of the release environment, then signs the MARs with
+#   scripts/release/sign-mars.sh and checks them against
+#   keys/update/release_primary.der.
+# - feed-files writes update/release/<target>/update.xml
+#   (scripts/release/write-feed.sh); macOS offers nothing (DECISIONS,
+#   Releases). No secrets.
+# - publish writes SHA256SUMS and publishes the GitHub release, as a draft
+#   first (scripts/release/publish.sh release).
+# - feed, the only job with the feed repository's deploy key, checks every
+#   MAR address answers with the size the feed states, then pushes the
+#   release feed to nich1/glyph-updates (scripts/release/push-feed.sh).
+#
+# The jobs and scripts after the builds are nightly.yml's, on the release
+# channel: stage.sh, sign-mars.sh, write-feed.sh, check-feed-urls.sh and
+# push-feed.sh run in both.
+#
+# Start it by pushing a tag (git tag v0.1.1-161.0.1 <commit> && git push
+# origin v0.1.1-161.0.1), or by dispatching it on main with the tag to make:
+# the builds check out the dispatched commit, main's head, and publish
+# creates the tag there. Neither a pull request nor a fork can start it.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*-[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to release, v<Glyph's version>, like v0.1.1-161.0.1 (docs/DECISIONS.md, Versions). It must not exist yet, or must be this commit."
+        type: string
+        required: true
+      commit:
+        description: "Optional: the commit to release, which must be the head of the branch dispatched (main). The builds check that commit out."
+        type: string
+        default: ""
+
+# One release at a time; a release is never cancelled by another.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      firefox: ${{ steps.meta.outputs.firefox }}
+      sha: ${{ steps.meta.outputs.sha }}
+      author: ${{ steps.meta.outputs.author }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag and the commit
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          sha="$GITHUB_SHA"
+          if [ "$EVENT" = push ]; then tag="$REF_NAME"; else tag="$INPUT_TAG"; fi
+          # v<Glyph's version>, the form every release script accepts
+          # (scripts/release/glyph-version.sh; docs/DECISIONS.md, Versions),
+          # checked before the tag is used anywhere.
+          if [[ "$tag" != v* ]] || ! firefox="$(bash scripts/release/glyph-version.sh "${tag#v}")"; then
+            echo "Tag '$tag' is not v<Glyph's version>, like v0.1.1-161.0.1." >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          git fetch -q --no-tags origin main
+          if [ "$EVENT" = push ]; then
+            [ "$REF" = "refs/tags/$tag" ] || { echo "Started by $REF, not a tag." >&2; exit 1; }
+            git fetch -q origin "refs/tags/$tag:refs/tags/$tag"
+            [ "$(git rev-parse "refs/tags/$tag^{commit}")" = "$sha" ] || { echo "Tag $tag is not $sha." >&2; exit 1; }
+          else
+            [ "$REF" = refs/heads/main ] || { echo "Dispatch the release on main, not $REF." >&2; exit 1; }
+            if [ -n "$INPUT_COMMIT" ] && [ "$INPUT_COMMIT" != "$sha" ]; then
+              echo "Input commit $INPUT_COMMIT is not $sha, the head of main this run checks out; the builds can only build that one." >&2
+              exit 1
+            fi
+            if at="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null)"; then
+              [ "$at" = "$sha" ] || { echo "Tag $tag exists at $at, not $sha." >&2; exit 1; }
+            fi
+          fi
+          base="$(git show "$sha:version" | tr -d '[:space:]')"
+          [ "$base" = "$firefox" ] || { echo "$tag says Firefox $firefox, but version at $sha is $base." >&2; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main || { echo "$sha is not on main." >&2; exit 1; }
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "$tag already has a release." >&2
+            exit 1
+          fi
+          # The feed's commits are the owner's, like the commit they publish.
+          author="$(git log -1 --format='%an <%ae>' "$sha")"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "firefox=$firefox"
+            echo "sha=$sha"
+            echo "author=$author"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing Glyph $version (Firefox $firefox) as $tag from $sha." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build-linux:
+    needs: meta
+    permissions:
+      contents: read
+      # build-linux.yml deletes its own superseded compiler-cache entries.
+      actions: write
+    uses: ./.github/workflows/build-linux.yml # zizmor: ignore[self-repository]
+    with:
+      channel: release
+      glyph_version: ${{ needs.meta.outputs.version }}
+
+  build-windows:
+    needs: meta
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-windows.yml # zizmor: ignore[self-repository]
+    with:
+      channel: release
+      glyph_version: ${{ needs.meta.outputs.version }}
+
+  build-macos:
+    needs: meta
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-macos.yml # zizmor: ignore[self-repository]
+    with:
+      channel: release
+      glyph_version: ${{ needs.meta.outputs.version }}
+
+  # The Windows runtime test on this run's own Windows build. Its artifact
+  # names (firstrun-screens-windows and the rest) must not clash with any
+  # other upload of this run: scripts/check.sh ("artifact names are unique
+  # in a run") checks every workflow this one calls.
+  test-windows:
+    needs: [meta, build-windows]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/test-windows.yml # zizmor: ignore[self-repository]
+    with:
+      sha: ${{ needs.meta.outputs.sha }}
+
+  # The builds' files under the release's names, and the notes. No secrets.
+  stage:
+    needs: [meta, build-linux, build-windows, build-macos, test-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # Full history and tags, for the notes' list of changes.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-windows-x64-installer
+          path: dl/win64
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-windows-x64-update
+          path: dl/win64-update
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-linux-x64
+          path: dl/linux
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-linux-x64-update
+          path: dl/linux-x86_64-update
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-linux-x64-mar-tools
+          path: dl/mar-tools
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-macos
+          path: dl/macos
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-macos-update
+          path: dl/macos-arm64-update
+      - name: Stage the builds
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: bash scripts/release/stage.sh --stem "$VERSION" --from dl --out "$RUNNER_TEMP/stage" --all
+      - name: Write the release notes
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          SHA: ${{ needs.meta.outputs.sha }}
+        run: |
+          set -euo pipefail
+          bash scripts/release/publish.sh notes --tag "$TAG" --sha "$SHA" --run "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/stage/notes.md"
+          # What the owner approves: the notes and every file's SHA-256.
+          {
+            echo "## $(bash scripts/release/publish.sh title "$TAG")"
+            echo
+            echo "Unsigned files, SHA-256:"
+            echo
+            echo '```'
+            (cd "$RUNNER_TEMP/stage" && find assets mars -type f -print0 | sort -z | xargs -0 sha256sum)
+            echo '```'
+            echo
+            echo "### Notes"
+            echo
+            cat "$RUNNER_TEMP/stage/notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-staged
+          path: ${{ runner.temp }}/stage/
+          retention-days: 7
+          if-no-files-found: error
+
+  # The only job with the signing secrets: environment release, which waits
+  # for the owner's approval (docs/release.md, sections 1.4 and 4). Runs
+  # Glyph's own mar-tools and Ubuntu's NSS tools; restores no cache.
+  sign:
+    needs: [meta, stage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-staged
+          path: ${{ runner.temp }}/stage
+      - name: Install the NSS tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libnss3-tools > /dev/null
+      - name: Sign the MARs
+        env:
+          GLYPH_MAR_SIGNING_P12: ${{ secrets.GLYPH_MAR_SIGNING_P12 }}
+          GLYPH_MAR_SIGNING_P12_PASSWORD: ${{ secrets.GLYPH_MAR_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          chmod +x "$stage"/mar-tools/signmar "$stage"/mar-tools/mar
+          mkdir -p "$RUNNER_TEMP/signed"
+          export SIGNMAR="$stage/mar-tools/signmar" LD_LIBRARY_PATH="$stage/mar-tools"
+          bash scripts/release/sign-mars.sh --cert keys/update/release_primary.der \
+            --out "$RUNNER_TEMP/signed" "$stage"/mars/*/*.complete.mar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-signed
+          path: ${{ runner.temp }}/signed/
+          retention-days: 7
+          if-no-files-found: error
+
+  # update/release/<target>/update.xml for every target, from the signed MARs.
+  feed-files:
+    needs: [meta, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-staged
+          path: ${{ runner.temp }}/stage
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-signed
+          path: ${{ runner.temp }}/signed
+      - name: Write the release feed
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash scripts/release/write-feed.sh --channel release --stem "$VERSION" --stage "$RUNNER_TEMP/stage" \
+            --signed "$RUNNER_TEMP/signed" --out "$RUNNER_TEMP/feed"
+          cat "$RUNNER_TEMP/feed/update/release/WINNT_x86_64-msvc-x64/update.xml"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-feed
+          path: ${{ runner.temp }}/feed/
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: [meta, sign, feed-files]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # Create the release, and its tag when dispatched.
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-staged
+          path: ${{ runner.temp }}/stage
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-signed
+          path: ${{ runner.temp }}/signed
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          SHA: ${{ needs.meta.outputs.sha }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          mv "$RUNNER_TEMP"/stage/assets/* "$RUNNER_TEMP"/signed/*.complete.mar "$out/"
+          bash scripts/release/publish.sh release --tag "$TAG" --sha "$SHA" --notes "$RUNNER_TEMP/stage/notes.md" \
+            --dir "$out" --repo "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Last, once every MAR it names is published: the release channel's feed.
+  feed:
+    needs: [meta, feed-files, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: feed
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-feed
+          path: ${{ runner.temp }}/feed
+      - name: Check that every MAR the feed names is published
+        run: bash scripts/release/check-feed-urls.sh "$RUNNER_TEMP/feed"
+      - name: Publish the release feed
+        env:
+          GLYPH_FEED_DEPLOY_KEY: ${{ secrets.GLYPH_FEED_DEPLOY_KEY }}
+          GLYPH_FEED_AUTHOR: ${{ needs.meta.outputs.author }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          FIREFOX: ${{ needs.meta.outputs.firefox }}
+        run: |
+          bash scripts/release/push-feed.sh --channel release --from "$RUNNER_TEMP/feed" --message "release: $TAG (Firefox $FIREFOX)"

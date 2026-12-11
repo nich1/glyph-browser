@@ -87,7 +87,9 @@ for candidate in python3 python; do
 done
 
 uv_re='^[0-9]+\.[0-9]+\.[0-9]+\.[1-9][0-9]*$'
-glyph_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-([0-9]+\.[0-9]+(\.[0-9]+)?)$'
+# glyph_re, Glyph's version form, shared with the release scripts.
+# shellcheck source=scripts/release/glyph-version.sh
+. "$root/scripts/release/glyph-version.sh"
 
 # Sets channel; for a release, checks GLYPH_VERSION against `version`.
 check_inputs() {
@@ -287,6 +289,7 @@ PY
     mkdir -p repo/scripts/ci repo/scripts/release repo/firefox-src repo/obj/dist/host/bin
     cp "$root/scripts/ci/make-mar.sh" repo/scripts/ci/
     cp "$root/scripts/release/feed.py" repo/scripts/release/
+    cp "$root/scripts/release/glyph-version.sh" repo/scripts/release/
     printf '161.0.1\n' > repo/version
     git -C repo init -q
     GIT_COMMITTER_DATE="$commit_date" git -C repo -c user.name=selftest -c user.email=selftest@invalid \

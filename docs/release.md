@@ -1,13 +1,15 @@
 # Release workflow: design
 
-**Status:** design only, 2026-12-06. No workflow exists yet; the pull requests
+**Status:** designed 2026-12-06; `release.yml` (plan step 6) and the nightly
+(step 7) are built, see "As built" in sections 1 and 2. The pull requests
 that build it are listed at the end. Part of M4 (release pipeline) and M5
 (upstream factory) in [PLAN.md](PLAN.md).
 
 **What it builds on:**
 
-- [DECISIONS.md](DECISIONS.md): Versions (tags `v<version>-beta.<n>`, the
-  in-browser version stays Firefox's), Channels (beta releases and a nightly),
+- [DECISIONS.md](DECISIONS.md): Versions (tags `v<Glyph's number>-<Firefox
+  version>`, like `v0.1.1-161.0.1`, since 2026-12-07; the in-browser version
+  stays Firefox's), Channels (beta releases and a nightly),
   Updates (feed at `nich1.github.io/glyph-updates`, release and nightly update
   channels, per-user Windows install, complete MARs only, only the Linux
   tarball updates itself, signing key in a GitHub secret), Code signing
@@ -28,7 +30,7 @@ Firefox source citations are paths in the Firefox 161.0.1 source, read at
 
 ## In one paragraph
 
-A tag `v<version>-beta.<n>` starts `.github/workflows/release.yml`. It
+A tag `v<version>`, like `v0.1.1-161.0.1`, starts `.github/workflows/release.yml`. It
 rebuilds the tagged commit for Windows, macOS and Linux with the **release**
 update channel, runs the same tests main's builds get, and makes one unsigned
 complete MAR per platform inside each build job. After the owner approves the
@@ -44,8 +46,12 @@ from main's tested builds, without the approval.
 
 ### 1.1 Trigger and inputs
 
-- **Push of a tag** matching `v*-beta.*`, by the owner:
-  `git tag v0.1.0-beta.2 <commit> && git push origin v0.1.0-beta.2`.
+- **Push of a tag** `v<Glyph's number>-<Firefox version>` (DECISIONS.md,
+  Versions; the workflow's filter is `v[0-9]*.[0-9]*.[0-9]*-[0-9]*`), by the owner:
+  `git tag v0.1.1-161.0.1 <commit> && git push origin v0.1.1-161.0.1`.
+  This section first said `v<version>-beta.<n>`; the version format chosen on
+  2026-12-07 replaced it, and `scripts/ci/make-mar.sh` and
+  `scripts/release/feed.py` refuse the old form.
 - **`workflow_dispatch`** with inputs `tag` and `commit` (default: main's
   head), for the M5 automation (section 3). Events made with the workflow's
   own token don't start new runs, except `workflow_dispatch` and
@@ -54,16 +60,17 @@ from main's tested builds, without the approval.
   so automation can dispatch this workflow but could not start it by pushing
   a tag. In this mode the first job creates the tag through the API.
 
-The first job, `meta`, refuses anything else: the tag must match
-`^v([0-9]+\.[0-9]+\.[0-9]+)-beta\.([1-9][0-9]*)$`, its commit must be on main
+The first job, `meta`, refuses anything else: the tag must be `v` and a
+version `scripts/release/glyph-version.sh` accepts (the one pattern the builds
+and release scripts share), checked before the tag is used anywhere, with the
+Firefox part equal to `version` at the commit, its commit must be on main
 (`git merge-base --is-ancestor`), and the tag must not have a release yet. It
 reads `version` at that commit (the Firefox base) and outputs:
 
 | Output | Example |
 |---|---|
-| `tag` | `v0.1.0-beta.2` |
-| `glyph_version` | `0.1.0-beta.2` (file names) |
-| `display` | `0.1.1-161.0.1` (title, `displayVersion`) |
+| `tag` | `v0.1.1-161.0.1` |
+| `version` | `0.1.1-161.0.1` (file names, `displayVersion`; the builds' `glyph_version`) |
 | `firefox` | `161.0.1` |
 | `sha` | the tagged commit |
 
@@ -222,20 +229,21 @@ are `signmar` and `mar` from this same run's Linux build, `certutil` and
 
 ### 1.6 Assets, `SHA256SUMS` and the release
 
-Names follow `v0.1.0-beta.1`:
+Names follow `v0.1.0-beta.1`'s pattern, with the version of DECISIONS.md, Versions:
 
 | Asset | Example |
 |---|---|
-| Windows installer | `glyph-0.1.0-beta.2-win64-setup.exe` |
-| macOS disk image | `glyph-0.1.0-beta.2-macos-arm64.dmg` |
-| Linux tarball | `glyph-0.1.0-beta.2-linux-x86_64.tar.xz` |
-| Signed complete MARs | `glyph-0.1.0-beta.2-win64.complete.mar`, `-macos-arm64.complete.mar`, `-linux-x86_64.complete.mar` |
+| Windows installer | `glyph-0.1.1-161.0.1-win64-setup.exe` |
+| macOS disk image | `glyph-0.1.1-161.0.1-macos-arm64.dmg` |
+| Linux tarball | `glyph-0.1.1-161.0.1-linux-x86_64.tar.xz` |
+| Signed complete MARs | `glyph-0.1.1-161.0.1-win64.complete.mar`, `-macos-arm64.complete.mar`, `-linux-x86_64.complete.mar` |
 | Checksums | `SHA256SUMS`: every file above, in `sha256sum` format |
 
 The `publish` job:
 
 1. writes `SHA256SUMS` over the **signed** MARs and the three packages;
-2. fills the notes template: the title "Glyph 0.1.0 Beta 2 (Firefox 161.0.1)",
+2. fills the notes template: the title "Glyph 0.1.1 Beta (Firefox 161.0.1)"
+   ("Beta" is a label until 1.0, DECISIONS.md, Versions),
    what changed since the previous `v*` tag (first lines of the commits),
    install notes per platform (SmartScreen on Windows, the macOS approval
    above, "extract and run `glyph`" on Linux), and how to check
@@ -311,6 +319,36 @@ with error 23 (`patches/updater/030-update-version.patch`;
 `updater-proof.yml` tests both). So someone who controls the feed can withhold
 updates, but can't serve an older Glyph build, or the same one, signed by
 Glyph. Before the fix this was the "replay gap" of the spike's open question 1.
+
+### As built
+
+Pull request 6 of section 7: `.github/workflows/release.yml` runs `meta`,
+the three build workflows called with `channel: release` and
+`glyph_version`, `test-windows` (`test-windows.yml` called with the commit
+built), `stage`, `sign` (environment `release`), `feed-files`, `publish` and
+`feed` (environment `feed`). The steps after the builds share the nightly's
+scripts: `scripts/release/stage.sh` (packages renamed, each build's MAR for
+this version, the MAR tools; a release needs all three platforms),
+`sign-mars.sh` (checked against `keys/update/release_primary.der`),
+`write-feed.sh` (the signed MAR's signature count, channel and update
+version, then `feed.py`; a release without a Windows or Linux MAR fails),
+`check-feed-urls.sh` and `push-feed.sh`. `scripts/release/publish.sh` writes
+the notes from `scripts/release/notes.md` in `stage`, where the run summary
+shows them with every file's SHA-256 before the approval, and makes the
+release in `publish`. Differences from the design above:
+
+- In dispatch mode the builds check out the run's own commit (the build
+  workflows build `github.sha`, and `test-windows.yml` requires it), so the
+  `commit` input, if given, must be main's head, and the run must be
+  dispatched on main. The tag is made by `publish` (`gh release create
+  --target`), not by `meta`, so `meta` needs only `contents: read` and a
+  failed run leaves no tag behind.
+- `compat` is not called: `compat.yml` runs only on `workflow_run` of main's
+  Linux build and has no `workflow_call` yet. It was for information only.
+- No dry run: the workflow has no `pull_request` trigger. Its scripts have
+  selftests in `scripts/check.sh`, and `scripts/check.sh` checks that no two
+  workflows of its run upload the same artifact name
+  (`scripts/ci/artifact-names.py`).
 
 ## 2. The nightly feeds the nightly channel
 
@@ -429,9 +467,16 @@ approval stays.
 
 | Environment | Required reviewer | Deployment refs | Secrets |
 |---|---|---|---|
-| `release` | the owner | tags `v*-beta.*`, and `main` (for the dispatch mode) | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` |
+| `release` | the owner | tags `v*.*.*-*` (`v0.1.1-161.0.1`) and `v*-beta.*`, and `main` (for the dispatch mode) | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` |
 | `nightly` | none (decision 2) | `main` | the same two secrets |
-| `feed` | none | `main`, tags `v*-beta.*` | `GLYPH_FEED_DEPLOY_KEY` |
+| `feed` | none | `main`, tags `v*.*.*-*` and `v*-beta.*` | `GLYPH_FEED_DEPLOY_KEY` |
+
+The environments were made on 2026-12-09 with tags `v*-beta.*`, the form
+this page first used. On 2026-12-11 the owner added `v*.*.*-*` to `release`
+and `feed`, for the version form of DECISIONS.md, Versions, so a pushed
+release tag and a release dispatched on `main` are both allowed; `v*-beta.*`
+is still listed and matches no new tag. `release` keeps its required
+reviewer.
 
 The signing secrets live in the `release` and `nightly` environments, not at
 the repository level, where any workflow on any branch of this repository
@@ -588,7 +633,7 @@ touch builds prove themselves on a CI run.
 | 3 | Build workflows become callable (`workflow_call` with `channel`), default to the nightly channel, make the unsigned MAR, and upload `application.ini` and (Linux) `mar-tools` | `.github/workflows/build-linux.yml`, `build-windows.yml`, `build-macos.yml`, `scripts/ci/make-mar.sh`, `build/mozconfig.macos` | #4, #57 |
 | 4 | `test-windows.yml` callable on the calling run's artifacts (built: `workflow_call` with input `sha`, the commit the caller's Windows build checked out; the caller grants `contents: read` and `actions: read`) | `.github/workflows/test-windows.yml` | 3 |
 | 5 | `scripts/release/sign-mars.sh`, and `updater-proof.yml` signs through it so the proof covers it | `scripts/release/sign-mars.sh`, `.github/workflows/updater-proof.yml`, `scripts/ci/updater-proof.sh` | #57 |
-| 6 | `release.yml` with notes and the feed job; first real run is `v0.1.0-beta.2` | `.github/workflows/release.yml`, `scripts/release/notes.md`, `scripts/release/publish.sh`, `docs/release.md` (status), `docs/map.md` (`.github/` row) | 1 to 5, owner steps 4 to 7 |
+| 6 | `release.yml` with notes and the feed job; first real run is `v0.1.1-161.0.1` (built, section 1, "As built") | `.github/workflows/release.yml`, `scripts/release/notes.md`, `scripts/release/publish.sh`, `scripts/release/stage.sh`, `scripts/release/write-feed.sh`, `docs/release.md` (status), `docs/map.md` (`.github/` row) | 1 to 5, owner steps 4 to 7 |
 | 7 | The nightly signs and feeds the nightly channel, all three platforms (built; owner steps 1 to 6 of section 5 done 2026-12-09) | `.github/workflows/nightly.yml` | #49, 3, 5, 6 |
 | 8 | macOS updater proof on a Mac runner; then the feed serves Darwin (decision 3) | `.github/workflows/updater-proof.yml`, `scripts/ci/updater-proof.sh` | 3 |
 | 9 | M5 bump: trial dispatches the bump pull request and its builds | `.github/workflows/upstream-bump.yml`, `.github/workflows/upstream-trial.yml`, `.github/workflows/checks.yml`, `scripts/upstream-bump.sh`, `docs/upstream.md` | 6, #52 |
