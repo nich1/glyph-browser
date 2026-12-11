@@ -529,10 +529,29 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # The network guard the checks below run under: a process of its
+      # group reaches this machine, and a connection beyond it or a name
+      # lookup is refused at once and reported (scripts/ci/net_guard.py).
+      - name: Network guard self-test
+        run: python3 scripts/ci/net_guard.py probe
+
+      # The refusing-proxy harness of the checks below catches a request that
+      # leaves without the proxy: Remote Settings' retry without the proxy
+      # (issue #115) and a request made without it on purpose. The guard
+      # must see both and nothing else.
+      - name: Network harness self-test
+        run: >-
+          python3 scripts/ci/net_guard.py run
+          --expect-dst 192.0.2.1 --expect-dns firefox.settings.services.mozilla.com
+          -- python3 tests/runtime/network_guard_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
       # The new tab and home pages reach no feed on the network: no weather
       # from Merino, no wallpaper downloads (settings/glyph.cfg). A fresh
       # profile reaches no push server, plugin download or region lookup at
       # startup, and DRM, WebRTC and push still reach theirs once used. Every
-      # request goes to a local proxy that records and refuses it.
+      # request goes to a local proxy that records and refuses it, and the
+      # network guard refuses and reports anything that skips the proxy.
       - name: New tab and startup network
-        run: python3 tests/runtime/newtab_network_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+        run: >-
+          python3 scripts/ci/net_guard.py run
+          -- python3 tests/runtime/newtab_network_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
