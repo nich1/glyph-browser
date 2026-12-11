@@ -27,8 +27,10 @@ Every connection the browser tries is recorded three ways:
   (and of each CONNECT tunnel, so HTTPS and WebSocket hosts too) and refuses
   it with 403. The profile also sets network.proxy.allow_bypass false:
   without it, Remote Settings retries a request the proxy refused without the
-  proxy (services/settings/Utils.sys.mjs:253-267), and in #113's CI runs it
-  reached Mozilla's servers that way (issue #115);
+  proxy (services/settings/Utils.sys.mjs:249-267), and in #113's CI runs it
+  reached Mozilla's servers that way (issue #115). Glyph locks it false in
+  settings/glyph.cfg since issue #118, which tests/runtime/proxy_bypass_check.py
+  checks without this profile pref;
 - an observer of "http-on-opening-request" in the browser's chrome context,
   from the moment Marionette is connected. It records the full address of
   every HTTP channel and who started it (the system, a page, an add-on);
@@ -332,7 +334,10 @@ def proxy_prefs(port):
         # such a channel never asks the proxy service
         # (nsHttpChannel.cpp:8074-8076; HttpBaseChannel.cpp:4145-4147). The
         # pref is true unless Firefox is built with proxy bypass protection
-        # (StaticPrefList.yaml:16409-16416). Issue #115.
+        # (StaticPrefList.yaml:16409-16416). Issue #115. Glyph locks it false
+        # (settings/glyph.cfg, issue #118); this keeps a build without the
+        # lock from reaching the network too. tests/runtime/proxy_bypass_check.py
+        # drops it, to check the build's own value.
         "network.proxy.allow_bypass": False,
     }
 

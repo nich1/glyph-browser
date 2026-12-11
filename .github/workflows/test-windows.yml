@@ -572,6 +572,18 @@ jobs:
           if [ ! -f tests/runtime/newtab_network_check.py ]; then echo "::notice::The build's commit has no tests/runtime/newtab_network_check.py; nothing to check."; exit 0; fi
           python tests/runtime/newtab_network_check.py --browser "$EXE"
 
+      # Remote Settings never skips the user's proxy: network.proxy.allow_bypass
+      # is false and locked by glyph.cfg, and a refused poll is not retried
+      # without the proxy (tests/runtime/proxy_bypass_check.py, issue #118).
+      # It runs even if a step above failed, but only behind the firewall rule.
+      - name: Remote Settings keeps to the user's proxy
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' && steps.firewall.outcome == 'success' }}
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: |
+          if [ ! -f tests/runtime/proxy_bypass_check.py ]; then echo "::notice::The build's commit has no tests/runtime/proxy_bypass_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/proxy_bypass_check.py --browser "$EXE"
+
       # The smoke test below loads real sites.
       - name: Unblock the browser
         if: always() && steps.firewall.outcome != 'skipped'
