@@ -11,13 +11,17 @@ NS_ERROR_DOM_BAD_URI. Glyph's own about: pages keep their logos.
 From LibreWolf 161.0.1-1 (https://codeberg.org/librewolf/source, commit 20ab89daf0db65407314a4da4f3d02b92f983864),
 patches/limit-access.patch, MPL 2.0, which LibreWolf took from Tor Browser
 (https://gitlab.torproject.org/tpo/applications/tor-browser/-/commit/ecb798d066b039329223b4c31133e2f917ca477d,
-MPL 2.0). Unchanged; refreshed against Firefox 161.0.1 (no offsets).
+MPL 2.0). Unchanged; refreshed against Firefox 162.0 (no offsets). Firefox
+162.0 added IsTrustedUISource (caps/nsScriptSecurityManager.cpp:957-975),
+which lets privileged about: pages, pdf.js and privileged extensions load
+any chrome: or resource: URI (:1057-1058, :1079-1080). The check below
+runs before both, so it still decides chrome://branding/ for every source.
 ---
 diff --git a/caps/nsScriptSecurityManager.cpp b/caps/nsScriptSecurityManager.cpp
-index ddeb7ec..8b55666 100644
+index 313aa4e..149ed5c 100644
 --- a/caps/nsScriptSecurityManager.cpp
 +++ b/caps/nsScriptSecurityManager.cpp
-@@ -1031,6 +1031,48 @@ nsresult nsScriptSecurityManager::CheckLoadURIFlags(
+@@ -1053,6 +1053,48 @@ nsresult nsScriptSecurityManager::CheckLoadURIFlags(
          }
        }
  
@@ -64,5 +68,5 @@ index ddeb7ec..8b55666 100644
 +      }
 +
        if (targetScheme.EqualsLiteral("resource")) {
-         if (StaticPrefs::security_all_resource_uri_content_accessible()) {
+         if (IsTrustedUISource(aSourceURI, aSourceBaseURI)) {
            return NS_OK;

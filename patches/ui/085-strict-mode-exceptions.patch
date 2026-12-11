@@ -12,11 +12,11 @@ onUserClick through the button's action and value attributes
 "site-containers-list"; a header row with actions as in translations.mjs:
 118-150; setting-group routes moz-button clicks to the setting,
 browser/components/preferences/widgets/setting-group/setting-group.mjs:
-35-44, :218-224).
+35-43, :217-223).
 
 - One row per site: "site" and "*.site", the two entries an exception is
   made of ("*." matches only subdomains, nsContentUtils::IsURIInList,
-  dom/base/nsContentUtils.cpp:13479-13554), show as one row, and its remove
+  dom/base/nsContentUtils.cpp:13550-13625), show as one row, and its remove
   button removes both. Entries are read as GlyphStrict reads them, trimmed
   and in lower case.
 - A header row says what an exception costs (no fingerprinting protection
@@ -26,12 +26,12 @@ browser/components/preferences/widgets/setting-group/setting-group.mjs:
   GlyphStrict observes it and rewrites Firefox's pref; while Strict is off,
   Firefox's pref is left alone. Removing a site while Strict is on shows
   Firefox's reload-tabs hint (PrivacySettingHelpers.maybeNotifyUserToReload,
-  privacy.mjs:175-191).
+  privacy.mjs:156-158).
 - Disabled when the letterboxing checkbox is (a policy locking the tracking
   protection level, or a Strict pref locked: glyphStrictUnavailable), and
   when glyph.strict.exemptedDomains or
   privacy.resistFingerprinting.exemptedDomains is locked: a locked pref
-  reads its locked value (modules/libpref/Preferences.cpp:1290), so a change
+  reads its locked value (modules/libpref/Preferences.cpp:1291), so a change
   would not take effect. The header's description and each disabled
   button's tooltip, its accessible description, give the reason, and the
   card's policy message, with its focusable "View policies" button, is shown
@@ -79,7 +79,7 @@ index aa5429f..69c42e9 100644
 +// Glyph's Strict mode exceptions: the sites in glyph.strict.exemptedDomains,
 +// a comma-separated list read as GlyphStrict reads it (trimmed, lower case).
 +// An entry starting with "*." matches only subdomains
-+// (nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13479-13554), so
++// (nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13550-13625), so
 +// a site is excepted as "site" and "*.site". The list shows the two as one
 +// row, and removing the row removes both.
 +const GLYPH_STRICT_EXEMPTED = "glyph.strict.exemptedDomains";

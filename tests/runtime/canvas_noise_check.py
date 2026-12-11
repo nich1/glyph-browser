@@ -20,19 +20,19 @@ readPixels(). Checks:
    sites read different pixels.
 2. The noise is small, as nsRFPService::RandomizeElements allows
    (toolkit/components/resistfingerprinting/nsRFPService.cpp in Firefox
-   161.0.1): each change XORs 0x1 or 0x2 into one byte (:1992), so a channel
-   moves by at most 3; the byte is a colour channel, never alpha (:1962-1971,
-   with the B8G8R8A8 offset at :1852-1853, which is what A8R8G8B8_UINT32
+   162.0): each change XORs 0x1 or 0x2 into one byte (:1997), so a channel
+   moves by at most 3; the byte is a colour channel, never alpha (:1967-1976,
+   with the B8G8R8A8 offset at :1857-1858, which is what A8R8G8B8_UINT32
    means on little-endian machines, gfx/2d/Types.h:116); and there are at
-   most 255 changes per readback (:1947), so at most 255 of the 4096 pixels
+   most 255 changes per readback (:1952), so at most 255 of the 4096 pixels
    (6.2%) change.
 3. The two exits: with the "canvas" permission for the site
    (dom/canvas/CanvasUtils.cpp:45, read at :385-389 and in
-   nsRFPService.cpp:1888) every readback is exact; with the site on the
+   nsRFPService.cpp:1893) every readback is exact; with the site on the
    tracking protection allow list (ContentBlockingAllowList.add, what the
    address bar's tracking protection switch calls) every readback is exact
-   (dom/base/nsContentUtils.cpp:3013, unless resistFingerprinting is on,
-   :2781). The other site keeps its noise, and removing the exception brings
+   (dom/base/nsContentUtils.cpp:3042, unless resistFingerprinting is on,
+   :2810). The other site keeps its noise, and removing the exception brings
    the noise back.
 4. toDataURL is noised once: the PNG's pixels are exactly getImageData()'s.
    Both run RandomizePixels once on the same bytes, so the same noise; a
@@ -42,12 +42,12 @@ readPixels(). Checks:
    :586; the JPEG, WebP and BMP encoders ignore the key.) Reported, not
    checked: whether the PNG has that chunk, and whether WebGL's toDataURL()
    is noised (ClientWebGLContext::GetInputStream, which the patch leaves
-   alone, dom/canvas/ClientWebGLContext.cpp:1459).
+   alone, dom/canvas/ClientWebGLContext.cpp:1466).
 
 Two controls: with privacy.fingerprintingProtection false the noise stays,
 because EfficientCanvasRandomization is in the baseline set
 (RFPTargetsDefaultBaseline.inc:8, privacy.baselineFingerprintingProtection
-true, modules/libpref/init/StaticPrefList.yaml:18700); with the baseline off
+true, modules/libpref/init/StaticPrefList.yaml:18827); with the baseline off
 too, every readback is exact. The second shows the measurement sees exact
 pixels when there is no noise, as in stock Firefox 161.0.1, where
 getImageData() and readPixels() skip EfficientRandomize (the lines the patch
@@ -87,7 +87,7 @@ RECTS = [
     (8, 8, 16, 16, (0, 255, 128)),
     (40, 36, 20, 20, (255, 0, 255)),
 ]
-# nsRFPService.cpp:1992 (XOR 0x1 or 0x2, so at most 3), :1947 (at most 255).
+# nsRFPService.cpp:1997 (XOR 0x1 or 0x2, so at most 3), :1952 (at most 255).
 MAX_CHANNEL_DIFF = 3
 MAX_CHANGED_PIXELS = 255
 
@@ -194,7 +194,7 @@ return p.origin;
 ETP_EXCEPTION = """
 const [allow] = arguments;
 const { ContentBlockingAllowList } = ChromeUtils.importESModule(
-  "resource://gre/modules/ContentBlockingAllowList.sys.mjs");
+  "moz-src:///toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs");
 const b = gBrowser.selectedBrowser;
 if (allow) ContentBlockingAllowList.add(b); else ContentBlockingAllowList.remove(b);
 return ContentBlockingAllowList.includes(b);
@@ -431,15 +431,15 @@ def run_browser(browser_path):
 
         browser = run.Browser(browser_path, Path(work) / "browser")
         try:
-            # WebGL without a GPU (Firefox 161, dom/canvas/WebGLContext.cpp).
-            # webgl.force-enabled (modules/libpref/init/StaticPrefList.yaml:20909)
+            # WebGL without a GPU (Firefox 162, dom/canvas/WebGLContext.cpp).
+            # webgl.force-enabled (modules/libpref/init/StaticPrefList.yaml:21039)
             # only skips the WEBGL_OPENGL blocklist entry that would stop
-            # native GL (:370-381); it does not choose a software renderer.
+            # native GL (:371-382); it does not choose a software renderer.
             # On Linux a headless browser has no X display, so native GL
-            # (GLX) fails; MOZ_WEBGL_FORCE_EGL (:341, :399-400) makes it use
+            # (GLX) fails; MOZ_WEBGL_FORCE_EGL (:342, :400-401) makes it use
             # EGL, which with no display opens a software or surfaceless
             # Mesa display (gfx/gl/GLLibraryEGL.cpp:1149-1158): llvmpipe,
-            # which build-linux.yml installs. Windows uses ANGLE (:346-348).
+            # which build-linux.yml installs. Windows uses ANGLE (:347-349).
             if sys.platform.startswith("linux"):
                 os.environ["MOZ_WEBGL_FORCE_EGL"] = "1"
             browser.start(prefs={"webgl.force-enabled": True})
@@ -479,7 +479,7 @@ def run_browser(browser_path):
             browser.script("chrome", ETP_EXCEPTION, [False])
             phases["etp_b_after"] = load(site_b + "?etp-after")
 
-            # Pref names: modules/libpref/init/StaticPrefList.yaml:18670, :18700.
+            # Pref names: modules/libpref/init/StaticPrefList.yaml:18797, :18827.
             browser.script("chrome", SET_BOOL, ["privacy.fingerprintingProtection", False])
             phases["fpp_off"] = load(site_a + "?fpp-off")
             browser.script("chrome", SET_BOOL, ["privacy.baselineFingerprintingProtection", False])

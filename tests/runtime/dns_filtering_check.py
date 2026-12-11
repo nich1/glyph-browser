@@ -72,7 +72,7 @@ NAMED_CHECKS = ["browserParent", "canary", "google", "nrpt", "policy", "proxy", 
                 "zscalerCanary"]
 
 # No DoH confirmation query, so the provider is not contacted when the mode
-# turns encrypted (netwerk/dns/TRRService.cpp:851-853 in Firefox 161.0.1).
+# turns encrypted (netwerk/dns/TRRService.cpp:851-853 in Firefox 162.0).
 START_PREFS = {"network.trr.confirmationNS": "skip"}
 
 

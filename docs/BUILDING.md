@@ -2,7 +2,7 @@
 
 How a Glyph build is made, on CI and on your own machine, as the repository
 stands today. `main` builds Linux x64 and Windows x64. For now the result
-is Firefox 161.0.1 with Mozilla's unofficial branding and Glyph's settings;
+is Firefox 162.0 with Mozilla's unofficial branding and Glyph's settings;
 Glyph's own branding and patches come in milestone M1 (`docs/PLAN.md`).
 
 ## What a build does

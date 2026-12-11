@@ -1,13 +1,13 @@
 Glyph: connect to the push server only once a site has a push subscription.
 
 Firefox opens its WebSocket to the push server (dom.push.serverURL,
-wss://push.services.mozilla.com/, modules/libpref/init/all.js:3185) at every
+wss://push.services.mozilla.com/, modules/libpref/init/all.js:3189) at every
 startup: BrowserGlue's late idle task starts the push service
-(browser/components/BrowserGlue.sys.mjs:957-970), which connects as soon as
+(browser/components/BrowserGlue.sys.mjs:978-991), which connects as soon as
 it is running and online (dom/push/PushService.sys.mjs:236-275), with or
 without a subscription, partly to receive Remote Settings' broadcasts
 (services/settings/remote-settings.sys.mjs:763-767). No preference defers it:
-dom.push.connection.enabled (all.js:3202) false turns push off, and with it
+dom.push.connection.enabled (all.js:3206) false turns push off, and with it
 every site's subscriptions (PushService.sys.mjs:1106-1111 refuses them).
 
 docs/DECISIONS.md ("Background connections", owner's answer of 2026-12-08):
@@ -36,7 +36,7 @@ in the broadcast listener file (dom/push/PushBroadcastService.sys.mjs:
 147-165) and sent with the first connection's hello. Remote Settings' poll at
 startup comes from that hello (services/settings/remote-settings.sys.mjs:
 775-790); until a connection exists, Remote Settings relies on its own timer
-(services.settings.poll_interval, 24 hours, all.js:1730; toolkit/components/
+(services.settings.poll_interval, 24 hours, all.js:1729; toolkit/components/
 timermanager/UpdateTimerManager.sys.mjs:393-406), so a blocklist or CRLite
 change reaches the browser at the next poll instead of within minutes.
 ---

@@ -1,6 +1,6 @@
 Make the right end of the toolbar gradient cyan instead of orange-red.
 
-With browser.nova.enabled (default true, browser/app/profile/firefox.js:2290)
+With browser.nova.enabled (true and locked, browser/app/profile/firefox.js:2304)
 the toolbox (tab strip, navigation bar, bookmarks toolbar) is painted with
 --toolbox-background-gradient (browser/themes/shared/browser-shared.css:132-133):
 a 96deg linear gradient from --toolbox-background-gradient-leading at 50%

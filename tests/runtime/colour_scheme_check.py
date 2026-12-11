@@ -13,7 +13,7 @@ a local HTTP server twice and reads, in the page:
   patches/fingerprinting/rfp-keep-color-scheme.patch keeps;
 - outerHeight against innerHeight. resistFingerprinting reports the outer
   size as the inner size (RFPTarget::WindowOuterSize,
-  dom/base/nsGlobalWindowOuter.cpp:3543-3551), and a browser window with
+  dom/base/nsGlobalWindowOuter.cpp:3541-3549), and a browser window with
   toolbars is otherwise taller than its page, so equal heights show
   resistFingerprinting is in effect on the page.
 
@@ -46,8 +46,8 @@ def _load_run():
     return module
 
 
-# Pref names: modules/libpref/init/StaticPrefList.yaml:11497-11504 (0 = dark),
-# :18654; the category has no default (written by
+# Pref names: modules/libpref/init/StaticPrefList.yaml:11540-11547 (0 = dark),
+# :18781; the category has no default (written by
 # browser/components/protections/ContentBlockingPrefs.sys.mjs).
 SET_DARK = """
 Services.prefs.setIntPref("layout.css.prefers-color-scheme.content-override", 0);

@@ -7,7 +7,7 @@ PATH is the browser executable of a build (glyph, or glyph.exe). The browser
 starts headless with a fresh profile and Glyph's own settings, driven over
 Marionette by tests/compat/run.py's Browser. In the browser window's chrome
 context it opens the About window as Menu > Help > About Glyph does
-(openAboutDialog(), browser/base/content/utilityOverlay.js:411-432), waits
+(openAboutDialog(), browser/base/content/utilityOverlay.js:407-428), waits
 for its strings, and reads it. Text counts only where it is shown: a text
 node whose element passes checkVisibility().
 

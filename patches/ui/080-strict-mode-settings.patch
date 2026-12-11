@@ -2,12 +2,12 @@ Add Glyph's Strict mode card to Settings > Privacy & Security.
 
 The card follows Enhanced Tracking Protection's status card (etpStatus, in
 the privacy pane's group list, browser/components/preferences/preferences.js:
-447-457) and drives GlyphStrict (patches/ui/040-strict-mode-module.patch):
+445-455) and drives GlyphStrict (patches/ui/040-strict-mode-module.patch):
 
 - a switch whose state is GlyphStrict.enabled, from
   browser.contentblocking.category and privacy.resistFingerprinting (both
   already registered by browser/components/preferences/config/privacy.mjs:
-  347, :379) and glyph.strict.saved, and which calls GlyphStrict.enable() or
+  314, :346) and glyph.strict.saved, and which calls GlyphStrict.enable() or
   disable();
 - a one-line cost in the switch's description;
 - a "Letterbox pages" checkbox under the switch for glyph.strict.letterboxing,
@@ -15,11 +15,11 @@ the privacy pane's group list, browser/components/preferences/preferences.js:
   control is disabled while its switch is off
   (toolkit/content/widgets/lit-utils.mjs:377-391);
 - Firefox's reload-tabs hint (reloadTabsHint, PrivacySettingHelpers.
-  maybeNotifyUserToReload, privacy.mjs:175-191), shown after the switch is
+  maybeNotifyUserToReload, privacy.mjs:156-158), shown after the switch is
   used;
 - under a policy that locks the tracking protection level
   (PrivacySettingHelpers.shouldDisableETPCategoryControls,
-  privacy.mjs:302-309, as Firefox's own level radio uses at :3876) or when
+  privacy.mjs:269-276, as Firefox's own level radio uses at :3777) or when
   GlyphStrict is not available (a Strict pref locked): the switch cannot
   turn Strict on, its description says why (so it is read with the switch),
   and a message with a "View policies" button (about:policies, through
@@ -35,10 +35,10 @@ browser/**/*.ftl rule (browser/locales/jar.mn:16) and linked from
 preferences.xhtml next to preferences.ftl (:48).
 ---
 diff --git a/browser/components/preferences/config/privacy.mjs b/browser/components/preferences/config/privacy.mjs
-index bdcbd11..aa5429f 100644
+index 3cbbc8b..0919ec5 100644
 --- a/browser/components/preferences/config/privacy.mjs
 +++ b/browser/components/preferences/config/privacy.mjs
-@@ -25,6 +25,8 @@ const lazy = XPCOMUtils.declareLazy({
+@@ -36,6 +36,8 @@ const lazy = XPCOMUtils.declareLazy({
    ExtensionSettingsStore:
      "resource://gre/modules/ExtensionSettingsStore.sys.mjs",
    FirefoxRelay: "resource://gre/modules/FirefoxRelay.sys.mjs",
@@ -47,7 +47,7 @@ index bdcbd11..aa5429f 100644
    Management: "resource://gre/modules/Extension.sys.mjs",
    PrivacyMetricsService:
      "moz-src:///browser/components/protections/PrivacyMetricsService.sys.mjs",
-@@ -346,6 +348,10 @@ Preferences.addAll([
+@@ -313,6 +315,10 @@ Preferences.addAll([
    // Resist Fingerprinting
    { id: "privacy.resistFingerprinting", type: "bool" },
    { id: "privacy.resistFingerprinting.pbmode", type: "bool" },
@@ -58,7 +58,7 @@ index bdcbd11..aa5429f 100644
  
    // Social tracking
    { id: "privacy.trackingprotection.socialtracking.enabled", type: "bool" },
-@@ -1233,6 +1239,53 @@ SettingGroupManager.registerGroups({
+@@ -1002,6 +1008,53 @@ SettingGroupManager.registerGroups({
        },
      ],
    },
@@ -110,9 +110,9 @@ index bdcbd11..aa5429f 100644
 +    ],
 +  },
    etpBanner: {
-     inProgress: true,
      card: "never",
-@@ -4016,6 +4069,111 @@ Preferences.addSetting({
+     items: [
+@@ -3920,6 +3973,111 @@ Preferences.addSetting({
    },
  });
  
@@ -225,22 +225,22 @@ index bdcbd11..aa5429f 100644
    id: "etpLevelWarning",
    deps: ["contentBlockingCategory"],
 diff --git a/browser/components/preferences/preferences.js b/browser/components/preferences/preferences.js
-index df1663c..bb5451e 100644
+index 3d1fb3e..1ffda6f 100644
 --- a/browser/components/preferences/preferences.js
 +++ b/browser/components/preferences/preferences.js
-@@ -448,6 +448,7 @@ const CONFIG_PANES = Object.freeze({
+@@ -446,6 +446,7 @@ const CONFIG_PANES = Object.freeze({
        "securityPrivacyStatus",
        "securityPrivacyWarnings",
        "etpStatus",
 +      "glyphStrict",
        "ipprotection",
-       "cookiesAndSiteData2",
-       "history2",
+       "cookiesAndSiteData",
+       "history",
 diff --git a/browser/components/preferences/preferences.xhtml b/browser/components/preferences/preferences.xhtml
-index a91a2b0..ef471f3 100644
+index 981ba10..0272fbd 100644
 --- a/browser/components/preferences/preferences.xhtml
 +++ b/browser/components/preferences/preferences.xhtml
-@@ -46,6 +46,7 @@
+@@ -36,6 +36,7 @@
    <link rel="localization" href="browser/preferences/fonts.ftl"/>
    <link rel="localization" href="browser/preferences/moreFromMozilla.ftl"/>
    <link rel="localization" href="browser/preferences/preferences.ftl"/>

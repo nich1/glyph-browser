@@ -1,7 +1,7 @@
 Make the Windows installer and uninstaller use the registry keys and folders
 Glyph's browser uses, and never Firefox's.
 
-Line numbers are Firefox 161.0.1 with Glyph's other patches applied. ${AppName}
+Line numbers are Firefox 162.0 with Glyph's other patches applied. ${AppName}
 is Glyph (patches/branding/040-installer-names-glyph.patch); the vendor is
 Glyph (patches/branding/010-app-vendor-glyph.patch). No C++ or JavaScript
 changes: each key pair is made to agree on the installer's side.

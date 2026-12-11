@@ -32,7 +32,7 @@ Every connection the browser tries is recorded two ways:
 
 The pages the startup run opens come from a server on localhost, which
 Firefox never sends through a proxy (network.proxy.allow_hijacking_localhost,
-false, modules/libpref/init/StaticPrefList.yaml:15552).
+false, modules/libpref/init/StaticPrefList.yaml:15636).
 
 It also reads Glyph's new tab prefs in the chrome context, which widgets the
 new tab's widget panel offers (from Activity Stream's own state, judged by its
@@ -78,11 +78,11 @@ widgets.enabled) and blank Merino's address and the region lookup
 with them the check could not fail. In the new tab run, browser.search.region
 (--region; toolkit/modules/Region.sys.mjs:90, :172), because the weather
 widget is only offered in regions on Firefox's list
-(browser/app/profile/firefox.js:2027); the startup run sets none. Then the
-proxy prefs (modules/libpref/init/all.js:1414-1422,
-StaticPrefList.yaml:16274) and network.proxy.failover_direct false, so a
+(browser/app/profile/firefox.js:2045); the startup run sets none. Then the
+proxy prefs (modules/libpref/init/all.js:1413-1421,
+StaticPrefList.yaml:16354) and network.proxy.failover_direct false, so a
 request the proxy refuses is not retried without it
-(netwerk/protocol/http/nsHttpChannel.cpp:4009-4019).
+(netwerk/protocol/http/nsHttpChannel.cpp:4004-4014).
 
 A Glyph build of 161.0.1 with the settings of main before the new tab prefs
 (built 2026-12-06) fails: it asks Merino for the weather, draws the weather
@@ -117,7 +117,7 @@ ROOT = HERE.parent.parent
 FEED_HOSTS = {
     # Merino: weather, hourly forecast, IP geolocation, location search,
     # picture of the day, framed widgets, stories
-    # (browser/app/profile/firefox.js:752-768; widgets.framed.endpoint.*,
+    # (browser/app/profile/firefox.js:766-782; widgets.framed.endpoint.*,
     # widgets.pictureOfTheDay.endpoint in ActivityStream.sys.mjs).
     "merino.services.mozilla.com",
     "merino.services.allizom.org",
@@ -152,7 +152,7 @@ ALLOWED_HOSTS = {
     "addons.mozilla.org",
     "addons.cdn.mozilla.net",
     # Keep: the captive portal check (captivedetect.canonicalURL and
-    # network.connectivity-service.IPv4/IPv6.url, all.js:3241-3263).
+    # network.connectivity-service.IPv4/IPv6.url, all.js:3245-3267).
     "firefox-portal-detection.com",
     # Keep: update checks to Glyph's feed (patches/updater/010-update-url.patch).
     "nich1.github.io",
@@ -189,25 +189,25 @@ UBLOCK_HOSTS = {
 # AFTER_STEPS fails the check.
 STARTUP_HOSTS = {
     "push.services.mozilla.com":
-        "push server (dom.push.serverURL, modules/libpref/init/all.js:3185); "
+        "push server (dom.push.serverURL, modules/libpref/init/all.js:3189); "
         "only once a site has a push subscription "
         "(patches/privacy/push-connect-on-subscription.patch)",
     "aus5.mozilla.org":
         "plugin update service, for OpenH264 and Widevine (media.gmp-manager.url, "
-        "all.js:3460); only once a plugin is wanted "
+        "all.js:3464); only once a plugin is wanted "
         "(patches/privacy/gmp-download-when-needed.patch)",
     "ciscobinary.openh264.org":
         "OpenH264 download; only when a site first needs it "
         "(media.gmp-gmpopenh264.autoupdate, glyph.cfg)",
     "update.googleapis.com":
         "Widevine update service (media.gmp-manager.chromium-update-url, "
-        "browser/app/profile/firefox.js:2630); only after DRM is turned on",
+        "browser/app/profile/firefox.js:2671); only after DRM is turned on",
     "redirector.gvt1.com": "Widevine download; only after DRM is turned on",
     "edgedl.me.gvt1.com":
         "Widevine download (toolkit/content/gmp-sources/widevinecdm.json); "
         "only after DRM is turned on",
     "location.services.mozilla.com":
-        "region lookup (browser.region.network.url, all.js:3087); off",
+        "region lookup (browser.region.network.url, all.js:3091); off",
 }
 # Widevine's download also has mirrors on www.google.com, a host this check
 # does not otherwise judge, so it is matched by address.
@@ -239,7 +239,7 @@ NEWTAB_PREFS = [
 # from Merino's widget list (`framed: true` in
 # browser/extensions/newtab/common/WidgetsRegistry.mjs), or, for recent
 # searches, its trending tab (content-src/components/Widgets/RecentSearches/
-# RecentSearches.jsx:24-27). The owner decided on 2026-12-08 that these are
+# RecentSearches.jsx:28-31). The owner decided on 2026-12-08 that these are
 # hidden: neither drawn nor offered in the widget panel. Lists, focus timer,
 # clocks and privacy keep their data in the profile.
 NETWORK_WIDGETS = ["weather", "pictureOfTheDay", "crossword", "stocks", "recentSearches",
@@ -379,7 +379,7 @@ def matches(host, hosts):
 
 AFTER_PAGES = {
     # A WebRTC connection: createOffer asks the browser for permission
-    # (dom/media/PeerConnection.sys.mjs:916-941), which is where Glyph starts
+    # (dom/media/PeerConnection.sys.mjs:926-951), which is where Glyph starts
     # the OpenH264 download (WebRTCParent.sys.mjs, rtcpeer:Request).
     "rtc.html": """<!doctype html><title>rtc</title><script>
 const pc = new RTCPeerConnection();

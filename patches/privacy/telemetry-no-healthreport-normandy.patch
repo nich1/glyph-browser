@@ -3,7 +3,7 @@ MOZ_SERVICES_HEALTHREPORT and MOZ_NORMANDY are project flags that only
 imply_option can set (build/moz.configure/util.configure:539), so a mozconfig
 cannot turn them off; this patch does. With them off, and telemetry reporting
 off (build/mozconfig), MOZ_DATA_REPORTING is off too unless the crash reporter
-is built (toolkit/moz.configure:3517-3530).
+is built (toolkit/moz.configure:3519-3532).
 
 From LibreWolf 161.0.1-1 (https://codeberg.org/librewolf/source, commit 20ab89daf0db65407314a4da4f3d02b92f983864),
 patches/disable-data-reporting-at-compile-time.patch (browser/moz.configure

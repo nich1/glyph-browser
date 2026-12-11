@@ -100,7 +100,7 @@ if (doc.getElementById("glyphStrictEnabled")) {
 return doc.getElementById("etpStatusItem") ? "no-card" : "loading";
 """
 
-# Helpers shared by the check scripts. Pref names are Firefox 161.0.1's, cited
+# Helpers shared by the check scripts. Pref names are Firefox 162.0's, cited
 # in patches/ui/040-strict-mode-module.patch and 080-strict-mode-settings.patch,
 # except glyph.strict.*, Glyph's own.
 HEAD = """
@@ -439,7 +439,7 @@ await until(() => !P.prefHasUserValue(EX));
 check("Strict on: a hand change to Firefox's pref is put back", !P.prefHasUserValue(EX), str(EX));
 
 // Locks. Glyph's pref has no default, and a lock needs one: a locked pref
-// reads its default (modules/libpref/Preferences.cpp:1290).
+// reads its default (modules/libpref/Preferences.cpp:1291).
 async function lockedChecks(label, site) {
   await until(() => removeButton(site)?.buttonEl);
   const btn = removeButton(site);
@@ -493,15 +493,15 @@ return results;
 """
 
 # Where Firefox reads policies.json (XREAppDist,
-# toolkit/components/enterprisepolicies/EnterprisePoliciesParent.sys.mjs:797).
+# toolkit/components/enterprisepolicies/EnterprisePoliciesParent.sys.mjs:791).
 POLICY_DIR = """
 return Services.dirsvc.get("XREAppDist", Ci.nsIFile).path;
 """
 
 # With policies.json now locking tracking protection (EnableTrackingProtection
-# with Locked, browser/components/enterprisepolicies/Policies.sys.mjs:1651-1680),
+# with Locked, browser/components/enterprisepolicies/Policies.sys.mjs:1652-1681),
 # Firefox's own test hook re-reads it (EnterprisePolicies:Restart,
-# EnterprisePoliciesParent.sys.mjs:371-401, :427-428). Strict is turned on
+# EnterprisePoliciesParent.sys.mjs:365-395, :421-422). Strict is turned on
 # first: under the policy, the switch can still turn it off, then not on.
 POLICY_CHECKS = HEAD + """
 toggle.click();

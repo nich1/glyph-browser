@@ -36,7 +36,7 @@ INPUT = "messaging-system-action.glyph.firstrun."
 
 # The profile's prefs at start: one answer left in each input pref, and no
 # DoH confirmation query, so that changing the provider below sends nothing
-# to it (netwerk/dns/TRRService.cpp:851-853 in Firefox 161.0.1).
+# to it (netwerk/dns/TRRService.cpp:851-853 in Firefox 162.0).
 START_PREFS = {
     INPUT + "use": "work",
     INPUT + "dnsMode": "network",
@@ -133,7 +133,7 @@ P.setStringPref(USE, "personal");
 P.setIntPref(TRR_MODE, 5);
 P.setStringPref(MODE, "always");
 // libpref keeps no user value equal to the default (modules/libpref/
-// Preferences.cpp:936-946), so while glyph.cfg's default mode is 2 the user
+// Preferences.cpp:937-947), so while glyph.cfg's default mode is 2 the user
 // value is absent; with any other default it must be there.
 const defaultMode = P.getDefaultBranch("").getIntPref(TRR_MODE, 0);
 check("dnsMode always: network.trr.mode 2, a user value unless 2 is the default",

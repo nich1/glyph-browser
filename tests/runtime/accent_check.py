@@ -12,9 +12,9 @@ the browser window (chrome context):
   ([theme-in-app], toolkit/modules/LightweightThemeConsumer.sys.mjs:416);
 - --tab-border-color-selected-trailing, the right end of the accent
   (browser/themes/shared/tabbrowser/tab.tokens.css:117), is cyan-30;
-- the selected tab's border (tabs.css:1089), the Firefox View button's
-  border when open (tabs.css:3240) and the app menu's accent separator
-  (customizableui/panelUI-shared.css:1812) are drawn with it. Glyph's tab
+- the selected tab's border (tabs.css:1099), the Firefox View button's
+  border when open (tabs.css:3277) and the app menu's accent separator
+  (customizableui/panelUI-shared.css:1823) are drawn with it. Glyph's tab
   strip has no Firefox View button by default, and the app menu builds its
   separators when it first opens, so elements matching those rules stand
   in for them;
@@ -87,7 +87,7 @@ out.tabBorder = bg ? getComputedStyle(bg).backgroundImage : null;
 
 // Glyph's default tab strip has no Firefox View button; when it is not
 // placed, a button with its id in the tab strip stands in for it, so its
-// rule (tabs.css:3227-3243) is read either way.
+// rule (tabs.css:3264-3280) is read either way.
 let fxview = document.getElementById("firefox-view-button");
 out.fxviewPlaced = !!fxview;
 if (!fxview) {

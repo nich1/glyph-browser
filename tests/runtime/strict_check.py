@@ -68,9 +68,9 @@ try {
 }
 """
 
-# Shared head of the check scripts. Every pref name is Firefox 161.0.1's,
+# Shared head of the check scripts. Every pref name is Firefox 162.0's,
 # cited in patches/ui/040-strict-mode-module.patch, except glyph.strict.*,
-# Glyph's own. network.cookie.cookieBehavior (firefox.js:2701, default 5) is
+# Glyph's own. network.cookie.cookieBehavior (firefox.js:2742, default 5) is
 # one of the prefs Firefox's strict list governs
 # (ContentBlockingPrefs.sys.mjs:280); 4 is a Custom value.
 HEAD = """
@@ -240,7 +240,7 @@ P.clearUserPref(LB);
 // rest of this run.
 // A locked pref (an administrator's policy): Strict refuses rather than
 // turning on half (issue #60). The category has no default value; a policy
-// that locks it gives it one (Policies.sys.mjs:1623-1627), and so does this
+// that locks it gives it one (Policies.sys.mjs:1624-1628), and so does this
 // test, since ContentBlockingPrefs cannot read a locked pref without one.
 D.setStringPref(CAT, "standard");
 check("available with nothing locked", GlyphStrict.available);
@@ -305,7 +305,7 @@ try {
 check("... and off once unlocked", !GlyphStrict.enabled && !P.prefHasUserValue(RFP));
 // The category locked to "standard" while Strict is on, as a policy
 // EnableTrackingProtection {Category: "standard", Locked: true} does
-// (Policies.sys.mjs:1620-1638): Strict turns off, and the user value
+// (Policies.sys.mjs:1621-1639): Strict turns off, and the user value
 // "strict" that Strict wrote behind the lock is put back too, so the user
 // is not back in ETP Strict once the policy goes.
 P.setStringPref(CAT, "standard");

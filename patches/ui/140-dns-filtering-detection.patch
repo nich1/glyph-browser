@@ -1,17 +1,17 @@
 Add GlyphDnsFiltering: encrypted DNS except on networks that filter DNS
 (docs/DECISIONS.md, Privacy, DNS; docs/first-run.md section 3.4 in Glyph's
-repository). Line numbers are Firefox 161.0.1's.
+repository). Line numbers are Firefox 162.0's.
 
 How Glyph's mode is decided. settings/glyph.cfg no longer sets
 network.trr.mode (Firefox's default 0, modules/libpref/init/
-StaticPrefList.yaml:16456-16459) and sets doh-rollout.mode to 2. While
+StaticPrefList.yaml:16536-16539) and sets doh-rollout.mode to 2. While
 network.trr.mode is 0 the resolver uses doh-rollout.mode
 (netwerk/dns/TRRServiceBase.cpp:129-145) and re-reads it when it changes
 (netwerk/dns/TRRService.cpp:185-187, :373-377). This module writes only the
 default branch of doh-rollout.mode: 0 (the network's DNS) while a filtering
 check trips, 2 (DNS over HTTPS first) otherwise. A user value of
 network.trr.mode (the first-run screen's "Always" 2 or "Use the network's
-DNS" 5, Settings' Custom 2 or 3 and Off 5, config/privacy.mjs:3635-3660)
+DNS" 5, Settings' Custom 2 or 3 and Off 5, config/privacy.mjs:3536-3561)
 wins, and the module stops checking while it is not 0.
 
 Why not Firefox's DoHController, and how it is kept out. Its init first
@@ -23,10 +23,10 @@ its first line (:218) before it reads a policy, runs a check or writes
 doh-rollout.mode or doh-rollout.uri (:253-284, :489). That holds whether or
 not an enterprise policy is active; with Glyph's policies.json active it
 would also stop at "policy_without_doh" (:222-249). Settings' "Default"
-clears only the user value of that pref (config/privacy.mjs:3666), so the
+clears only the user value of that pref (config/privacy.mjs:3567), so the
 default stays true; DoHController itself only ever sets it to true (:258,
-:669). The pref has no other reader in Firefox 161 (Settings declares it,
-config/privacy.mjs:3474-3477, without using it), and this module does not
+:669). The pref has no other reader in Firefox 162 (Settings declares it,
+config/privacy.mjs:3375-3378, without using it), and this module does not
 read it. DoHController only ever sets or clears user values of
 doh-rollout.mode (:471-506), so the default branch this module writes
 survives it.
@@ -75,12 +75,12 @@ without its rate-limit extension. A run is discarded, as DoHController does
 (:361-376), when the network changed or the link went down during it, a
 captive portal is locked, or a newer run started. Unlike DoHController, a
 link service whose status is not known (linkStatusKnown false,
-netwerk/base/nsINetworkLinkService.idl:46-48) counts as up.
+netwerk/base/nsINetworkLinkService.idl:47-49) counts as up.
 
 Startup order. Both modules are browser-before-ui-startup listeners, which
 BrowserUtils.callModulesFromCategory calls one after another in the order
 the category manager enumerates them (toolkit/modules/BrowserUtils.sys.mjs:
-35-41), sorted by entry name (xpcom/components/nsCategoryManager.cpp:
+39-45), sorted by entry name (xpcom/components/nsCategoryManager.cpp:
 199-214): GlyphDnsFiltering's URL sorts before GlyphFirstRun's. So init
 applies the stored result and starts observing network.trr.mode at once, but
 starts the startup check from a main-thread runnable, after GlyphFirstRun

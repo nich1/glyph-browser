@@ -6,7 +6,7 @@ toolkit/xre/nsAppRunner.cpp. The migrator registers itself under
 MOZ_APP_NAME + "-selectable-profile"
 (browser/components/migration/FirefoxSelectableProfileMigrator.sys.mjs:27-28),
 and MigrationUtils.startupMigration throws when no migrator has the key
-(browser/components/migration/MigrationUtils.sys.mjs:754-765). With the
+(browser/components/migration/MigrationUtils.sys.mjs:759-770). With the
 executable named glyph, the key must be "glyph-selectable-profile": this builds
 it from MOZ_APP_NAME, as the line below it does for ordinary profiles.
 ---

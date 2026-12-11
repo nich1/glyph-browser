@@ -15,7 +15,7 @@ Turning Strict off undoes only what Strict set (Glyph's decision of
   of each pref Firefox's strict category governs (CATEGORY_PREFS.strict,
   :279-304) and of the three resistFingerprinting prefs below, then writes
   category "strict" and privacy.resistFingerprinting = true
-  (modules/libpref/init/StaticPrefList.yaml:18654, default false), keeping
+  (modules/libpref/init/StaticPrefList.yaml:18781, default false), keeping
   for each changed pref the value before and the value Strict gave it;
 - disable(): gives each tracking protection pref that still has the value
   Strict gave it its earlier user value, the category included, so Custom
@@ -39,19 +39,19 @@ Turning Strict off undoes only what Strict set (Glyph's decision of
   :135, :295) if glyph.strict.letterboxing is true (off by default, Glyph's
   decision), and copies glyph.strict.exemptedDomains into
   privacy.resistFingerprinting.exemptedDomains after Firefox's default entry
-  (modules/libpref/init/all.js:792; read live by
+  (modules/libpref/init/all.js:791; read live by
   nsRFPService::GetExemptedDomainsLowercase,
-  toolkit/components/resistfingerprinting/nsRFPService.cpp:3181-3207);
+  toolkit/components/resistfingerprinting/nsRFPService.cpp:3207-3233);
 - available: false while the category or resistFingerprinting is locked, and
   enable() then does nothing and returns false. Libpref stores a user value
   on a locked pref without reading it or notifying observers
-  (modules/libpref/Preferences.cpp:928-958, :1290), so Strict would be half
+  (modules/libpref/Preferences.cpp:929-959, :1291), so Strict would be half
   on without a word. canTurnOff: false only while resistFingerprinting is
   locked. Putting values back also writes the user value kept behind a lock.
-  A locked pref reads its default (Preferences.cpp:1290-1295) and libpref
+  A locked pref reads its default (Preferences.cpp:1291-1296) and libpref
   has no call that reads the user value behind it, so readUser() unlocks the
   pref, reads it and locks it again (Lock and Unlock notify observers,
-  Preferences.cpp:6471-6499). These reads, and every write the module makes
+  Preferences.cpp:6509-6537). These reads, and every write the module makes
   to tracking protection prefs, run with ContentBlockingPrefs.
   switchingCategory and the module's own reconciling flag set, so neither
   reacts. A policy locking the category to "standard" while Strict is on
@@ -144,10 +144,10 @@ index 0000000..c6f44a8
 + * A pref's user value as {type, value}, or null when it has none.
 + *
 + * Libpref reads a locked pref's default value, whatever user value it keeps
-+ * behind the lock (modules/libpref/Preferences.cpp:1290), and nsIPrefBranch
++ * behind the lock (modules/libpref/Preferences.cpp:1291), and nsIPrefBranch
 + * has no call that reads that user value. For a locked pref the lock is
 + * lifted for the read and put back at once. Lifting and putting it back each
-+ * notify the pref's observers (Preferences.cpp:6471-6499), so the caller runs
++ * notify the pref's observers (Preferences.cpp:6509-6537), so the caller runs
 + * this inside quietly(), which keeps ContentBlockingPrefs and this module from
 + * acting on those notifications.
 + *
