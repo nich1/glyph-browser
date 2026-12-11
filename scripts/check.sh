@@ -528,6 +528,33 @@ check_canvas_noise() {
   run_selftest tests/runtime/canvas_noise_check.py
 }
 
+# Every runtime check in tests/runtime loads: its module-level code (the
+# chrome scripts it builds, often f-strings) runs without error. They run
+# only against a build on CI, an hour after a push; an f-string that names a
+# JavaScript object in single braces failed there (#120).
+check_runtime_load() {
+  local name="tests/runtime/*.py load without error"
+  if [[ -z "$python" ]]; then skip "$name: no python"; return; fi
+  local out
+  if out="$("$python" - <<'PY' 2>&1
+import importlib.util, pathlib, sys, traceback
+bad = []
+files = sorted(pathlib.Path("tests/runtime").glob("*.py"))
+if not files:
+    sys.exit("no tests/runtime/*.py found")
+for f in files:
+    spec = importlib.util.spec_from_file_location("glyph_runtime_" + f.stem, f)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        bad.append(f"{f}: " + traceback.format_exc(limit=1).strip().splitlines()[-1])
+if bad:
+    sys.exit("\n".join(bad))
+PY
+  )"; then pass "$name"; else fail "$name" "$out"; fi
+}
+
 # scripts/ci/net_guard.py, which the network runtime checks run under on
 # Linux CI, still parses DNS queries, answers REFUSED, reads iptables'
 # counters and the kernel log, and fails on each kind of leak (issue #115).
@@ -896,6 +923,7 @@ check_check_package
 check_fetch_extensions
 check_bench
 check_canvas_noise
+check_runtime_load
 check_net_guard
 check_patch_issues
 check_feed
