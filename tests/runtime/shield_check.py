@@ -536,8 +536,10 @@ await hiddenWhile("while glyph.shield.stricterSites is locked",
   () => P.unlockPref(SITES));
 await hiddenWhile("while Firefox's pref is not a JSON array",
   () => P.setStringPref(OVR, "not json"), () => P.clearUserPref(OVR));
-// Firefox reads the baseline pref first and imports nothing after an invalid
-// value (FingerprintingWebCompatService.sys.mjs:177-200).
+// Firefox reads the baseline pref first; in 162 it skips a pref that is not
+// a JSON array and still imports the other
+// (FingerprintingWebCompatService.sys.mjs:181-200). The module hides the
+// switch anyway, as it did when Firefox 161 imported nothing after it.
 const BASELINE = "privacy.baselineFingerprintingProtection.granularOverrides";
 await hiddenWhile("while the baseline overrides pref is not a JSON array",
   () => P.setStringPref(BASELINE, "not json"), () => P.clearUserPref(BASELINE));

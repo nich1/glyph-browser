@@ -32,7 +32,7 @@ the privacy pane's group list, browser/components/preferences/preferences.js:
 
 Strings are in a new Fluent file, browser/glyph/strict.ftl, packaged by the
 browser/**/*.ftl rule (browser/locales/jar.mn:16) and linked from
-preferences.xhtml next to preferences.ftl (:48).
+preferences.xhtml next to preferences.ftl (:38).
 ---
 diff --git a/browser/components/preferences/config/privacy.mjs b/browser/components/preferences/config/privacy.mjs
 index 3cbbc8b..0919ec5 100644

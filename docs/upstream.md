@@ -52,3 +52,9 @@ It writes a Markdown report (`--report FILE`, default in the work directory) and
 ## Bumping is still manual
 
 To move to the new release, open a PR that bumps `version`, fixes the patches the trial report and the patch issues name, and re-runs the patch pipeline (fetch, apply the patches, build). Read the security advisories first: a security release takes the fast lane. Automating the bump is part of M5 in `docs/PLAN.md`.
+
+A patch that applies is not proof that it still works. Before opening the PR:
+
+- Diff, between the two releases, every Firefox file a patch's header cites, and re-read each changed passage the patch relies on: a module path, a group id, a pref default, an observer, an order.
+- Re-read every validator, schema or parser that checks data Glyph writes (for example the fingerprinting overrides schema in `FingerprintingWebCompatService.sys.mjs`), and test Glyph's own values against the new one. A validator that starts working drops entries silently.
+- Move every `path:line` citation to the new release's lines, in patches, settings, docs and tests, and change the version a sentence names along with its numbers.

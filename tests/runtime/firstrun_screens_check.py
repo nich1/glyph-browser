@@ -553,8 +553,8 @@ def run_checks(c, built_in, out):
                 s["subtitle"])
         c.check("screen 1: the note comes before the options in reading order", s["noteBeforeGroup"])
         # The bundle focuses the screen's main element, named by the heading
-        # and the note (aboutwelcome.bundle.js:1683-1697 and :2239-2246, in
-        # Firefox 161.0.1).
+        # and the note (aboutwelcome.bundle.js:1683-1697 and :2256-2263, in
+        # Firefox 162.0).
         c.check("screen 1: focus starts on the screen, named by its heading",
                 s["active"] == "MAIN" and s["mainLabelledBy"].startswith("mainContentHeader"),
                 f"{s['active']} {s['mainLabelledBy']!r}")
