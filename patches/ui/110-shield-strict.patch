@@ -1,0 +1,394 @@
+Show Strict mode in the shield, with the "Resist fingerprinting on this
+site" switch (docs/shield.md, section 9, PR 4; docs/strict-switch.md,
+section 4).
+
+While GlyphStrict.enabled (patches/ui/040-strict-mode-module.patch), the
+shield section of patches/ui/090-shield-section.patch shows:
+
+- "Strict mode is on", with a Settings button that closes the panel and
+  calls openPreferences("privacy-glyphStrict"), as browser.js:1163 does for
+  "privacy-sitedata": it switches to an open Settings tab or opens one in
+  front, at about:preferences#privacy-glyphStrict
+  (browser/base/content/utilityOverlay.js:438-520, switchToTabHavingURI at
+  :495-497). gotoPref splits the hash at its first "-" into the pane and a
+  subcategory (browser/components/preferences/preferences.js:770-779);
+  resolveLegacyCategory, applied because browser.settings-redesign.enabled
+  is locked true (browser/app/profile/firefox.js:3912), has no mapping for
+  "privacy-glyphStrict" or "privacy" and returns them unchanged
+  (browser/components/preferences/config/LegacyPaneMappings.mjs:119-130);
+  spotlight then scrolls to the element whose data-subcategory names it
+  (preferences.js:1054-1080). The Strict card of patch 080 gets that
+  attribute from its group's subcategory
+  (browser/components/preferences/widgets/setting-group/
+  setting-group.mjs:155-157).
+- The "Resist fingerprinting on this site" switch, a moz-toggle, on while
+  the site is not excepted. Turning it off adds the page's base domain as
+  "site" and "*.site" to glyph.strict.exemptedDomains, the list the Settings
+  card of patch 085 shows; turning it on removes both entries and keeps the
+  others. GlyphStrict observes the list and, while Strict is on, copies it
+  into privacy.resistFingerprinting.exemptedDomains after Firefox's default
+  entry (modules/libpref/init/all.js:792), which Firefox re-reads when it
+  changes (nsRFPService::GetExemptedDomainsLowercase,
+  toolkit/components/resistfingerprinting/nsRFPService.cpp:3181-3207). An
+  entry starting with "*." matches only subdomains
+  (nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13479-13554),
+  hence two entries. Switching closes the panel and reloads the tab, as
+  Firefox's own switch does (browser-trustPanel.js:1339-1350). Its
+  accessible name names the host, as Firefox's switch's does
+  (browser/locales/en-US/browser/browser.ftl:1710-1715).
+- Under Firefox's tracking protection switch, a line saying what that switch
+  does under Strict in place of Firefox's own (browser.ftl:1717-1718, picked
+  by #updateMainView from the switch's state, browser-trustPanel.js:777-838,
+  #trackingProtectionEnabled at :1233-1238). With the switch on: it blocks
+  trackers, and turning it off leaves resistFingerprinting on. With it off
+  (the site on Firefox's allow list): trackers are not blocked, and
+  resistFingerprinting stays on. With resistFingerprinting on, the allow
+  list is not used to exempt a page
+  (nsContentUtils::ETPSaysShouldNotResistFingerprinting,
+  nsContentUtils.cpp:2775-2790).
+
+The switch is hidden where it would change nothing:
+
+- in private windows, by the glyph-shield-per-site class of patch 090; its
+  handler also writes nothing from a private window, because the list is a
+  pref saved to disk that applies to every window;
+- on pages that are not http or https: IsURIInList matches only those
+  schemes (nsContentUtils.cpp:13494-13498);
+- on pages without a base domain (an IP address), for which
+  Services.eTLD throws; GlyphStrict.canSetExempted accepts only a base
+  domain as Services.eTLD gives it;
+- while glyph.strict.exemptedDomains or
+  privacy.resistFingerprinting.exemptedDomains is locked: a locked pref
+  reads its locked value (modules/libpref/Preferences.cpp:1290), so a
+  change would not take effect. The Settings card disables its list in the
+  same cases.
+
+GlyphStrict gains canSetExempted, isExempted and setExempted. A site counts
+as excepted when the list holds "site" or "*.site", as the Settings card
+groups them into one row. Other entries that match some of the site's pages,
+such as "www.site" added by hand, are not counted, so the switch shows on
+there although Firefox exempts those pages.
+
+The address bar icon is not changed here: its state for these exceptions is
+left open (docs/shield.md, section 3.2).
+---
+diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/browser-trustPanel.js
+index a5b3615..d05805e 100644
+--- a/browser/base/content/browser-trustPanel.js
++++ b/browser/base/content/browser-trustPanel.js
+@@ -146,6 +146,8 @@ const GLYPH_UBLOCK_ID = "uBlock0@raymondhill.net";
+ ChromeUtils.defineESModuleGetters(this, {
+   GlyphShield:
+     "moz-src:///browser/components/protections/GlyphShield.sys.mjs",
++  GlyphStrict:
++    "moz-src:///browser/components/protections/GlyphStrict.sys.mjs",
+ });
+ 
+ // Indexed by the HTTPS-Only menulist values, see #getHttpsOnlyPermission.
+@@ -405,6 +407,12 @@ class TrustPanel {
+       document
+         .getElementById("glyph-shield-stricter")
+         .addEventListener("toggle", () => this.#toggleGlyphStricter());
++      document
++        .getElementById("glyph-shield-strict-settings")
++        .addEventListener("command", () => this.#openGlyphStrictSettings());
++      document
++        .getElementById("glyph-shield-rfp")
++        .addEventListener("toggle", () => this.#toggleGlyphRfp());
+       document
+         .getElementById("identity-popup-remove-cert-exception")
+         .addEventListener("click", () => this.#removeCertException());
+@@ -905,7 +913,9 @@ class TrustPanel {
+   }
+ 
+   /**
+-   * Glyph's shield section: the "Stricter fingerprinting protection" switch
++   * Glyph's shield section: while Strict mode is on, a line saying so with a
++   * link to its Settings card, and the "Resist fingerprinting on this site"
++   * switch where it can apply; the "Stricter fingerprinting protection" switch
+    * where it can apply, a row that opens uBlock Origin's own popup, shown
+    * while uBlock Origin is running and allowed in this window, and in private
+    * windows a note that per-site fingerprinting settings are not saved from
+@@ -923,6 +933,27 @@ class TrustPanel {
+     document.l10n.setAttributes(stricter, "glyph-shield-stricter-toggle", {
+       host: this.#displayHost,
+     });
++    const strictOn = GlyphStrict.enabled;
++    const rfpOffered = this.#glyphRfpOffered(site);
++    const rfp = document.getElementById("glyph-shield-rfp");
++    rfp.pressed = !GlyphStrict.isExempted(site);
++    document.l10n.setAttributes(rfp, "glyph-shield-rfp-toggle", {
++      host: this.#displayHost,
++    });
++    document.getElementById("glyph-shield-strict-box").hidden = !strictOn;
++    if (strictOn) {
++      // Under Strict, Firefox's switch no longer does what its own line says
++      // (turning it off leaves resistFingerprinting on,
++      // nsContentUtils::ETPSaysShouldNotResistFingerprinting), so its line
++      // says what it does (docs/DECISIONS.md, Shield), in the state the
++      // switch is in: on, or off with the site on Firefox's allow list.
++      document.l10n.setAttributes(
++        document.getElementById("trustpanel-etp-description"),
++        this.#trackingProtectionEnabled
++          ? "glyph-shield-etp-strict-description"
++          : "glyph-shield-etp-strict-description-off"
++      );
++    }
+     const row = document.getElementById("glyph-shield-ublock");
+     document.l10n.setAttributes(row, "glyph-shield-ublock", {
+       host: this.#displayHost,
+@@ -937,10 +968,13 @@ class TrustPanel {
+     if (!stricterOffered) {
+       document.getElementById("glyph-shield-stricter-box").hidden = true;
+     }
++    if (!rfpOffered) {
++      document.getElementById("glyph-shield-rfp-box").hidden = true;
++    }
+     document.getElementById("glyph-shield-private-note").hidden = !isPrivate;
+     section.hidden =
+       !ContentBlockingAllowList.canHandle(window.gBrowser.selectedBrowser) ||
+-      (!hasUBlock && !isPrivate && !stricterOffered);
++      (!hasUBlock && !isPrivate && !stricterOffered && !strictOn);
+   }
+ 
+   /**
+@@ -993,6 +1027,57 @@ class TrustPanel {
+     window.BrowserCommands.reload();
+   }
+ 
++  /**
++   * Whether the "Resist fingerprinting on this site" switch can change
++   * anything: Strict mode is on, the page is http or https (Firefox matches
++   * exempted domains only for those schemes, nsContentUtils::IsURIInList),
++   * and Glyph can write an exception for its base domain
++   * (GlyphStrict.canSetExempted: a base domain, and neither exception pref
++   * locked).
++   */
++  #glyphRfpOffered(site) {
++    return (
++      GlyphStrict.enabled &&
++      this.#isWebPage() &&
++      GlyphStrict.canSetExempted(site)
++    );
++  }
++
++  /**
++   * Turning the switch off adds the site to Strict mode's exceptions
++   * (glyph.strict.exemptedDomains, the list the Settings card shows), on
++   * removes it; then the panel closes and the tab reloads, as Firefox's own
++   * switch does. Never from a private window: the list is a pref saved to
++   * disk that applies to every window (docs/DECISIONS.md, Shield).
++   */
++  #toggleGlyphRfp() {
++    if (PrivateBrowsingUtils.isWindowPrivate(window)) {
++      return;
++    }
++    const rfp = document.getElementById("glyph-shield-rfp");
++    const site = this.#glyphSite;
++    if (
++      !this.#glyphRfpOffered(site) ||
++      !GlyphStrict.setExempted(site, !rfp.pressed)
++    ) {
++      rfp.pressed = !GlyphStrict.isExempted(site);
++      return;
++    }
++    this.#closingReason = CLOSING_REASONS.DISMISSED;
++    PanelMultiView.hidePopup(this.#popup);
++    window.BrowserCommands.reload();
++  }
++
++  /**
++   * Closes the trust panel and opens Settings at Strict mode's card, in the
++   * Settings tab if one is open, as Firefox opens Settings at a section
++   * elsewhere (openPreferences("privacy-sitedata"), browser.js).
++   */
++  #openGlyphStrictSettings() {
++    this.#hidePopup(CLOSING_REASONS.PRIVACY_SETTINGS_OPENED);
++    window.openPreferences("privacy-glyphStrict");
++  }
++
+   /**
+    * uBlock Origin's browser action in this window, or null when it is
+    * missing, disabled (a disabled extension has no WebExtensionPolicy) or
+diff --git a/browser/components/controlcenter/content/trustPanel.inc.xhtml b/browser/components/controlcenter/content/trustPanel.inc.xhtml
+index 0d95f8e..846632a 100644
+--- a/browser/components/controlcenter/content/trustPanel.inc.xhtml
++++ b/browser/components/controlcenter/content/trustPanel.inc.xhtml
+@@ -74,6 +74,17 @@
+              gTrustPanelHandler.#updateGlyphShield (browser-trustPanel.js). -->
+         <vbox id="glyph-shield-section" hidden="true">
+           <toolbarseparator></toolbarseparator>
++          <vbox id="glyph-shield-strict-box" hidden="true">
++            <hbox id="glyph-shield-strict-row" class="trustpanel-section" align="center">
++              <label id="glyph-shield-strict-on" class="trustpanel-header" flex="1" data-l10n-id="glyph-shield-strict-on"></label>
++              <toolbarbutton id="glyph-shield-strict-settings"
++                             class="subviewbutton subviewbutton-nav"
++                             data-l10n-id="glyph-shield-strict-settings"></toolbarbutton>
++            </hbox>
++          </vbox>
++          <vbox id="glyph-shield-rfp-box" class="glyph-shield-per-site trustpanel-section">
++            <html:moz-toggle id="glyph-shield-rfp" data-l10n-attrs="label, description"></html:moz-toggle>
++          </vbox>
+           <vbox id="glyph-shield-stricter-box" class="glyph-shield-per-site trustpanel-section">
+             <html:moz-toggle id="glyph-shield-stricter" data-l10n-attrs="label, description"></html:moz-toggle>
+           </vbox>
+diff --git a/browser/components/preferences/config/privacy.mjs b/browser/components/preferences/config/privacy.mjs
+index 69c42e9..bfd66a7 100644
+--- a/browser/components/preferences/config/privacy.mjs
++++ b/browser/components/preferences/config/privacy.mjs
+@@ -1246,6 +1246,8 @@ SettingGroupManager.registerGroups({
+   // turned on and off together by GlyphStrict.
+   glyphStrict: {
+     inProgress: true,
++    // The shield's Strict mode line links here: about:preferences#privacy-glyphStrict.
++    subcategory: "glyphStrict",
+     headingLevel: 2,
+     l10nId: "glyph-strict-header",
+     items: [
+diff --git a/browser/components/protections/GlyphStrict.sys.mjs b/browser/components/protections/GlyphStrict.sys.mjs
+index c6f44a8..c54106d 100644
+--- a/browser/components/protections/GlyphStrict.sys.mjs
++++ b/browser/components/protections/GlyphStrict.sys.mjs
+@@ -138,6 +138,20 @@ function writeUser(name, state) {
+   }
+ }
+ 
++/**
++ * Glyph's exception entries, from glyph.strict.exemptedDomains: trimmed, in
++ * lower case, empty ones dropped.
++ *
++ * @returns {string[]}
++ */
++function exceptionEntries() {
++  return Services.prefs
++    .getStringPref(PREF_GLYPH_EXEMPTED, "")
++    .split(",")
++    .map(entry => entry.trim().toLowerCase())
++    .filter(entry => entry);
++}
++
+ function sameUser(a, b) {
+   if (!a || !b) {
+     return !a && !b;
+@@ -210,6 +224,82 @@ export const GlyphStrict = {
+     return !Services.prefs.prefIsLocked(PREF_RFP);
+   },
+ 
++  /**
++   * Whether a site can be added to or removed from the exceptions: it is a
++   * base domain as Services.eTLD gives it (lower case ASCII; Services.eTLD
++   * throws for an IP address and for a host with no base domain), and
++   * neither glyph.strict.exemptedDomains nor Firefox's pref it is copied into
++   * is locked (a locked pref reads its locked value,
++   * modules/libpref/Preferences.cpp:1290, so a change would not take effect).
++   *
++   * @param {string|null} site
++   * @returns {boolean}
++   */
++  canSetExempted(site) {
++    if (
++      Services.prefs.prefIsLocked(PREF_GLYPH_EXEMPTED) ||
++      Services.prefs.prefIsLocked(PREF_EXEMPTED) ||
++      typeof site != "string" ||
++      !site ||
++      /[*,\s]/.test(site)
++    ) {
++      return false;
++    }
++    try {
++      return Services.eTLD.getBaseDomainFromHost(site) === site;
++    } catch (e) {
++      return false;
++    }
++  },
++
++  /**
++   * Whether a site is excepted: Glyph's list holds the site or "*.site", the
++   * two entries an exception is made of ("*." matches only subdomains,
++   * nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13479-13554).
++   * The Settings card shows the two as one row. Other entries that match
++   * the site's pages, such as "www.site" added by hand, are not counted:
++   * the shield's switch then shows on although those pages are excepted.
++   *
++   * @param {string|null} site A base domain.
++   * @returns {boolean}
++   */
++  isExempted(site) {
++    if (typeof site != "string" || !site) {
++      return false;
++    }
++    let entries = exceptionEntries();
++    return entries.includes(site) || entries.includes(`*.${site}`);
++  },
++
++  /**
++   * Adds the site to Glyph's exceptions ("site" and "*.site") or removes both
++   * entries, keeping the other entries in order. Writes only
++   * glyph.strict.exemptedDomains; while Strict is on, _reconcile copies it
++   * into Firefox's pref. Does nothing, and returns false, when
++   * canSetExempted(site) is false.
++   *
++   * @param {string} site A base domain.
++   * @param {boolean} exempted
++   * @returns {boolean} Whether the list was written.
++   */
++  setExempted(site, exempted) {
++    if (!this.canSetExempted(site)) {
++      return false;
++    }
++    let entries = exceptionEntries().filter(
++      entry => entry != site && entry != `*.${site}`
++    );
++    if (exempted) {
++      entries.push(site, `*.${site}`);
++    }
++    if (entries.length) {
++      Services.prefs.setStringPref(PREF_GLYPH_EXEMPTED, entries.join(","));
++    } else {
++      Services.prefs.clearUserPref(PREF_GLYPH_EXEMPTED);
++    }
++    return true;
++  },
++
+   /**
+    * Starts watching the prefs and reconciles them. Called once at
+    * browser-first-window-ready (BrowserComponents.manifest), after
+@@ -350,11 +440,7 @@ export const GlyphStrict = {
+    * @returns {string|null}
+    */
+   _exemptedDomainsValue() {
+-    let entries = Services.prefs
+-      .getStringPref(PREF_GLYPH_EXEMPTED, "")
+-      .split(",")
+-      .map(entry => entry.trim().toLowerCase())
+-      .filter(entry => entry);
++    let entries = exceptionEntries();
+     if (!entries.length) {
+       return null;
+     }
+diff --git a/browser/locales/en-US/browser/glyph/shield.ftl b/browser/locales/en-US/browser/glyph/shield.ftl
+index 25b2343..a219f61 100644
+--- a/browser/locales/en-US/browser/glyph/shield.ftl
++++ b/browser/locales/en-US/browser/glyph/shield.ftl
+@@ -17,3 +17,21 @@ glyph-shield-ublock =
+     .aria-label = uBlock Origin on { $host }
+ glyph-shield-ublock-description = Blocks ads and trackers. Opens uBlock Origin, whose own switches decide what it blocks on this site.
+ glyph-shield-private-note = Per-site fingerprinting settings are not saved from private windows.
++
++## Strict mode, shown while it is on.
++
++glyph-shield-strict-on = Strict mode is on
++glyph-shield-strict-settings =
++    .label = Settings
++    .aria-label = Strict mode settings
++# Replaces the line under the tracking protection switch while Strict mode is
++# on: that switch then unblocks trackers but leaves resisting fingerprinting on.
++glyph-shield-etp-strict-description = Blocks trackers on this site. Turning it off doesn’t turn off resisting fingerprinting.
++# The same line while that switch is off for the site.
++glyph-shield-etp-strict-description-off = Trackers aren’t blocked on this site. Resisting fingerprinting stays on.
++# Variables
++#  $host (String): the site shown in the panel.
++glyph-shield-rfp-toggle =
++    .label = Resist fingerprinting on this site
++    .description = Off: no fingerprinting protection on this site. While on, times show in UTC and canvas needs your permission.
++    .aria-label = Resist fingerprinting on { $host }
