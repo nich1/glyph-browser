@@ -340,6 +340,10 @@ def selftest():
     case("a truncated name is no query", parse_query(q[:20]) is None)
     case("a compressed name is no query", parse_query(q[:12] + b"\xc0\x0c" + q[-4:]) is None)
     case("a short packet is no query", parse_query(q[:11]) is None)
+    case("a three-byte packet is no query", parse_query(q[:3]) is None)
+    case("a compressed name with bytes after it is no query",
+         parse_query(q[:12] + b"\xc0\x0c" + q[-4:] + bytes(300)) is None)
+    case("a question with no type is no query", parse_query(q[:-4]) is None)
     a = refused(q, p[3])
     qid, flags, qd = struct.unpack("!HHH", a[:6])
     case("the answer keeps the id", qid == 0x1234)
