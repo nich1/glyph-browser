@@ -198,7 +198,7 @@ Recommended setup, close to what Zen does:
 
    Leave `xpcshellCertificate.der` alone. It only feeds the test updater, and `--disable-tests` means it isn't built.
 
-   Do this with a script, not a patch file: these are binary files, and a copy from `keys/mar/` is easy to review. Zen's `import_cert` replaces `release_primary`, `release_secondary`, `dep1`, `dep2` and `xpcshellCertificate` the same way ([zen-browser/desktop `scripts/mar_sign.sh`](https://github.com/zen-browser/desktop/blob/dev/scripts/mar_sign.sh)).
+   Do this with a script, not a patch file: these are binary files, and a copy from `keys/update/` is easy to review (as built, `scripts/updater.sh` copies the six slot-named files there). Zen's `import_cert` replaces `release_primary`, `release_secondary`, `dep1`, `dep2` and `xpcshellCertificate` the same way ([zen-browser/desktop `scripts/mar_sign.sh`](https://github.com/zen-browser/desktop/blob/dev/scripts/mar_sign.sh)).
 3. In `build/mozconfig`, set:
    ```sh
    export MAR_CHANNEL_ID=glyph-release
@@ -207,7 +207,7 @@ Recommended setup, close to what Zen does:
    With these, a genuine Mozilla MAR fails the channel check with error 22, a second barrier after the signature. Zen sets both in its mozconfig template ([zen-browser/surfer `src/constants/mozconfig.ts`](https://github.com/zen-browser/surfer/blob/main/src/constants/mozconfig.ts)).
 4. Never ship `--enable-unverified-updates`. It turns off MAR signature checks (`update-programs.configure:46-74`), and `SettingUpAnUpdateServer.md` uses it for local hacking only.
 
-A check that the key landed: after the build, `<objdir>/toolkit/mozapps/update/updater/primaryCert.h` holds the bytes of the DER file as a C array. A short script can compare them with `keys/mar/glyph-mar-1.der`.
+A check that the key landed: after the build, `<objdir>/toolkit/mozapps/update/updater/primaryCert.h` holds the bytes of the DER file as a C array. A short script can compare them with `keys/update/release_primary.der`.
 
 ### 2.3 Creating a key pair
 
@@ -219,7 +219,8 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -aes-256-cbc -out g
 # Self-signed certificate. Its dates don't matter (section 2.1), only the key.
 openssl req -new -x509 -key glyph-mar-1.key.pem -sha384 -days 36500 \
   -subj "/CN=Glyph MAR signing key 1" -out glyph-mar-1.crt.pem
-# DER copy to embed in the updater; this is public and goes in keys/mar/.
+# DER copy to embed in the updater; this is public and goes in keys/update/
+# under the slot names (scripts/keys/new-update-keys.sh writes them).
 openssl x509 -in glyph-mar-1.crt.pem -outform DER -out glyph-mar-1.der
 openssl x509 -in glyph-mar-1.der -inform DER -noout -fingerprint -sha256
 ```
@@ -288,7 +289,7 @@ Signing changes the file's size, so write `update.xml` **after** signing. Zen's 
   URL=https://<feed-host>/update/%CHANNEL%/%BUILD_TARGET%/update.xml
   ```
   Write the host directly instead of using `@MOZ_APPUPDATE_HOST@`; then `build/moz.build` needs no change. This removes `%PRODUCT%`, `%VERSION%`, `%BUILD_ID%`, `%LOCALE%`, `%OS_VERSION%`, `%SYSTEM_CAPABILITIES%` and the distribution fields from the request. A static host doesn't use them, and they describe the user's machine.
-- **`scripts/apply-updater-keys.sh`.** Copies `keys/mar/glyph-mar-{1,2}.der` over the six `.der` files (section 2.2). It runs after `fetch.sh`, before configure.
+- **`scripts/apply-updater-keys.sh`.** Copies Glyph's certificates over the six `.der` files (section 2.2). As built, this is `scripts/updater.sh`, from the six slot-named files in `keys/update/`. It runs after `fetch.sh`, before configure.
 - **Why a patch and not the `AppUpdateURL` policy.** The policy also works (`UpdateService.sys.mjs:5507`), and S3 uses it for local testing. But if an administrator or user supplies their own `policies.json` (for example a system-wide one on Linux), Glyph's bundled policy file may be replaced. The URL would then quietly fall back to `aus5.mozilla.org`, Mozilla's server. A baked-in URL has no such failure mode.
 - **Branding prefs (M1 branding work).** The unofficial branding points `app.update.url.manual` and `app.update.url.details` at `https://nightly.mozilla.org` (`browser/branding/unofficial/pref/firefox-branding.js:16-19`). Glyph's branding must point them at Glyph's releases page. It also sets `app.update.interval`, `app.update.promptWaitTime` and `app.update.badgeWaitTime`.
 
@@ -367,8 +368,8 @@ The MAR is too large for a Pages repository, which has a 100 MB per-file limit, 
 
   Both public certificates go in `keys/update/` (the six updater `.der` files), with their SHA-256 fingerprints in `docs/keys.md`. Private keys never go in the repository: the root `.gitignore` and `scripts/key-guard.py` (the "no private key material" check in `scripts/check.sh`) keep them out. `docs/keys.md` and `scripts/keys/new-update-keys.sh` are the current procedure.
 - **Where the signing key lives.**
-  - A GitHub Actions secret holds the passphrase-encrypted PEM, base64-encoded. A second secret holds the passphrase.
-  - Both are scoped to a `release` environment, which can require the owner's approval and allow only tags on `main`. Workflows triggered from forks get no secrets.
+  - A GitHub Actions secret holds the key as a passphrase-encrypted PKCS#12 file, base64-encoded. A second secret holds the passphrase (`docs/keys.md`, "What CI gets").
+  - Both are secrets of the `release` and `nightly` environments, not of the repository: `release` requires the owner's approval, and each environment gives them only to jobs on the refs it allows (`docs/release.md`, section 4). Workflows triggered from forks get no secrets.
   - Only the small signing job reads them; the long build jobs never do.
 - **Offline backup.** Keep both private keys, passphrase-encrypted, in at least two offline places, for example an encrypted USB drive plus the owner's password manager. The owner decides where (open question 4).
 - **Planned rotation (old key A to new key C, with recovery key B).** Because each MAR carries one signature, and the *installed* updater verifies it (section 1.1), rotation goes through a bridge:

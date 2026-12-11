@@ -9,7 +9,7 @@ where the keys live, how to make them, and what to do when one must change.
 
 | Key | Updater slot | Private key lives in | Public certificate |
 |---|---|---|---|
-| `glyph-mar-1`, the signing key | primary | GitHub Actions secrets, and the owner's Vaultwarden | `keys/update/release_primary.der`, `nightly_aurora_level3_primary.der`, `dep1.der` |
+| `glyph-mar-1`, the signing key | primary | secrets of the GitHub environments `release` and `nightly`, and the owner's Vaultwarden | `keys/update/release_primary.der`, `nightly_aurora_level3_primary.der`, `dep1.der` |
 | `glyph-mar-2`, the recovery key | secondary | the owner's Vaultwarden only; never near CI | `keys/update/release_secondary.der`, `nightly_aurora_level3_secondary.der`, `dep2.der` |
 
 Both are RSA-4096 with self-signed SHA-384 certificates. The six file names
@@ -39,7 +39,10 @@ Check one with `openssl x509 -inform DER -in keys/update/release_primary.der -no
 
 ## What CI gets
 
-Two repository secrets, both set by the key script through stdin:
+Two secrets, set by the key script through stdin in each of the GitHub
+environments `release` and `nightly` (`gh secret set --env`), never as
+repository secrets, which any workflow on any branch could read
+([release.md](release.md), section 4):
 
 | Secret | Value |
 |---|---|
@@ -66,9 +69,10 @@ folder it deletes on every exit, and verifies each signature against
 a MAR that already has a signature. The updater proof
 (`.github/workflows/updater-proof.yml`) runs it with a TEST key.
 
-Only that job reads the secrets. The updater workflows may move them into a
-`release` environment that needs the owner's approval
-([spikes/updater.md](spikes/updater.md), section 5).
+Only the signing jobs read the secrets: `release.yml`'s, in the `release`
+environment, which waits for the owner's approval, and `nightly.yml`'s, in the
+`nightly` environment. Each environment gives its secrets only to jobs on the
+refs it allows ([release.md](release.md), section 4).
 
 ## Making the keys
 
@@ -83,10 +87,14 @@ scripts/keys/new-update-keys.sh             # the real thing
 It needs `openssl` 3 and `base64` (both come with Git for Windows) and `gh`,
 signed in (`winget install --id GitHub.cli`, then `gh auth login`). It makes
 both keys in a new temporary folder only you can read, writes the six
-certificates to `keys/update/`, uploads the two secrets, then waits while you
+certificates to `keys/update/`, uploads the two secrets to the `release`
+and `nightly` environments (create both first, [release.md](release.md),
+section 5, step 6), then waits while you
 attach the private files to two Vaultwarden items, which it names. When you
 press Enter it overwrites and deletes the folder. It refuses to run without a
-terminal, and refuses if `keys/update/` already holds certificates. Then
+terminal, refuses if `keys/update/` already holds certificates, and refuses
+while either signing secret still exists at repository level (it lists
+names only, with `gh secret list --json name`). Then
 commit `keys/update/*.der` and add the two fingerprints it printed to this
 page, in one pull request.
 
@@ -125,5 +133,6 @@ prints these steps and stops; it never makes a rotation key itself.
   must reinstall from a download, and the README and release notes say so
   ([spikes/updater.md](spikes/updater.md), section 5).
 
-After any of these, check `gh secret list` shows the secrets updated, and
+After any of these, check `gh secret list --env release` and
+`gh secret list --env nightly` show the secrets updated, and
 record what happened in the release notes.
