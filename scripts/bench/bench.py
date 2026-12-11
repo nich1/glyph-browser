@@ -461,7 +461,7 @@ def browser_kind(exe):
 
 # ---------------------------------------------------------------- Windows processes
 
-def descendants(procs, root, created=None, since=None, known=None):
+def descendants(procs, root, created=None, since=None, known=None, unreadable=None):
     """ROOT, if it still runs, and every process descended from it, given
     PROCS as {pid: (parent pid, name)}. A process whose parent has exited
     keeps that parent's pid, so the walk starts from ROOT's pid even after
@@ -475,30 +475,63 @@ def descendants(procs, root, created=None, since=None, known=None):
     before ROOT was started, only processes created at or after SINCE are
     taken: none of the browser's can be older than its launch.
 
-    KNOWN are processes found in the tree before, now perhaps exited: the
-    walk starts from them too, so a browser that restarts itself (the old
-    main process starts a new one and exits) is still followed."""
+    KNOWN, {pid: creation time}, are processes found in the tree before, now
+    perhaps exited: the walk starts from them too, so a browser that restarts
+    itself (the old main process starts a new one and exits) is still
+    followed. If a known pid now belongs to a process with another creation
+    time, Windows has given the id to a new process: that process is not
+    taken, and of the processes naming the id as parent, only those created
+    before it are (they are the old process's children).
+
+    A would-be member whose creation time cannot be read is left out, and its
+    pid added to UNREADABLE (a set) if one is given."""
+    times = {}
+
+    def born(pid):
+        if pid not in times:
+            times[pid] = created(pid) if created else None
+        return times[pid]
+
     children = {}
     for pid, (ppid, _) in procs.items():
-        if pid == ppid:
-            continue
-        if since is not None:
-            t = created(pid)
-            if t is None or t < since:
-                continue
-        children.setdefault(ppid, []).append(pid)
-    if since is not None and root in procs:
-        t = created(root)
+        if pid != ppid:
+            children.setdefault(ppid, []).append(pid)
+    known = known or {}
+    if since is not None and root in procs and root not in known:
+        t = born(root)
         if t is None or t < since:
+            if t is None and unreadable is not None:
+                unreadable.add(root)
             return set()
-    seen, todo = set(), [root, *(known or ())]
+    members, seen, todo = set(), set(), [root, *known]
     while todo:
         pid = todo.pop()
         if pid in seen:
             continue
         seen.add(pid)
-        todo.extend(children.get(pid, []))
-    return {pid for pid in seen if pid in procs}
+        # The children's cut-off: a reused id's children are the old
+        # process's only if older than the process now holding the id.
+        before = None
+        if pid in procs:
+            if since is not None and pid in known and born(pid) != known[pid]:
+                before = born(pid)
+                if before is None:
+                    if unreadable is not None:
+                        unreadable.add(pid)
+                    continue
+            else:
+                members.add(pid)
+        for child in children.get(pid, []):
+            if since is not None:
+                t = born(child)
+                if t is None:
+                    if unreadable is not None:
+                        unreadable.add(child)
+                    continue
+                if t < since or (before is not None and t >= before):
+                    continue
+            todo.append(child)
+    return members
 
 
 class Win32:
@@ -564,7 +597,8 @@ class Win32:
         self.WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         self.u32.EnumWindows.argtypes = [self.WNDENUMPROC, wintypes.LPARAM]
         self.wintypes = wintypes
-        self._known = {}  # (root, launch time): processes seen in that tree
+        self._known = {}  # (root, launch time): {pid: creation time} seen in that tree
+        self._reported = set()  # unreadable processes already logged
 
     @staticmethod
     def _filetime(ft):
@@ -635,9 +669,20 @@ class Win32:
     def _walk(self, procs, root, since):
         """The tree, remembering every process found in it for this launch
         (see descendants, KNOWN)."""
-        known = self._known.setdefault((root, since), set())
-        pids = descendants(procs, root, self.created, since, known) - self.protected
-        known |= pids
+        known = self._known.setdefault((root, since), {})
+        unreadable = set()
+        pids = descendants(procs, root, self.created, since, known, unreadable) - self.protected
+        # Keep the creation time each member had when first found, so a
+        # reused id is recognised later.
+        for pid in pids:
+            if pid not in known:
+                t = self.created(pid)
+                if t is not None:
+                    known[pid] = t
+        for pid in unreadable - self._reported:
+            self._reported.add(pid)
+            print(f"  note: left out process {pid} ({procs.get(pid, (0, '?'))[1]}): "
+                  "its creation time could not be read", flush=True)
         return pids
 
     @property
@@ -1347,7 +1392,19 @@ def selftest():
     expect(descendants(procs, 10, {10: 5}.get, 5) == {10}, "an unreadable child is left out")
     # The browser restarted itself: main process 11 started 12 and exited.
     procs = {12: (11, "new main"), 13: (12, "content")}
-    expect(descendants(procs, 10, {12: 7, 13: 8}.get, 5, known={10, 11}) == {12, 13}, "followed across a restart")
+    expect(descendants(procs, 10, {12: 7, 13: 8}.get, 5, known={10: 5, 11: 6}) == {12, 13},
+           "followed across a restart")
+    # Known process 11 exited and its id went to an unrelated process at
+    # time 9, which started 14. 12 is the old 11's child (time 7).
+    procs = {11: (1, "unrelated"), 12: (11, "new main"), 14: (11, "unrelated's child")}
+    born = {11: 9, 12: 7, 14: 10}.get
+    got = descendants(procs, 10, born, 5, known={10: 5, 11: 6})
+    expect(got == {12}, f"a reused known id and its new children are left out: {got}")
+    expect(descendants(procs, 10, {11: 6, 12: 7, 14: 10}.get, 5, known={10: 5, 11: 6}) == {11, 12, 14},
+           "a known process still running is kept")
+    unread = set()
+    expect(descendants({10: (1, "b"), 11: (10, "c")}, 10, {10: 5}.get, 5, unreadable=unread) == {10}
+           and unread == {11}, f"an unreadable child is reported: {unread}")
     expect(descendants(procs, 10, {12: 7, 13: 8}.get, 5) == set(), "lost without the known processes")
 
     bases = {"Glyph": "g", "Firefox": "f"}
