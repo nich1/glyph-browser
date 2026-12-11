@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 161.0.1 source tree. "Upstream" is Firefox 161.0.1's own default on desktop. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 87 preferences (28 `lockPref`, 59 `defaultPref`) and 13 top-level policies.
+Totals: 89 preferences (30 `lockPref`, 59 `defaultPref`) and 13 top-level policies.
 
 ## Summary by decision
 
@@ -570,6 +570,23 @@ All three are `defaultPref`, not locked, so the user can still pin, edit or remo
 | `startup.homepage_welcome_url` | `about:welcome`, in Glyph's branding (`branding/glyph/pref/firefox-branding.js`), not `glyph.cfg` | `about:welcome` in the official branding, `""` in the unofficial one | `browser/branding/official/pref/firefox-branding.js:8`, `browser/branding/unofficial/pref/firefox-branding.js:8` |
 
 **Why.** A new profile opens about:welcome, where [`ui/120-first-run-screens.patch`](../patches/ui/120-first-run-screens.patch) shows Glyph's four screens ([design](first-run.md)). Transitions are off so the screens change without animation. The language pack offer is off because on a system whose language is not Glyph's, about:welcome would ask addons.mozilla.org for language packs to offer, and Glyph ships English only. The screens themselves are written by the patch's module to the default branch of `browser.aboutwelcome.screens` (default `""`, `browser/app/profile/firefox.js:2275`), not by `glyph.cfg`.
+
+### Only local messages reach the first-run inputs
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `browser.newtabpage.activity-stream.asrouter.providers.cfr` | `lockPref` `"null"` | `{"id":"cfr","enabled":true,"type":"remote-settings","collection":"cfr","updateCycleInMs":3600000}`: messages from the Remote Settings collection `cfr` | `browser/app/profile/firefox.js:2110` |
+| `browser.newtabpage.activity-stream.asrouter.providers.messaging-experiments` | `lockPref` `"null"` | `{"id":"messaging-experiments","enabled":true,"type":"remote-experiments","updateCycleInMs":3600000}`: messages from Nimbus | `browser/app/profile/firefox.js:2111` |
+
+**Why** (issue #80). The screens' buttons write `messaging-system-action.glyph.firstrun.*` with `SET_PREF`, which [`ui/070-first-run-choices-module.patch`](../patches/ui/070-first-run-choices-module.patch) applies to the DNS and search suggestion prefs. Any messaging-system message can write the same prefs: `SET_PREF` renames a pref that is not on its allow list to `messaging-system-action.<name>` and writes it (`toolkit/components/messaging-system/lib/SpecialMessageActions.sys.mjs:486-498`), and an infobar runs its `impression_action` when it is shown, without a click (`browser/components/asrouter/modules/InfoBar.sys.mjs:373-409`). The two providers above are the ones that load messages from Mozilla. ASRouter keeps only provider prefs that parse to an object, so `"null"` removes the provider (`browser/components/asrouter/modules/ASRouterPreferences.sys.mjs:114-130`); it loads messages only from the providers it keeps (`browser/components/asrouter/modules/ASRouter.sys.mjs:875-880`) and drops the messages of one that went away (`:922-929`). Firefox's own test profiles set the same value (`testing/profiles/common/user.js:13-15`). A remote message also cannot unlock them: `SET_PREF` would write `messaging-system-action.browser.newtabpage…`, and the Remote Settings allow list refuses that branch (`toolkit/components/messaging-system/lib/MessagingSystemBlocklists.sys.mjs:126`).
+
+**What still works.** Glyph's first-run screens are not ASRouter messages: about:welcome reads them from `browser.aboutwelcome.screens` and hands their actions to `SpecialMessageActions` itself (`browser/components/aboutwelcome/actors/AboutWelcomeParent.sys.mjs:262-263`). Glyph shows no What's New page (`startup.homepage_override_url` is `""` in `branding/glyph/pref/firefox-branding.js`). The local `onboarding` provider (`firefox.js:2109`, `OnboardingMessageProvider`) is unchanged. In Glyph the `cfr` provider showed nothing: on 2026-12-11 the live collection held one message, `INFOBAR_DEFAULT_AND_PIN_87`, whose targeting needs `browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features`, which the `DisableFirefoxStudies` policy locks false (`browser/components/enterprisepolicies/Policies.sys.mjs:1296-1308`); and Nimbus is off (see [Studies](#privacy-telemetry-studies)).
+
+**Connections.** ASRouter reads the `cfr` collection only for this provider (`ASRouter.sys.mjs:340-345`, `:596-597`). Firefox 161 ships no copy of it in `services/settings/dumps/main/`, so the first read downloads it (`services/settings/RemoteSettingsClient.sys.mjs:476-500`); with the provider removed, ASRouter no longer reads it. Not measured on the wire.
+
+**Not locked: `browser.newtabpage.activity-stream.asrouter.providers.message-groups`** (`firefox.js:2108`). It loads group settings, never a message (`ASRouter.sys.mjs:1026-1044`, `:1072-1074`), so it cannot run `SET_PREF`. Its groups also hide local messages: a message is shown only if every group it names that is loaded is enabled (`:970-974`), and a group with `userPreferences` is enabled only if one of those prefs is true (`:1004-1014`). The live collection's `cfr`, `eco` and `win10-eos-sync` groups name `…userprefs.cfr.features`, which Glyph's policy locks false, and local onboarding messages use them (`browser/components/asrouter/modules/OnboardingMessageProvider.sys.mjs:71`, `:479`, `:2482`, `:2881`, `:2952`). Removing the provider would drop that gating, so it is left for the owner (issue #80).
+
+Checked by `tests/runtime/remote_messages_check.py`: with a message placed in the `cfr` collection's local database, the message is not loaded and its `SET_PREF` is not delivered, about:welcome's `SET_PREF` still applies, and with the `cfr` pref unlocked and set back to Firefox's value the same message is delivered.
 
 ## Mozilla account and Sync
 
