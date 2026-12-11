@@ -56,9 +56,8 @@ zscalerCanary, browserParent (parental controls), policy, vpn, proxy, nrpt,
 each answering "disable_doh" (the docs/DECISIONS.md list). policy answers
 "disable_doh" only for a DNSOverHTTPS policy with Enabled false (:307-313).
 
-When it checks. Only while the effective network.trr.mode is 0: at
-browser-before-ui-startup (registered after GlyphFirstRun, so a restored
-first-run choice is already in place), when network.trr.mode changes to 0,
+When it checks. Only while the effective network.trr.mode is 0: at startup,
+when network.trr.mode changes to 0,
 and after network:link-status-changed (debounced 1 second) or
 network:captive-portal-connectivity-changed, at most once per 15 seconds,
 with one coalesced run at the end of the 15 seconds if more were asked for:
@@ -68,6 +67,16 @@ without its rate-limit extension. A run is discarded, as DoHController does
 captive portal is locked, or a newer run started. Unlike DoHController, a
 link service whose status is not known (linkStatusKnown false,
 netwerk/base/nsINetworkLinkService.idl:46-48) counts as up.
+
+Startup order. Both modules are browser-before-ui-startup listeners, which
+BrowserUtils.callModulesFromCategory calls one after another in the order
+the category manager enumerates them (toolkit/modules/BrowserUtils.sys.mjs:
+35-41), sorted by entry name (xpcom/components/nsCategoryManager.cpp:
+199-214): GlyphDnsFiltering's URL sorts before GlyphFirstRun's. So init
+applies the stored result and starts observing network.trr.mode at once, but
+starts the startup check from a main-thread runnable, after GlyphFirstRun
+has restored or applied a DNS choice: a profile whose choice is "Always"
+sends none of the checks' queries.
 
 The stored result. After each run that is not discarded, the result is kept
 as one bool user pref, glyph.dns.filteringNetwork, in the profile's prefs.js
@@ -93,10 +102,10 @@ index 1dc6dcb..8ad36e4 100644
  #endif
 diff --git a/browser/components/protections/GlyphDnsFiltering.sys.mjs b/browser/components/protections/GlyphDnsFiltering.sys.mjs
 new file mode 100644
-index 0000000..7a194e6
+index 0000000..4a8bbdd
 --- /dev/null
 +++ b/browser/components/protections/GlyphDnsFiltering.sys.mjs
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,342 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -226,8 +235,11 @@ index 0000000..7a194e6
 +
 +  /**
 +   * Applies the stored result, then checks if the effective network.trr.mode
-+   * is 0. Called at browser-before-ui-startup (BrowserComponents.manifest),
-+   * after GlyphFirstRun.
++   * is 0. Called at browser-before-ui-startup (BrowserComponents.manifest).
++   * The category's listeners run in the order of their entry names, so this
++   * runs before GlyphFirstRun, which may still restore or apply a DNS
++   * choice. The startup check therefore starts from a main-thread runnable,
++   * after every listener of the category has run.
 +   */
 +  init() {
 +    if (this._initialized) {
@@ -247,7 +259,11 @@ index 0000000..7a194e6
 +      rolloutMode: Services.prefs.getIntPref(PREF_ROLLOUT_MODE, -1),
 +    };
 +    Services.prefs.addObserver(PREF_TRR_MODE, this);
-+    this._update("startup");
++    Services.tm.dispatchToMainThread(() => {
++      if (this._initialized) {
++        this._update("startup");
++      }
++    });
 +  },
 +
 +  uninit() {

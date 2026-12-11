@@ -29,11 +29,13 @@ GlyphFirstRun (patches/ui/070-first-run-choices-module.patch). It checks:
   override, and which survives a restart; a later change of network.trr.mode
   to another behaviour clears the record; a locked network.trr.mode is left
   alone;
-- profiles from before this change, each started once: one with the record
-  "always" and no user value (what "Always" left while 2 was the default)
-  gets network.trr.mode 2 back; one with no record and no user value (cannot
-  be told from the default) keeps the default and is detected; one with the
-  network's DNS (5) keeps it; a record contradicted by a user value is
+- profiles started once from a prefs.js: one with the record "always" and
+  no user value (what "Always" leaves when a default changes under it) gets
+  network.trr.mode 2 back before the startup check, so no check runs; one
+  with no record and no user value (a profile from before this change: no
+  earlier build wrote the record, so its "Always" cannot be told from the
+  default) keeps the default and is detected; one with the network's DNS
+  (5) keeps it and runs no check; a record contradicted by a user value is
   dropped;
 - the stored result is used at startup: a profile that stored true starts
   with doh-rollout.mode 0 before its check, one that stored false with 2.
@@ -108,7 +110,7 @@ const state = () => ({{
   trrMode: pref({json.dumps(TRR_MODE)}), rollout: pref({json.dumps(ROLLOUT_MODE)}),
   stored: pref({json.dumps(STORED)}), choice: pref({json.dumps(CHOICE)}),
   resolverMode: Services.dns.currentTrrMode, active: GlyphDnsFiltering._active,
-  startup: GlyphDnsFiltering.startup,
+  startup: GlyphDnsFiltering.startup, lastRun: GlyphDnsFiltering.lastRun,
 }});
 """
 
@@ -286,17 +288,17 @@ def run_checks(c, browser, run):
 
     # 2. Profiles as earlier builds left them, and stored results.
     cases = [
-        ("pre-change \"Always\", recorded, no user value",
+        ("record \"always\" with no user value (a default changed under it): mode 2 restored, no check sent",
          {CHOICE: "always"},
          lambda r: r["trrMode"]["user"] and r["trrMode"]["value"] == 2 and r["choice"]["value"] == "always"
-         and r["resolverMode"] == 2 and r["active"] is False),
+         and r["resolverMode"] == 2 and r["active"] is False and r["lastRun"] is None),
         ("pre-change, nothing recorded and no user value: the default, detection on",
          {},
          lambda r: not r["trrMode"]["user"] and r["trrMode"]["value"] == 0 and not r["choice"]["user"]
          and r["active"] is True),
         ("pre-change network's DNS: 5 kept, no detection",
          {TRR_MODE: 5},
-         lambda r: r["trrMode"]["value"] == 5 and r["active"] is False),
+         lambda r: r["trrMode"]["value"] == 5 and r["active"] is False and r["lastRun"] is None),
         ("a record a user value contradicts is dropped",
          {CHOICE: "always", TRR_MODE: 5},
          lambda r: r["trrMode"]["value"] == 5 and not r["choice"]["user"]),
