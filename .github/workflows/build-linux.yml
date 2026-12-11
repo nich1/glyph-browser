@@ -304,6 +304,12 @@ jobs:
       - name: First-run choices runtime check
         run: python3 tests/runtime/firstrun_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
+      # Only local messages can run SET_PREF on the first-run inputs: a
+      # message in the "cfr" collection is not loaded and its SET_PREF is not
+      # delivered, about:welcome's still applies (settings/glyph.cfg, issue #80).
+      - name: Remote messages runtime check
+        run: python3 tests/runtime/remote_messages_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
       # Glyph's first-run screens in about:welcome on a new profile, each
       # answer clicked or typed through and the prefs read back
       # (patches/ui/120-first-run-screens.patch); screenshots are kept.
