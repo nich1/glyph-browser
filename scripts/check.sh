@@ -528,6 +528,14 @@ check_canvas_noise() {
   run_selftest tests/runtime/canvas_noise_check.py
 }
 
+# scripts/ci/net_guard.py, which the network runtime checks run under on
+# Linux CI, still parses DNS queries, answers REFUSED, reads iptables'
+# counters and the kernel log, and fails on each kind of leak (issue #115).
+# Its live test needs root and runs on CI (build-linux.yml).
+check_net_guard() {
+  run_selftest scripts/ci/net_guard.py
+}
+
 # No private key material: no PEM private key, PKCS#12 bundle, NSS
 # database or oversized file in keys/ (docs/keys.md). The selftest first
 # proves each rule still refuses what it should.
@@ -649,7 +657,7 @@ check_unnumbered() {
   fi
 }
 
-# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_canvas_noise, check_patch_issues and check_feed do.
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_canvas_noise, check_net_guard, check_patch_issues and check_feed do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -888,6 +896,7 @@ check_check_package
 check_fetch_extensions
 check_bench
 check_canvas_noise
+check_net_guard
 check_patch_issues
 check_feed
 check_sign_mars
