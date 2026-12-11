@@ -246,26 +246,27 @@ over from a more general one (`GetOverriddenFingerprintingSettingsForURI`,
   as one third-party domain under the site, still apply. Replacing a fix is
   the intent ("stricter"), and the shield's description says that the site
   may break.
-- **Firefox 161 accepts every entry; a later Firefox may not.** Firefox
+- **Firefox 161 accepted every entry; Firefox 162 checks them.** Firefox
   calls a schema validator on each entry and skips one that fails, with
-  only a debug log (`FingerprintingWebCompatService.sys.mjs:196-204`). But in
-  161 nothing fails: `SCHEMA` (`:21-46`) is a string, passed as is to
-  `JsonSchema.Validator` (`:158`), and the vendored validator reads keywords
-  only from a schema object (`third_party/js/cfworker/json-schema.js:351`;
-  `dereference` skips anything else, `:131-132`), so it finds none. Running
-  that file on Firefox's own `SCHEMA` string accepts any entry, even one with
-  no fields; given the same schema as an object, it rejects an entry whose
-  domain fails the pattern (`:37`). The pattern allows only domains whose
-  top-level part is 2 to 6 letters, with no `*` as a third-party domain. So
-  two things Glyph relies on work only because the validator checks
-  nothing: the `"thirdPartyDomain": "*"` entry, which covers the site's
-  third-party frames, and entries for sites under longer or non-Latin
-  top-level domains (`.digital`, `.software`, `.xn--…`). **Upgrade risk:** if
-  Mozilla fixes the validator, Firefox drops those entries without a word,
-  and the switch shows on while giving less, or nothing. The runtime check
-  (`tests/runtime/shield_check.py`) tests a third-party frame and a site
-  under `.example`, so it fails on such a Firefox. The response then would
-  be a new design for those scopes, not a quiet change.
+  only a debug log (`FingerprintingWebCompatService.sys.mjs:196-204` in 161,
+  `:209-215` in 162). In 161 nothing failed: `SCHEMA` (`:21-46`) was a
+  string, passed as is to `JsonSchema.Validator` (`:158`), and the vendored
+  validator reads keywords only from a schema object
+  (`third_party/js/cfworker/json-schema.js:351`; `dereference` skips
+  anything else, `:131-132`), so it found none. Its pattern allowed only
+  domains whose top-level part is 2 to 6 letters, with no `*` as a
+  third-party domain, so the `"thirdPartyDomain": "*"` entry and sites under
+  longer or non-Latin top-level domains (`.digital`, `.xn--…`) worked only
+  because nothing was checked. **Firefox 162 fixed the validator:** `SCHEMA`
+  is an object (`:29-55` in 162), and its new domain pattern (`DOMAIN_PATTERN`,
+  `:24-25`) accepts `*` and host names of letters, digits and hyphens whose
+  top-level part is 2 to 63 letters or an `xn--` label. Both of Glyph's
+  entries pass for such a site; the runtime check
+  (`tests/runtime/shield_check.py`) still tests a third-party frame and a
+  site under `.example`. A base domain outside the pattern, one with an
+  underscore for example, would have its entries dropped, so since 162 the
+  module refuses it (`GlyphShield.isValidSite`) and the shield hides the
+  switch there.
 - **Sites with no base domain get no switch.** Firefox looks a page's
   overrides up by its base domain and finds none when it cannot compute one,
   for an IP address for example (`GetBaseDomain`,
@@ -277,12 +278,13 @@ over from a more general one (`GetOverriddenFingerprintingSettingsForURI`,
   `glyph.shield.stricterSites` or `granularOverrides` is locked, what the
   module writes would not take effect. Firefox reads
   `privacy.baselineFingerprintingProtection.granularOverrides`
-  (`all.js:808`) and then `granularOverrides`, and stops at the first that
-  is not a JSON array, importing nothing after it
-  (`FingerprintingWebCompatService.sys.mjs:168-189`), so while either holds
-  something else, Glyph's entries would be ignored. In each case the module
-  writes nothing and the shield hides the switch, rather than show it on
-  with no effect.
+  (`all.js:808`) and then `granularOverrides`. Firefox 161 stopped at the
+  first that was not a JSON array, importing nothing after it
+  (`FingerprintingWebCompatService.sys.mjs:168-189`), so while either held
+  something else, Glyph's entries were ignored; Firefox 162 skips only the
+  pref that is not an array (`:181-200` in 162). In each case the module
+  writes nothing and the shield hides the switch; for a malformed baseline
+  pref under 162 that is more cautious than needed.
 - It has no effect while the site is on Firefox's allow list (FPP is lifted,
   section 1.2), nor under Strict mode (resistFingerprinting already covers
   every target, `nsRFPService.cpp:351-353`). The shield hides it in both

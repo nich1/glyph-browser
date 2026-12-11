@@ -6,7 +6,7 @@
 PATH is the browser executable of a build (glyph, or glyph.exe). The browser
 starts headless with a fresh profile, driven over Marionette by
 tests/compat/run.py's Browser. It loads a page from a local HTTP server on
-127.0.0.1 and opens the panel the address bar's shield opens in Firefox 161,
+127.0.0.1 and opens the panel the address bar's shield opens in Firefox 162,
 the trust panel (gTrustPanelHandler.showPopup), as a script in the browser
 window's chrome context, then reads back what
 patches/ui/090-shield-section.patch adds:
@@ -63,8 +63,11 @@ third party (network.dns.localDomains maps both to this machine):
   baseline pref Firefox reads before it holds something other than a JSON
   array;
 - on http://glyph-stricter.example, whose top-level part is longer than the
-  6 letters the schema's pattern allows, the switch is shown and works: in
-  161 Firefox accepts every entry (see docs/shield.md, section 3.1);
+  6 letters Firefox 161's schema pattern allowed, the switch is shown and
+  works: Firefox 162 checks each entry and its pattern accepts 2 to 63
+  letters (see docs/shield.md, section 3.1);
+- GlyphShield.setStricter refuses glyph_stricter.example, whose underscore
+  Firefox 162's domain pattern rejects, and writes nothing;
 - on 127.0.0.1, an IP address with no base domain, the switch is hidden and
   GlyphShield.setStricter refuses the address;
 - in a private window on the same site the switch is hidden, and a click on
@@ -350,7 +353,7 @@ check("about: page loaded", await until(() =>
   gBrowser.selectedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec == ABOUT,
   30000), gBrowser.currentURI.spec);
 const { ContentBlockingAllowList } = ChromeUtils.importESModule(
-  "resource://gre/modules/ContentBlockingAllowList.sys.mjs");
+  "moz-src:///toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs");
 check("about: page: the allow list cannot handle it",
       !ContentBlockingAllowList.canHandle(gBrowser.selectedBrowser));
 popup = await openPanel(window);
@@ -369,7 +372,7 @@ const LONG_SITE = Services.io.newURI(LONG_URL).host;
 const { GlyphShield } = ChromeUtils.importESModule(
   "moz-src:///browser/components/protections/GlyphShield.sys.mjs");
 const { ContentBlockingAllowList } = ChromeUtils.importESModule(
-  "resource://gre/modules/ContentBlockingAllowList.sys.mjs");
+  "moz-src:///toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs");
 const USER_ENTRY = { firstPartyDomain: "user-entry.example.org", overrides: "-AllTargets" };
 const GLYPH = [
   { firstPartyDomain: SITE, overrides: "+AllTargets" },
@@ -522,7 +525,7 @@ await hiddenWhile("while Firefox's pref is locked",
   () => P.lockPref(OVR), () => P.unlockPref(OVR));
 // Libpref locks only a pref that exists: lockPref on glyph.shield.stricterSites,
 // which has no value of any kind in a fresh profile, throws
-// NS_ERROR_INVALID_ARG (modules/libpref/Preferences.cpp:3935-3938). A default
+// NS_ERROR_INVALID_ARG (modules/libpref/Preferences.cpp:3973-3976). A default
 // value makes it exist, as autoconfig's lockPref() or a policy would; the
 // empty default is the module's own fallback.
 await hiddenWhile("while glyph.shield.stricterSites is locked",
@@ -534,7 +537,7 @@ await hiddenWhile("while glyph.shield.stricterSites is locked",
 await hiddenWhile("while Firefox's pref is not a JSON array",
   () => P.setStringPref(OVR, "not json"), () => P.clearUserPref(OVR));
 // Firefox reads the baseline pref first and imports nothing after an invalid
-// value (FingerprintingWebCompatService.sys.mjs:168-189).
+// value (FingerprintingWebCompatService.sys.mjs:177-200).
 const BASELINE = "privacy.baselineFingerprintingProtection.granularOverrides";
 await hiddenWhile("while the baseline overrides pref is not a JSON array",
   () => P.setStringPref(BASELINE, "not json"), () => P.clearUserPref(BASELINE));
@@ -542,8 +545,9 @@ popup = await openPanel(window);
 check("stricter: shown again once those are undone", toggleShown());
 await closePanel(window);
 
-// A top-level part longer than the schema's 6 letters: Firefox 161 accepts
-// the entries anyway (its validator gets the schema as a string).
+// A top-level part longer than Firefox 161's 6 letters: Firefox 162 checks
+// each entry (FingerprintingWebCompatService.sys.mjs:209-215), and its domain
+// pattern (:24-25) accepts it and the thirdPartyDomain "*".
 check("stricter: long top-level part: the page loaded", await load(window, LONG_URL),
       gBrowser.currentURI.spec);
 popup = await openPanel(window);
@@ -569,6 +573,16 @@ check("stricter: hidden on an IP address", popup?.state == "open" && !toggleShow
 await closePanel(window);
 check("stricter: IP address: the module refuses it and writes nothing",
       GlyphShield.setStricter("127.0.0.1", true) === false &&
+        userValue(SITES) === null && userValue(OVR) === null,
+      `${userValue(SITES)} / ${userValue(OVR)}`);
+// Firefox 162 drops an entry whose domain its pattern rejects, such as one
+// with an underscore (FingerprintingWebCompatService.sys.mjs:24-25, :209-215),
+// so the module refuses such a site rather than write an entry that does
+// nothing.
+check("stricter: a domain Firefox's pattern rejects: the module refuses it",
+      GlyphShield.isValidSite("glyph-stricter.example") &&
+        !GlyphShield.isValidSite("glyph_stricter.example") &&
+        GlyphShield.setStricter("glyph_stricter.example", true) === false &&
         userValue(SITES) === null && userValue(OVR) === null,
       `${userValue(SITES)} / ${userValue(OVR)}`);
 return results;
@@ -625,8 +639,8 @@ await closePanel(win);
 // uBlock Origin running but not allowed in private windows: the row is
 // hidden there (the privateBrowsingAllowed guard), the note still shows.
 // The permission is the one ExtensionSettings' private_browsing grants
-// (toolkit/components/extensions/Extension.sys.mjs:177, :4329-4380);
-// removing it updates the policy at once (remove-permissions, :3561-3586).
+// (toolkit/components/extensions/Extension.sys.mjs:178, :4331-4382);
+// removing it updates the policy at once (remove-permissions, :3562-3587).
 const { ExtensionPermissions } = ChromeUtils.importESModule(
   "resource://gre/modules/ExtensionPermissions.sys.mjs");
 const PB = { permissions: ["internal:privateBrowsingAllowed"], origins: [], data_collection: [] };
@@ -852,7 +866,7 @@ try {
   // Firefox's tracker switch turned off under Strict: its line says trackers
   // are not blocked, and the page still resists fingerprinting.
   const { ContentBlockingAllowList } = ChromeUtils.importESModule(
-    "resource://gre/modules/ContentBlockingAllowList.sys.mjs");
+    "moz-src:///toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs");
   popup = await openPanel(window);
   before = windowContext();
   $(window, "trustpanel-toggle")?.buttonEl?.click();
@@ -894,7 +908,7 @@ try {
         await until(() => $(window, "trustpanel-popup").state == "closed"));
   // openPreferences loads #privacy-glyphStrict; gotoPref then replaces the
   // hash with the pane's own, #privacy (browser/components/preferences/
-  // preferences.js:851-866), so either may be read here.
+  // preferences.js:825-840), so either may be read here.
   check("settings link: Settings opened on the privacy pane in a new tab",
         await until(() => gBrowser.tabs.length == tabsBefore + 1 &&
           ["about:preferences#privacy-glyphStrict", "about:preferences#privacy"]
@@ -905,7 +919,7 @@ try {
   check("settings link: the card is the anchor's target",
         await until(() => strictGroup()?.getAttribute("data-subcategory") == "glyphStrict", 30000));
   // gotoPref's spotlight marks the element with that data-subcategory
-  // (preferences.js:1054-1080): the link landed on Strict mode's card.
+  // (preferences.js:1028-1054): the link landed on Strict mode's card.
   check("settings link: Settings highlights Strict mode's card",
         await until(() => strictGroup()?.classList.contains("spotlight"), 30000),
         strictGroup()?.className);
@@ -939,7 +953,7 @@ try {
       P.lockPref(GEX);
     },
     () => P.unlockPref(GEX));
-  // Firefox's pref has a default (modules/libpref/init/all.js:792).
+  // Firefox's pref has a default (modules/libpref/init/all.js:791).
   await hiddenWhile("while privacy.resistFingerprinting.exemptedDomains is locked",
     () => P.lockPref(EX), () => P.unlockPref(EX));
   popup = await openPanel(window);
