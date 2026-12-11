@@ -349,6 +349,17 @@ jobs:
           if [ ! -f tests/runtime/dns_filtering_check.py ]; then echo "::notice::The build's commit has no tests/runtime/dns_filtering_check.py; nothing to check."; exit 0; fi
           python tests/runtime/dns_filtering_check.py --browser "$EXE"
 
+      # Nothing loads the doh-config or doh-providers Remote Settings
+      # collections, and Settings' DNS over HTTPS provider menu still works
+      # (patches/privacy/doh-no-remote-settings.patch). Every request goes to
+      # a local proxy that records and refuses it.
+      - name: DoH Remote Settings collections removed
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: |
+          if [ ! -f tests/runtime/doh_remote_settings_check.py ]; then echo "::notice::The build's commit has no tests/runtime/doh_remote_settings_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/doh_remote_settings_check.py --browser "$EXE"
+
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back
       # (patches/ui/080-strict-mode-settings.patch); a screenshot is kept.

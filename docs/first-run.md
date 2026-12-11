@@ -543,10 +543,12 @@ is off. So the module does not add this fetch, but it would not avoid it
 either. It
 waits for the user's region (`loadRegion`, `:183-227`), then reads the Remote
 Settings collections `doh-providers` and `doh-config` (`:52-53`, `:320-322`).
-Neither has a dump in the 161 source (`services/settings/dumps/main/` holds
-no `doh-*.json` at the tag), and `get()` with an empty local database pulls
-from the server (`services/settings/RemoteSettingsClient.sys.mjs:476-500`).
-This was read in the code, not observed on the wire.
+`get()` with an empty local database imports the packaged dump, or pulls
+from the server when there is none
+(`services/settings/RemoteSettingsClient.sys.mjs:476-500`). This section first
+said neither has a dump; both do, in `services/settings/static-dumps/main/`
+(packaged by its `moz.build:8-11`), not in `services/settings/dumps/main/`.
+Removed by `patches/privacy/doh-no-remote-settings.patch` (#111).
 
 **`ms-action-allowlists`.** Opening about:welcome loads this collection
 through `AboutWelcomeParent`'s constructor (section 1.2), and ASRouter loads it
@@ -875,9 +877,9 @@ detection for anyone who skips, and the privacy note (sections 2.2, 5 and 6).
    bool says only "the last network filtered", never which one, and never
    leaves the device.
 8. **The Remote Settings uses found in section 3.6**, none on Keep in
-   `docs/DECISIONS.md`: `doh-config` and `doh-providers` (fetched today by
-   `DoHController`'s import of `DoHConfig.sys.mjs`, and also by Glyph's own
-   detection module through `Heuristics.run()`), and `ms-action-allowlists`
+   `docs/DECISIONS.md`: `doh-config` and `doh-providers` (fetched, before #113
+   removed them for #111, by `DoHController`'s import of `DoHConfig.sys.mjs`;
+   Glyph's detection module never loads them, #110), and `ms-action-allowlists`
    (fetched when about:welcome opens, and by ASRouter's init). (a) Record them
    in `docs/DECISIONS.md` (Keep): `doh-providers` feeds Settings' DoH provider
    list (`config/privacy.mjs:3514-3520`), `ms-action-allowlists` lets Mozilla

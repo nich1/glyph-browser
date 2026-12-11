@@ -331,6 +331,14 @@ jobs:
       - name: DNS filtering detection runtime check
         run: python3 tests/runtime/dns_filtering_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
+      # Nothing loads the doh-config or doh-providers Remote Settings
+      # collections: not at startup, not when Settings opens, not at a poll;
+      # the build ships no dump of them, and Settings' DNS over HTTPS provider
+      # menu still works (patches/privacy/doh-no-remote-settings.patch). Every
+      # request goes to a local proxy that records and refuses it.
+      - name: DoH Remote Settings collections removed
+        run: python3 tests/runtime/doh_remote_settings_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back
       # (patches/ui/080-strict-mode-settings.patch); a screenshot is kept.
