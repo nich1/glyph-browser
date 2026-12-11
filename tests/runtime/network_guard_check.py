@@ -22,7 +22,7 @@ makes, in one session:
 3. A request made without the proxy on purpose: network.proxy.type 0 for its
    duration, a fetch of http://192.0.2.1/ (an address for documentation,
    RFC 5737, routed nowhere), with network.http.connection-timeout at 5
-   seconds (modules/libpref/init/all.js:1197) so it ends quickly where
+   seconds (modules/libpref/init/all.js:1196) so it ends quickly where
    nothing refuses it. The stop observer must catch it.
 
 On Linux CI it runs under scripts/ci/net_guard.py with --expect-dst 192.0.2.1

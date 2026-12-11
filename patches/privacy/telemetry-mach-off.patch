@@ -3,7 +3,8 @@ does not install the glean-sdk Python package it would use for that.
 
 From LibreWolf 161.0.1-1 (https://codeberg.org/librewolf/source, commit 20ab89daf0db65407314a4da4f3d02b92f983864),
 patches/disable-data-reporting-at-compile-time.patch (python/mach parts),
-MPL 2.0. Unchanged apart from being split out.
+MPL 2.0. Unchanged apart from being split out, and refreshed against Firefox
+162.0, which pins glean-sdk 71.2.0 (python/sites/mach.txt:61).
 ---
 diff --git a/python/mach/mach/telemetry.py b/python/mach/mach/telemetry.py
 index a867365..e5c51d9 100644
@@ -22,15 +23,15 @@ index a867365..e5c51d9 100644
  
  def arcrc_path():
 diff --git a/python/sites/mach.txt b/python/sites/mach.txt
-index ebdb045..909a265 100644
+index 8559159..e0e6554 100644
 --- a/python/sites/mach.txt
 +++ b/python/sites/mach.txt
 @@ -58,7 +58,7 @@ pth:xpcom/geckoprocesstypes_generator
  pth:xpcom/idl-parser
  # glean-sdk may not be installable if a wheel isn't available
  # and it has to be built from source.
--pypi-optional:glean-sdk==71.0.0:telemetry will not be collected
-+# pypi-optional:glean-sdk==71.0.0:telemetry will not be collected
+-pypi-optional:glean-sdk==71.2.0:telemetry will not be collected
++# pypi-optional:glean-sdk==71.2.0:telemetry will not be collected
  pypi-optional:orjson>=3.10:json operations will be slower in various tools
  # Mach gracefully handles the case where `psutil` is unavailable.
  # We aren't (yet) able to pin packages in automation, so we have to

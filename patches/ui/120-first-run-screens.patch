@@ -5,8 +5,8 @@ GlyphFirstRunScreens.sys.mjs writes four screens to the default branch of
 browser.aboutwelcome.screens at browser-before-ui-startup, unless that pref
 is locked. about:welcome shows them in place of Firefox's own: the
 aboutwelcome feature's "screens" variable falls back to that pref
-(toolkit/components/nimbus/FeatureManifest.yaml:1018-1021; default "" at
-browser/app/profile/firefox.js:2275), and AboutWelcomeChild uses it when set
+(toolkit/components/nimbus/FeatureManifest.yaml:1030-1033; default "" at
+browser/app/profile/firefox.js:2289), and AboutWelcomeChild uses it when set
 (browser/components/aboutwelcome/actors/AboutWelcomeChild.sys.mjs:250-259).
 The screens' buttons write only the namespaced input prefs that
 GlyphFirstRun (070-first-run-choices-module.patch) checks and applies.
@@ -19,7 +19,7 @@ GlyphFirstRun (070-first-run-choices-module.patch) checks and applies.
 3. The encrypted DNS provider, unless the behaviour is the network's DNS.
    "Custom…" opens Settings (OPEN_PREFERENCES_PAGE "privacy-doh",
    toolkit/components/messaging-system/lib/SpecialMessageActions.sys.mjs:
-   963-969; browser/components/preferences/config/LegacyPaneMappings.mjs:22).
+   976-982; browser/components/preferences/config/LegacyPaneMappings.mjs:22).
 4. Search suggestions.
 
 A screen that would write a locked pref is not shown. The module's comment
@@ -89,7 +89,7 @@ new file mode 100644
 + *   evaluates the targeting of the screens not yet visited and swaps in the
 + *   result (:224-234, run on each index change, :288). A screen's selection
 + *   is kept per screen id (:384-392, :474-497), and a multiselect tile keeps
-+ *   the items it first rendered (:6243-6258). So a screen whose content
++ *   the items it first rendered (:6261-6276). So a screen whose content
 + *   depends on the answer just given would first show, and keep, the
 + *   content for the old answer. To avoid that, the screen just left is
 + *   listed twice, the copy ("hold") right after it with the same id: at the
@@ -97,7 +97,7 @@ new file mode 100644
 + *   selection; the next pass drops the hold, because a screen whose id was
 + *   visited is not evaluated again (:224-225), and swaps in the screen for
 + *   the new answer.
-+ * - Radio and checkbox items preselect with defaultValue (:6303-6315) and
++ * - Radio and checkbox items preselect with defaultValue (:6321-6333) and
 + *   their checkedAction or uncheckedAction runs when the primary button is
 + *   pressed, before the button's own actions (:872-874, :942-1000). Items
 + *   of one tile that stand for the same choice share an id, so a later pass

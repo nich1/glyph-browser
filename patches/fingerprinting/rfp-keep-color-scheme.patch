@@ -3,26 +3,26 @@ Glyph: resistFingerprinting no longer tells websites the user prefers light.
 Glyph's Strict mode turns on resistFingerprinting, and Glyph's decision is
 that websites keep their dark version under Strict. Stock Firefox forces
 "light" in Document::GetOverriddenOrEmbedderColorScheme
-(dom/base/Document.cpp:22016-22019) whenever
+(dom/base/Document.cpp:22088-22091) whenever
 ShouldResistFingerprinting(RFPTarget::CSSPrefersColorScheme) is true. That
-call reaches nsRFPService::IsRFPEnabledFor (Document.cpp:18893-18897), which
+call reaches nsRFPService::IsRFPEnabledFor (Document.cpp:18955-18959), which
 returns true for every target in resistFingerprinting mode
-(toolkit/components/resistfingerprinting/nsRFPService.cpp:351-353) after
-asking HandleExceptionalRFPTargets (:296-316, called at :346-349). That is
+(toolkit/components/resistfingerprinting/nsRFPService.cpp:345-347) after
+asking HandleExceptionalRFPTargets (:290-310, called at :340-343). That is
 the only check of the target in C++ (its other mentions are its definition,
 RFPTargets.inc:14, and its JS name, dom/base/ChromeUtils.cpp:2774); the media
 query and the used colour scheme both come through it
 (layout/style/nsMediaFeatures.cpp:307-313, widget/nsXPLookAndFeel.cpp:
-1295-1330, via Document::PreferredColorScheme, Document.cpp:22025-22035).
+1295-1330, via Document::PreferredColorScheme, Document.cpp:22097-22107).
 
 This adds one exceptional case: in resistFingerprinting mode,
 CSSPrefersColorScheme is off. Every other target stays on in that mode, and
 Fingerprinting Protection still honours the target when an override turns
-it on (:355-359), so only resistFingerprinting's colour-scheme spoof
+it on (:349-353), so only resistFingerprinting's colour-scheme spoof
 changes. A page then sees the colour scheme that it would see without
 resistFingerprinting: PreferenceSheet's content scheme, which follows the
 browser theme by default (layout.css.prefers-color-scheme.content-override,
-modules/libpref/init/StaticPrefList.yaml:11497-11505, default 2; layout/style/
+modules/libpref/init/StaticPrefList.yaml:11540-11548, default 2; layout/style/
 PreferenceSheet.cpp:216-223). System colours still use resistFingerprinting's
 fixed stand-ins (RFPTarget::UseStandinsForNativeColors,
 PreferenceSheet.cpp:67-74), in their dark variant when the scheme is dark

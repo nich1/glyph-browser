@@ -20,11 +20,11 @@ strings browser/locales/en-US/browser/aboutDialog.ftl. This patch:
 - points "Glyph Help" (#aboutDialogHelpLink) at the project's page,
   https://github.com/nich1/glyph-browser#readme, as an href, in place of the
   click handler that called openHelpLink("firefox-help"), which opened
-  app.support.baseURL + "firefox-help" (utilityOverlay.js:602-604), Mozilla's
+  app.support.baseURL + "firefox-help" (utilityOverlay.js:598-600), Mozilla's
   support site;
 - removes "Submit Feedback" (#submit-feedback), whose click handler called
   openFeedbackPage(), which opens app.feedback.baseURL
-  (utilityOverlay.js:533-536; https://ideas.mozilla.org/, firefox.js:1702);
+  (utilityOverlay.js:529-532; https://ideas.mozilla.org/, firefox.js:1715);
 - removes "Terms of Use" (www.mozilla.org/about/legal/terms/firefox/) and
   "Privacy Notice" (www.mozilla.org/privacy/firefox/), plain hrefs.
 

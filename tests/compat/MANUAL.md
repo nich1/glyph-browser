@@ -19,7 +19,7 @@ a setting is a failure.
    (`glyph --ProfileManager` from the install folder, `glyph.exe` on
    Windows; then *Create Profile*), or on a clean user
    account. Do not import anything from another browser.
-3. **Stock Firefox next to it.** Have stock Firefox 161.0.1 (the version in
+3. **Stock Firefox next to it.** Have stock Firefox 162.0 (the version in
    `version`) installed with its own fresh profile. When a step fails in
    Glyph, repeat it there: if it fails in stock Firefox too, the problem is
    not Glyph's (record it, but it does not block a release).
@@ -57,7 +57,7 @@ the step. Undo it before the next site (or start a new profile).
 | Canvas readback noise | Shield icon in the address bar > turn Enhanced Tracking Protection off for this site, reload. Turning Fingerprinting Protection off does not remove it (see section X) | `patches/fingerprinting/canvas-randomize-readback.patch` |
 | Total Cookie Protection | Shield icon in the address bar > turn Enhanced Tracking Protection off for this site | `settings/glyph.cfg:84-85` (upstream default, pinned) |
 | Network location | Only for sites that ask for your location | `settings/glyph.cfg:125` |
-| The user agent | `about:support` > *User Agent* must contain `Firefox/161.0` and not `Glyph` | `patches/branding/020-ua-name-firefox.patch` |
+| The user agent | `about:support` > *User Agent* must contain `Firefox/162.0` and not `Glyph` | `patches/branding/020-ua-name-firefox.patch` |
 
 None of the 18 preferences that `docs/librewolf-audit.md` marks **BREAKS
 SITES** is set by Glyph (section 3 of the audit, every row is "skip"; Glyph
@@ -122,7 +122,7 @@ Firefox's 1, audit row **BREAKS SITES**).
 |---|---|---|
 | N1 | Fresh profile again (so DRM is still off). Open `https://www.netflix.com/`, sign in, pick a profile | Browse page with artwork |
 | N2 | Start any title | The same **Enable DRM** bar as S2. After enabling and the reload, the title plays with sound |
-| N3 | While playing, press Ctrl+Shift+Alt+D (Netflix's playback info overlay). Write down the resolution and the video bitrate shown | A resolution is shown; record it in the table. Do the same in stock Firefox 161.0.1 on the same machine and account and record that too |
+| N3 | While playing, press Ctrl+Shift+Alt+D (Netflix's playback info overlay). Write down the resolution and the video bitrate shown | A resolution is shown; record it in the table. Do the same in stock Firefox 162.0 on the same machine and account and record that too |
 | N4 | Seek, pause, full screen, exit full screen | All respond, no black screen |
 
 **Likely cause.** No playback: as S2/S3. Playback at a lower resolution than
@@ -260,7 +260,7 @@ changed pixels: up
 to 255 pixels per read, each colour channel by at most 3, alpha never.
 `tests/runtime/canvas_noise_check.py` checks that on every build, in a local
 page. These rows check what it cannot: whether real sites still work. Do each
-in Glyph and in stock Firefox 161.0.1, side by side.
+in Glyph and in stock Firefox 162.0, side by side.
 
 | ID | Steps | Pass |
 |---|---|---|

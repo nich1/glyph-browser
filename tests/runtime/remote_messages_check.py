@@ -8,8 +8,8 @@ starts headless with a fresh profile and Glyph's own settings, driven over
 Marionette by tests/compat/run.py's Browser. Issue #80: a messaging-system
 message's SET_PREF writes any pref not on its allow list as
 messaging-system-action.<name>
-(toolkit/components/messaging-system/lib/SpecialMessageActions.sys.mjs:486-498
-in Firefox 161.0.1), so a message from Mozilla could write
+(toolkit/components/messaging-system/lib/SpecialMessageActions.sys.mjs:493-505
+in Firefox 162.0), so a message from Mozilla could write
 messaging-system-action.glyph.firstrun.*, which GlyphFirstRun
 (patches/ui/070-first-run-choices-module.patch) applies. settings/glyph.cfg
 locks ASRouter's two providers of Mozilla's messages, "cfr" (Remote Settings)
@@ -26,8 +26,8 @@ In the browser's chrome context the check:
    is asked: an infobar whose impression action is
    SET_PREF glyph.firstrun.suggest = false, run when the infobar is shown,
    without a click (browser/components/asrouter/modules/InfoBar.sys.mjs:
-   373-409). It makes ASRouter reload its providers, as a provider pref
-   change does (ASRouter.sys.mjs:851-857), sends the message's trigger, and
+   372-408). It makes ASRouter reload its providers, as a provider pref
+   change does (ASRouter.sys.mjs:855-861), sends the message's trigger, and
    checks that the message was not loaded and that
    browser.search.suggest.enabled and the input pref are untouched;
 3. sends the same SET_PREF from about:welcome, through its parent actor as
@@ -35,7 +35,7 @@ In the browser's chrome context the check:
    AboutWelcomeParent.sys.mjs:262-263): GlyphFirstRun applies it, so a
    local first-run message still works;
 4. as a control, unlocks the "cfr" pref, gives it Firefox's own value
-   (browser/app/profile/firefox.js:2110) and repeats step 2: the message is
+   (browser/app/profile/firefox.js:2125) and repeats step 2: the message is
    loaded and its SET_PREF turns suggestions off. That shows step 2 can see
    a delivery, and that the lock is what stops it. The lock is put back.
 
@@ -85,7 +85,7 @@ function withTimeout(promise, ms) {
 const P = Services.prefs;
 const BRANCH = "browser.newtabpage.activity-stream.asrouter.providers.";
 const CFR = BRANCH + "cfr", EXPERIMENTS = BRANCH + "messaging-experiments";
-// Firefox 161.0.1's own value (browser/app/profile/firefox.js:2110).
+// Firefox 162.0's own value (browser/app/profile/firefox.js:2125).
 const CFR_FIREFOX = '{"id":"cfr","enabled":true,"type":"remote-settings","collection":"cfr","updateCycleInMs":3600000}';
 const SUG = "browser.search.suggest.enabled";
 const INPUT = "messaging-system-action.glyph.firstrun.suggest";
@@ -121,7 +121,7 @@ check("ASRouter keeps the local onboarding provider",
 
 // 2. A message in the "cfr" collection, from its local database only. An
 // empty language pack collection, so loading a cfr message asks no server
-// for its strings (ASRouter.sys.mjs:353-357, :421-431).
+// for its strings (ASRouter.sys.mjs:354-358, :422-432).
 const MESSAGE = {
   id: MSG_ID,
   template: "infobar",

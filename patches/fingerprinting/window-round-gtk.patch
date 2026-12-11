@@ -6,7 +6,7 @@ outer-to-inner size difference (its frame), so the rounded content size came
 out wrong ("wrong rounding behavior with RFP on GTK platforms", LibreWolf).
 This patch subtracts that difference on GTK only. It only runs when
 resistFingerprinting (the future Strict switch) rounds a new browser window
-(xpfe/appshell/AppWindow.cpp:2389-2396).
+(xpfe/appshell/AppWindow.cpp:2273-2280).
 
 From LibreWolf 161.0.1-1 (https://codeberg.org/librewolf/source, commit 20ab89daf0db65407314a4da4f3d02b92f983864),
 patches/window-round.patch, MPL 2.0. Unchanged; refreshed against Firefox

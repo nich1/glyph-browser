@@ -1,8 +1,8 @@
 Add Glyph's shield section to the trust panel, with a uBlock Origin row.
 
-In Firefox 161 the address bar's shield opens the trust panel:
+In Firefox 162 the address bar's shield opens the trust panel:
 browser.urlbar.trustPanel.featureGate is true (browser/app/profile/
-firefox.js:518), which hides the protections panel's icon
+firefox.js:528), which hides the protections panel's icon
 (browser/themes/shared/identity-block/identity-block.css:346-356) and makes
 gProtectionsHandler.showProtectionsPopup return at once
 (browser/base/content/browser-siteProtections.js:2683-2685).
@@ -34,9 +34,10 @@ browser/**/*.ftl rule (browser/locales/jar.mn:16) and linked from
 browser.xhtml next to protectionsPanel.ftl (:80).
 ---
 diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/browser-trustPanel.js
+index 3c81888..369ec9d 100644
 --- a/browser/base/content/browser-trustPanel.js
 +++ b/browser/base/content/browser-trustPanel.js
-@@ -140,6 +140,9 @@
+@@ -141,6 +141,9 @@ const CLOSING_REASONS = {
    MONITOR_OPENED: "monitorOpened",
  };
  
@@ -46,17 +47,17 @@ diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/b
  // Indexed by the HTTPS-Only menulist values, see #getHttpsOnlyPermission.
  const HTTPS_ONLY_SETTINGS = ["on", "off", "off-temporarily"];
  
-@@ -392,6 +395,9 @@
-         .getElementById("trustpanel-toggle")
-         .addEventListener("click", () => this.#toggleTrackingProtection());
+@@ -415,6 +418,9 @@ class TrustPanel {
        document
+         .getElementById("trackercount-toggle")
+         .addEventListener("click", () => this.#toggleTrackerCount());
++      document
 +        .getElementById("glyph-shield-ublock")
 +        .addEventListener("command", () => this.#openGlyphUBlock());
-+      document
+       document
          .getElementById("identity-popup-remove-cert-exception")
          .addEventListener("click", () => this.#removeCertException());
-       document
-@@ -886,6 +892,62 @@
+@@ -952,6 +958,62 @@ class TrustPanel {
      this.#updateToolbarTrackerCount();
  
      this.#updateBlockerView();
@@ -120,6 +121,7 @@ diff --git a/browser/base/content/browser-trustPanel.js b/browser/base/content/b
  
    #computeTrackerCount(log) {
 diff --git a/browser/base/content/browser.xhtml b/browser/base/content/browser.xhtml
+index 9df83ef..1494eab 100644
 --- a/browser/base/content/browser.xhtml
 +++ b/browser/base/content/browser.xhtml
 @@ -78,6 +78,7 @@
@@ -131,13 +133,13 @@ diff --git a/browser/base/content/browser.xhtml b/browser/base/content/browser.x
    <link rel="localization" href="browser/screenshots.ftl"/>
    <link rel="localization" href="browser/search.ftl"/>
 diff --git a/browser/components/controlcenter/content/trustPanel.inc.xhtml b/browser/components/controlcenter/content/trustPanel.inc.xhtml
+index b55cd43..6cf55e9 100644
 --- a/browser/components/controlcenter/content/trustPanel.inc.xhtml
 +++ b/browser/components/controlcenter/content/trustPanel.inc.xhtml
-@@ -68,6 +68,20 @@
-             <html:moz-toggle data-l10n-attrs="label, description" id="trustpanel-toggle"></html:moz-toggle>
+@@ -69,6 +69,21 @@
            </hbox>
            <label id="trustpanel-etp-description"></label>
-+        </vbox>
+         </vbox>
 +
 +        <!-- Glyph's shield section, kept up to date by
 +             gTrustPanelHandler.#updateGlyphShield (browser-trustPanel.js). -->
@@ -151,11 +153,14 @@ diff --git a/browser/components/controlcenter/content/trustPanel.inc.xhtml b/bro
 +            <label id="glyph-shield-ublock-description" class="trustpanel-section" data-l10n-id="glyph-shield-ublock-description"></label>
 +          </vbox>
 +          <label id="glyph-shield-private-note" class="trustpanel-section" data-l10n-id="glyph-shield-private-note" hidden="true"></label>
-         </vbox>
- 
-         <vbox id="trustpanel-clear-cookies-footer">
++        </vbox>
++
+         <vbox id="trackercount-toggle-section">
+           <hbox id="trackercount-toggle-checkbox-container">
+             <label id="trackercount-toggle-label" data-l10n-id="trustpanel-trackercount-label" class="trustpanel-header"></label>
 diff --git a/browser/locales/en-US/browser/glyph/shield.ftl b/browser/locales/en-US/browser/glyph/shield.ftl
 new file mode 100644
+index 0000000..0783607
 --- /dev/null
 +++ b/browser/locales/en-US/browser/glyph/shield.ftl
 @@ -0,0 +1,13 @@

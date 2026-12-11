@@ -6,7 +6,7 @@ Glyph's repository, section 2.1). Their buttons can write prefs only through
 the SET_PREF special message action, which renames any pref that is not on
 its allow list to "messaging-system-action.<name>"
 (toolkit/components/messaging-system/lib/SpecialMessageActions.sys.mjs:
-486-498) and writes a string, int or bool by the value's type (:499-526).
+493-505) and writes a string, int or bool by the value's type (:512-539).
 So the screens write four namespaced input prefs, and GlyphFirstRun.sys.mjs,
 which observes them, accepts only known values, writes Firefox's prefs and
 clears the input:
@@ -16,32 +16,32 @@ clears the input:
   other pref for it and never logs or sends it. While it has a user value,
   Firefox saves it to the profile's prefs.js on this device (a save is
   queued 500 ms after any pref change, modules/libpref/Preferences.cpp:
-  4055-4067), so it is on disk until cleared. The module clears any other
+  4093-4105), so it is on disk until cleared. The module clears any other
   value at once, clears it when a known DNS behaviour is applied, and clears
   it at every startup.
 - messaging-system-action.glyph.firstrun.dnsMode: "always" sets
   network.trr.mode to 2, "network" to 5, "auto" clears its user value
-  (network.trr.mode: modules/libpref/init/StaticPrefList.yaml:16456-16459,
+  (network.trr.mode: modules/libpref/init/StaticPrefList.yaml:16536-16539,
   uint, default 0; the values are Ci.nsIDNSService.MODE_TRRFIRST and
   MODE_TRROFF, netwerk/dns/nsIDNSService.idl:49, :52; they are what
   Settings' Custom, Off and Default store,
-  browser/components/preferences/config/privacy.mjs:3649-3660).
+  browser/components/preferences/config/privacy.mjs:3550-3561).
 - messaging-system-action.glyph.firstrun.dns: "mullvad" or "cloudflare"
   set network.trr.uri and network.trr.custom_uri to that provider's URL
-  (modules/libpref/init/all.js:3244, :3247, strings, default ""; Settings
-  writes both for a custom provider, config/privacy.mjs:3456-3458,
-  :3739-3757); "quad9", Glyph's default, clears both so glyph.cfg's values
+  (modules/libpref/init/all.js:3248, :3251, strings, default ""; Settings
+  writes both for a custom provider, config/privacy.mjs:3357-3359,
+  :3640-3658); "quad9", Glyph's default, clears both so glyph.cfg's values
   apply; "custom" writes nothing (the screen opens Settings).
 - messaging-system-action.glyph.firstrun.suggest: bool false sets
   browser.search.suggest.enabled to false, true clears its user value
-  (modules/libpref/init/all.js:3436, bool, default true; read by
+  (modules/libpref/init/all.js:3440, bool, default true; read by
   toolkit/components/search/SearchSuggestionController.sys.mjs:23).
 
 Any other value, or a value of another type, is ignored and cleared.
 
 The module starts at browser-before-ui-startup, which BrowserGlue runs from
 final-ui-startup before any window opens
-(browser/components/BrowserGlue.sys.mjs:200-201, :396-428), so the startup
+(browser/components/BrowserGlue.sys.mjs:220-221, :416-448), so the startup
 clear of the use answer cannot race the screens. Input prefs left from an
 earlier session are applied there too. The module opens no connection.
 
@@ -55,7 +55,7 @@ https://cloudflare-dns.com/dns-query
 The DNS choice is also recorded in glyph.dns.firstRunChoice ("always",
 "auto" or "network"; a new string pref with no default). libpref keeps no
 user value set equal to the default (Pref::SetUserValue,
-modules/libpref/Preferences.cpp:936-946), so while glyph.cfg's default network.trr.mode was
+modules/libpref/Preferences.cpp:937-947), so while glyph.cfg's default network.trr.mode was
 2, "always" left no trace and a change of that default would silently
 override it (Glyph issue #99). At startup, while the record stands and
 network.trr.mode has no user value and is not locked, the module sets
@@ -101,7 +101,7 @@ index 0000000..3175083
 + *   module writes no other pref for it and never logs or sends it. While it
 + *   has a user value, Firefox saves it with the other prefs to the profile's
 + *   prefs.js (a save is queued 500 ms after any pref change,
-+ *   modules/libpref/Preferences.cpp:4055-4067), so it is on disk, on this
++ *   modules/libpref/Preferences.cpp:4093-4105), so it is on disk, on this
 + *   device only, until cleared. The module clears any other value at once,
 + *   clears it when a known DNS behaviour is applied (the answer is not
 + *   needed after that), and clears it at every startup in case the page was
@@ -146,7 +146,7 @@ index 0000000..3175083
 +  suggest: INPUT_PREFIX + "suggest",
 +});
 +
-+// Firefox 161.0.1's prefs.
++// Firefox 162.0's prefs.
 +const PREF_TRR_MODE = "network.trr.mode";
 +const PREF_TRR_URI = "network.trr.uri";
 +const PREF_TRR_CUSTOM_URI = "network.trr.custom_uri";

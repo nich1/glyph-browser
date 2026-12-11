@@ -11,7 +11,7 @@ HTTP and HTTPS request is recorded by host and refused, and none may skip the
 proxy (the stop observer of its WATCH; issue #115). It runs twice:
 once with no home region, as a new Glyph profile starts, and once with
 browser.search.region US, the only way a user gets a home region in Glyph
-(the region lookup is off), which in Firefox 161.0.1 is what lets DoHConfig
+(the region lookup is off), which in Firefox 162.0 is what lets DoHConfig
 go on to read its collections (toolkit/components/doh/DoHConfig.sys.mjs:
 183-227, :320-322).
 
@@ -31,7 +31,7 @@ for each collection:
   (".../collections/doh-config/..."), seen by an observer of
   "http-on-opening-request" from the moment Marionette is connected;
 - whether the profile's Remote Settings database holds any data for it
-  (Database.getLastModified, services/settings/Database.sys.mjs:189): a get()
+  (Database.getLastModified, services/settings/Database.sys.mjs:191): a get()
   or a sync fills it, from the packaged dump or from the server.
 
 It also records whether DoHController.sys.mjs and DoHConfig.sys.mjs are
@@ -44,7 +44,7 @@ Utils.fetchLatestChanges for one poll with a server answer listing
 main/doh-config, main/doh-providers and, as a control, main/example (whose
 dump Firefox ships, services/settings/dumps/main/moz.build:26), each newer
 than any copy, and for that poll points Utils.SERVER_URL (read by each
-client's sync, RemoteSettingsClient.sys.mjs:392) at a local Remote Settings
+client's sync, RemoteSettingsClient.sys.mjs:404) at a local Remote Settings
 server (LocalServer), which records each changeset asked for and answers with
 an empty one. The control must be synced (its changeset asked of the local
 server, its sync logged), or the poll proved nothing; neither DoH collection
@@ -89,7 +89,7 @@ BrowserComponents.manifest:183) and imports DoHConfig, which creates both
 clients as it loads (DoHConfig.sys.mjs:52-53, :430); with a home region it
 reads both, which imports the packaged dumps
 (services/settings/static-dumps/main/moz.build:8-11;
-RemoteSettingsClient.sys.mjs:476-500), and the poll syncs both. With no
+RemoteSettingsClient.sys.mjs:488-512), and the poll syncs both. With no
 region, a build of main still imported both at startup from Mozilla's
 startup bundle (#113, CI run 48793248196; it reached Mozilla by
 skipping the proxy, issue #115). Its output starts with what it
@@ -180,7 +180,7 @@ return doc.getElementById("dohBox") ? "doh" : "loading";
 """
 
 # The DNS over HTTPS page: the pane the "Advanced settings" button loads
-# (browser/components/preferences/config/privacy.mjs:1124-1129; pane name from
+# (browser/components/preferences/config/privacy.mjs:895-900; pane name from
 # setting-element.mjs:27-31).
 OPEN_DOH = """
 gBrowser.selectedBrowser.contentWindow.gotoPref("paneDnsOverHttps");
@@ -188,7 +188,7 @@ return true;
 """
 
 # The provider menu as Settings builds it (dohProviderSelect,
-# config/privacy.mjs:3759-3850) and as the page renders it (moz-option
+# config/privacy.mjs:3660-3751) and as the page renders it (moz-option
 # children of the moz-select, setting-control.mjs:72).
 DOH_UI = f"""
 const win = gBrowser.selectedBrowser.contentWindow;
@@ -263,7 +263,7 @@ return {{ error, server: Utils.SERVER_URL }};
 # one changeset per collection named. Firefox pulls the bundle the first time
 # a client with no local data and no dump is read, and imports every
 # collection in it, registering a client for each
-# (remote-settings.sys.mjs:258-339; RemoteSettingsClient.sys.mjs:493). Mozilla's
+# (remote-settings.sys.mjs:258-339; RemoteSettingsClient.sys.mjs:505). Mozilla's
 # bundle carries doh-config and doh-providers: a Glyph build of main imported
 # both from it at startup. The fake changesets carry no signature, so a
 # collection that is not skipped logs "Verify signature of bundled changeset"

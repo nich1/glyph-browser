@@ -6,46 +6,46 @@ While GlyphStrict.enabled (patches/ui/040-strict-mode-module.patch), the
 shield section of patches/ui/090-shield-section.patch shows:
 
 - "Strict mode is on", with a Settings button that closes the panel and
-  calls openPreferences("privacy-glyphStrict"), as browser.js:1163 does for
+  calls openPreferences("privacy-glyphStrict"), as browser.js:1173 does for
   "privacy-sitedata": it switches to an open Settings tab or opens one in
   front, at about:preferences#privacy-glyphStrict
-  (browser/base/content/utilityOverlay.js:438-520, switchToTabHavingURI at
-  :495-497). gotoPref splits the hash at its first "-" into the pane and a
-  subcategory (browser/components/preferences/preferences.js:770-779);
+  (browser/base/content/utilityOverlay.js:434-516, switchToTabHavingURI at
+  :491-493). gotoPref splits the hash at its first "-" into the pane and a
+  subcategory (browser/components/preferences/preferences.js:738-747);
   resolveLegacyCategory, applied because browser.settings-redesign.enabled
-  is locked true (browser/app/profile/firefox.js:3912), has no mapping for
+  is locked true (browser/app/profile/firefox.js:3965), has no mapping for
   "privacy-glyphStrict" or "privacy" and returns them unchanged
   (browser/components/preferences/config/LegacyPaneMappings.mjs:119-130);
   spotlight then scrolls to the element whose data-subcategory names it
-  (preferences.js:1054-1080). The Strict card of patch 080 gets that
+  (preferences.js:1028-1054). The Strict card of patch 080 gets that
   attribute from its group's subcategory
   (browser/components/preferences/widgets/setting-group/
-  setting-group.mjs:155-157).
+  setting-group.mjs:154-156).
 - The "Resist fingerprinting on this site" switch, a moz-toggle, on while
   the site is not excepted. Turning it off adds the page's base domain as
   "site" and "*.site" to glyph.strict.exemptedDomains, the list the Settings
   card of patch 085 shows; turning it on removes both entries and keeps the
   others. GlyphStrict observes the list and, while Strict is on, copies it
   into privacy.resistFingerprinting.exemptedDomains after Firefox's default
-  entry (modules/libpref/init/all.js:792), which Firefox re-reads when it
+  entry (modules/libpref/init/all.js:791), which Firefox re-reads when it
   changes (nsRFPService::GetExemptedDomainsLowercase,
-  toolkit/components/resistfingerprinting/nsRFPService.cpp:3181-3207). An
+  toolkit/components/resistfingerprinting/nsRFPService.cpp:3207-3233). An
   entry starting with "*." matches only subdomains
-  (nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13479-13554),
+  (nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13550-13625),
   hence two entries. Switching closes the panel and reloads the tab, as
-  Firefox's own switch does (browser-trustPanel.js:1339-1350). Its
+  Firefox's own switch does (browser-trustPanel.js:1407-1418). Its
   accessible name names the host, as Firefox's switch's does
-  (browser/locales/en-US/browser/browser.ftl:1710-1715).
+  (browser/locales/en-US/browser/browser.ftl:1759-1764).
 - Under Firefox's tracking protection switch, a line saying what that switch
-  does under Strict in place of Firefox's own (browser.ftl:1717-1718, picked
-  by #updateMainView from the switch's state, browser-trustPanel.js:777-838,
-  #trackingProtectionEnabled at :1233-1238). With the switch on: it blocks
+  does under Strict in place of Firefox's own (browser.ftl:1766-1767, picked
+  by #updateMainView from the switch's state, browser-trustPanel.js:832-899,
+  #trackingProtectionEnabled at :1301-1306). With the switch on: it blocks
   trackers, and turning it off leaves resistFingerprinting on. With it off
   (the site on Firefox's allow list): trackers are not blocked, and
   resistFingerprinting stays on. With resistFingerprinting on, the allow
   list is not used to exempt a page
   (nsContentUtils::ETPSaysShouldNotResistFingerprinting,
-  nsContentUtils.cpp:2775-2790).
+  nsContentUtils.cpp:2804-2819).
 
 The switch is hidden where it would change nothing:
 
@@ -53,13 +53,13 @@ The switch is hidden where it would change nothing:
   handler also writes nothing from a private window, because the list is a
   pref saved to disk that applies to every window;
 - on pages that are not http or https: IsURIInList matches only those
-  schemes (nsContentUtils.cpp:13494-13498);
+  schemes (nsContentUtils.cpp:13565-13569);
 - on pages without a base domain (an IP address), for which
   Services.eTLD throws; GlyphStrict.canSetExempted accepts only a base
   domain as Services.eTLD gives it;
 - while glyph.strict.exemptedDomains or
   privacy.resistFingerprinting.exemptedDomains is locked: a locked pref
-  reads its locked value (modules/libpref/Preferences.cpp:1290), so a
+  reads its locked value (modules/libpref/Preferences.cpp:1291), so a
   change would not take effect. The Settings card disables its list in the
   same cases.
 
@@ -280,7 +280,7 @@ index c6f44a8..c54106d 100644
 +   * throws for an IP address and for a host with no base domain), and
 +   * neither glyph.strict.exemptedDomains nor Firefox's pref it is copied into
 +   * is locked (a locked pref reads its locked value,
-+   * modules/libpref/Preferences.cpp:1290, so a change would not take effect).
++   * modules/libpref/Preferences.cpp:1291, so a change would not take effect).
 +   *
 +   * @param {string|null} site
 +   * @returns {boolean}
@@ -305,7 +305,7 @@ index c6f44a8..c54106d 100644
 +  /**
 +   * Whether a site is excepted: Glyph's list holds the site or "*.site", the
 +   * two entries an exception is made of ("*." matches only subdomains,
-+   * nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13479-13554).
++   * nsContentUtils::IsURIInList, dom/base/nsContentUtils.cpp:13550-13625).
 +   * The Settings card shows the two as one row. Other entries that match
 +   * the site's pages, such as "www.site" added by hand, are not counted:
 +   * the shield's switch then shows on although those pages are excepted.

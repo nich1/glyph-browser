@@ -7,7 +7,7 @@ palette's cyan at the same step as the orange it replaces, as 050 did.
 
 - Selected tab border, Firefox View button, menu separators, feature
   callouts: all draw --tab-border-color-accent (browser/themes/shared/
-  tabbrowser/tabs.css:1089, :3240; customizableui/panelUI-shared.css:1812;
+  tabbrowser/tabs.css:1099, :3277; customizableui/panelUI-shared.css:1823;
   browser/components/asrouter/modules/FeatureCallout.sys.mjs:2392), a
   linear-gradient from --tab-border-color-selected-leading (violet-30) to
   --tab-border-color-selected-trailing (tab.tokens.css:115-117). The trailing
@@ -18,7 +18,7 @@ palette's cyan at the same step as the orange it replaces, as 050 did.
   sidebar-opentabs.css:35) and the AI chatbot promo border
   (genai/content/chatbot-promo.css:18): the light-scheme orange-30 end
   becomes cyan-30. Their dark-scheme end is violet-50 and stays.
-- The text-selection callout's edge (tabbrowser/content-area.css:1024):
+- The text-selection callout's edge (tabbrowser/content-area.css:1043):
   orange-30 becomes cyan-30.
 - The AI chatbot footer promo tint (genai/chat.css:252): orange-10 and
   orange-70 become cyan-10 and cyan-70, the values 050 chose.
@@ -27,11 +27,11 @@ palette's cyan at the same step as the orange it replaces, as 050 did.
   window, e.g. OnboardingMessageProvider.sys.mjs:502): a hard-coded copy of
   the tab accent, linear-gradient(96deg, #B89CFF 20.68%, #FF9565 79.34%),
   under browser.nova.enabled. #FF9565 becomes #4CC4E1 in the shipped
-  aboutwelcome.css:1886, :2715 and aboutwelcome.bundle.js:1991 (packaged by
+  aboutwelcome.css:1969, :2798 and aboutwelcome.bundle.js:1991 (packaged by
   browser/components/aboutwelcome/jar.mn:6-7), in their asrouter copies
-  (asrouter-newtab-multistage.css:1889, :2718, .bundle.js:5117) and in the
-  sources they are built from (content-src/styles/_multistage.scss:919,
-  :1758; content-src/components/MultiStageProtonScreen.jsx:844).
+  (asrouter-newtab-multistage.css:1972, :2801, .bundle.js:5120) and in the
+  sources they are built from (content-src/styles/_multistage.scss:1023,
+  :1862; content-src/components/MultiStageProtonScreen.jsx:844).
 - The theme previews: the default and Dark/Light theme card in about:addons
   (toolkit/mozapps/extensions/default-theme/preview-nova.svg:22, :39, :42,
   picked in aboutaddons-utils.mjs:749-769) and the theme picker swatch
@@ -42,7 +42,7 @@ Tab group colours, container colours and the Nova "Spark" theme's own
 orange are not the accent and are unchanged.
 ---
 diff --git a/browser/components/aboutwelcome/content/aboutwelcome.bundle.js b/browser/components/aboutwelcome/content/aboutwelcome.bundle.js
-index d9834c8..31161d4 100644
+index 446c218..bf83d8e 100644
 --- a/browser/components/aboutwelcome/content/aboutwelcome.bundle.js
 +++ b/browser/components/aboutwelcome/content/aboutwelcome.bundle.js
 @@ -1988,7 +1988,7 @@ class ProtonScreen extends (react__WEBPACK_IMPORTED_MODULE_0___default().PureCom
@@ -55,10 +55,10 @@ index d9834c8..31161d4 100644
        const combinedBackgroundStatic = content.background_static && content.zap_border ? `${gradient} border-box border-area, image(${content.background_static}) padding-box` : content.background_static;
        return this.props.animationsPaused && content.background_static ? combinedBackgroundStatic : combinedBackground;
 diff --git a/browser/components/aboutwelcome/content/aboutwelcome.css b/browser/components/aboutwelcome/content/aboutwelcome.css
-index c33d803..22e30e1 100644
+index cb80b4b..87fa981 100644
 --- a/browser/components/aboutwelcome/content/aboutwelcome.css
 +++ b/browser/components/aboutwelcome/content/aboutwelcome.css
-@@ -1883,7 +1883,7 @@ html {
+@@ -1966,7 +1966,7 @@ html {
  }
  @media (not (prefers-contrast)) and (-moz-pref("browser.nova.enabled")) {
    .onboardingContainer .screen[pos=center].zap-border .main-content {
@@ -67,7 +67,7 @@ index c33d803..22e30e1 100644
      border: 1px solid transparent;
    }
    .onboardingContainer .screen[pos=center].zap-shadow .section-main::before {
-@@ -2712,7 +2712,7 @@ html {
+@@ -2795,7 +2795,7 @@ html {
  }
  @media (not (prefers-contrast)) and (-moz-pref("browser.nova.enabled")) {
    .onboardingContainer .screen[pos=split]:where(:not([fullscreen])).zap-border::before {
@@ -77,7 +77,7 @@ index c33d803..22e30e1 100644
    }
    .onboardingContainer .screen[pos=split]:where(:not([fullscreen])).zap-shadow::before {
 diff --git a/browser/components/asrouter/content-src/components/MultiStageProtonScreen.jsx b/browser/components/asrouter/content-src/components/MultiStageProtonScreen.jsx
-index 8d24355..d9a14cc 100644
+index a3cb25a..863bd64 100644
 --- a/browser/components/asrouter/content-src/components/MultiStageProtonScreen.jsx
 +++ b/browser/components/asrouter/content-src/components/MultiStageProtonScreen.jsx
 @@ -841,7 +841,7 @@ export class ProtonScreen extends React.PureComponent {
@@ -90,10 +90,10 @@ index 8d24355..d9a14cc 100644
          content.background && content.zap_border
            ? `${gradient} border-box border-area, image(${content.background}) padding-box`
 diff --git a/browser/components/asrouter/content-src/styles/_multistage.scss b/browser/components/asrouter/content-src/styles/_multistage.scss
-index a2deb2f..3b13a07 100644
+index 5933fcf..d94eb38 100644
 --- a/browser/components/asrouter/content-src/styles/_multistage.scss
 +++ b/browser/components/asrouter/content-src/styles/_multistage.scss
-@@ -916,7 +916,7 @@ html {
+@@ -1020,7 +1020,7 @@ html {
          // Nova gradient border
          &.zap-border {
            .main-content {
@@ -102,7 +102,7 @@ index a2deb2f..3b13a07 100644
              border: 1px solid transparent;
            }
          }
-@@ -1755,7 +1755,7 @@ html {
+@@ -1859,7 +1859,7 @@ html {
            // Nova gradient border for split layout
            &.zap-border {
              &::before {
@@ -112,10 +112,10 @@ index a2deb2f..3b13a07 100644
              }
            }
 diff --git a/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.bundle.js b/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.bundle.js
-index 69c6620..8447ade 100644
+index 5ee32ae..f13ac5e 100644
 --- a/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.bundle.js
 +++ b/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.bundle.js
-@@ -5114,7 +5114,7 @@ class ProtonScreen extends (external_React_default()).PureComponent {
+@@ -5117,7 +5117,7 @@ class ProtonScreen extends (external_React_default()).PureComponent {
    }
    getEffectiveBackground(content) {
      if (!["split", "card-stack"].includes(content.position)) {
@@ -125,10 +125,10 @@ index 69c6620..8447ade 100644
        const combinedBackgroundStatic = content.background_static && content.zap_border ? `${gradient} border-box border-area, image(${content.background_static}) padding-box` : content.background_static;
        return this.props.animationsPaused && content.background_static ? combinedBackgroundStatic : combinedBackground;
 diff --git a/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.css b/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.css
-index 68e9152..0502a67 100644
+index bff3aab..a7bfbb3 100644
 --- a/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.css
 +++ b/browser/components/asrouter/content/components/asrouter-newtab-multistage/asrouter-newtab-multistage.css
-@@ -1886,7 +1886,7 @@ html {
+@@ -1969,7 +1969,7 @@ html {
  }
  @media (not (prefers-contrast)) and (-moz-pref("browser.nova.enabled")) {
    .onboardingContainer .screen[pos=center].zap-border .main-content {
@@ -137,7 +137,7 @@ index 68e9152..0502a67 100644
      border: 1px solid transparent;
    }
    .onboardingContainer .screen[pos=center].zap-shadow .section-main::before {
-@@ -2715,7 +2715,7 @@ html {
+@@ -2798,7 +2798,7 @@ html {
  }
  @media (not (prefers-contrast)) and (-moz-pref("browser.nova.enabled")) {
    .onboardingContainer .screen[pos=split]:where(:not([fullscreen])).zap-border::before {
@@ -173,7 +173,7 @@ index 5be0951..a9f3ce2 100644
    color: var(--panel-text-color);
    border-radius: var(--promo-border-radius);
 diff --git a/browser/components/sidebar/sidebar-opentabs.css b/browser/components/sidebar/sidebar-opentabs.css
-index 7c82343..1f35743 100644
+index 490ac77..f7040c1 100644
 --- a/browser/components/sidebar/sidebar-opentabs.css
 +++ b/browser/components/sidebar/sidebar-opentabs.css
 @@ -32,7 +32,7 @@
@@ -186,7 +186,7 @@ index 7c82343..1f35743 100644
    }
  }
 diff --git a/browser/components/sidebar/sidebar-tab-row.css b/browser/components/sidebar/sidebar-tab-row.css
-index 7d4a267..8afcc79 100644
+index 2eac278..d00ac31 100644
 --- a/browser/components/sidebar/sidebar-tab-row.css
 +++ b/browser/components/sidebar/sidebar-tab-row.css
 @@ -137,7 +137,7 @@
@@ -199,7 +199,7 @@ index 7d4a267..8afcc79 100644
  }
  
 diff --git a/browser/themes/ThemesList.sys.mjs b/browser/themes/ThemesList.sys.mjs
-index 5480890..e7c1d12 100644
+index a27736c..afd60bb 100644
 --- a/browser/themes/ThemesList.sys.mjs
 +++ b/browser/themes/ThemesList.sys.mjs
 @@ -78,11 +78,11 @@ export const FIREFOX_THEMES_LIST = [
@@ -217,10 +217,10 @@ index 5480890..e7c1d12 100644
      },
    },
 diff --git a/browser/themes/shared/tabbrowser/content-area.css b/browser/themes/shared/tabbrowser/content-area.css
-index ab74093..2ba2f78 100644
+index 2e84e99..9e2c7a1 100644
 --- a/browser/themes/shared/tabbrowser/content-area.css
 +++ b/browser/themes/shared/tabbrowser/content-area.css
-@@ -1021,7 +1021,7 @@ split-view-footer {
+@@ -1040,7 +1040,7 @@ address-footer {
    --panel-padding: var(--selection-callout-caret-room) 0;
    --selection-callout-edge-fill: var(--panel-background-color);
    --selection-callout-edge-start: var(--color-violet-30);
@@ -230,7 +230,7 @@ index ab74093..2ba2f78 100644
  
    @media (forced-colors) {
 diff --git a/browser/themes/shared/tabbrowser/tab.nova.tokens.json b/browser/themes/shared/tabbrowser/tab.nova.tokens.json
-index cfc1cc7..3f24cc7 100644
+index 704cc01..8e9e921 100644
 --- a/browser/themes/shared/tabbrowser/tab.nova.tokens.json
 +++ b/browser/themes/shared/tabbrowser/tab.nova.tokens.json
 @@ -39,7 +39,7 @@
@@ -243,7 +243,7 @@ index cfc1cc7..3f24cc7 100644
            }
          }
 diff --git a/browser/themes/shared/tabbrowser/tab.tokens.css b/browser/themes/shared/tabbrowser/tab.tokens.css
-index 04e41ef..421ba70 100644
+index 2e254ea..dfe046c 100644
 --- a/browser/themes/shared/tabbrowser/tab.tokens.css
 +++ b/browser/themes/shared/tabbrowser/tab.tokens.css
 @@ -114,7 +114,7 @@
@@ -254,7 +254,7 @@ index 04e41ef..421ba70 100644
 +      --tab-border-color-selected-trailing: var(--color-cyan-30);
        --tab-box-shadow-selected: none;
        --tab-container-margin-inline-pinned-expanded: 4px;
-       --tab-group-blue: light-dark(var(--color-blue-50), var(--color-blue-30));
+       --tab-icon-fill-loading: var(--color-accent-primary);
 diff --git a/toolkit/mozapps/extensions/default-theme/preview-nova.svg b/toolkit/mozapps/extensions/default-theme/preview-nova.svg
 index 319fbf7..cabed34 100644
 --- a/toolkit/mozapps/extensions/default-theme/preview-nova.svg

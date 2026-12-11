@@ -1,10 +1,10 @@
 Glyph: download OpenH264 and Widevine only when they are needed.
 
 Firefox runs a plugin check at every startup's first idle moment
-(browser/components/BrowserGlue.sys.mjs:1218-1226): it asks Mozilla's plugin
+(browser/components/BrowserGlue.sys.mjs:1239-1247): it asks Mozilla's plugin
 service (media.gmp-manager.url, aus5.mozilla.org, modules/libpref/init/
-all.js:3460) and, for Widevine, Google's update service
-(media.gmp-manager.chromium-update-url, browser/app/profile/firefox.js:2630;
+all.js:3464) and, for Widevine, Google's update service
+(media.gmp-manager.chromium-update-url, browser/app/profile/firefox.js:2671;
 toolkit/modules/GMPInstallManager.sys.mjs:391-430, before it looks at whether
 Widevine is wanted), then downloads OpenH264 from Cisco
 (ciscobinary.openh264.org). Widevine itself is not downloaded while EME is
@@ -27,14 +27,14 @@ GMPInstallManager's own check honours (GMPInstallManager.sys.mjs:534-541,
    plugin's applyBackgroundUpdates, which counted only a user value of the
    autoupdate pref (media.{0}.autoupdate, GMPUtils.sys.mjs:171; isSet,
    :289-291) and otherwise followed
-   extensions.update.autoUpdateDefault (AddonManager.sys.mjs:4595-4615), so
+   extensions.update.autoUpdateDefault (AddonManager.sys.mjs:4596-4616), so
    it would download OpenH264 a day after the last check. A default value
    set by autoconfig now counts too.
 3. GMPInstallManager.sys.mjs: checkForAddons (:374) asks Google's update
    service about every listed plugin that allows it
    (adjustForChromiumUpdateService, :391-430; Widevine allows it,
    media.gmp-widevinecdm.allow-chromium-update, browser/app/profile/
-   firefox.js:2634), hidden or not, so any plugin check, OpenH264's
+   firefox.js:2675), hidden or not, so any plugin check, OpenH264's
    included, asked about Widevine with DRM off. It now skips a plugin
    GMPUtils.isPluginHidden reports hidden (GMPUtils.sys.mjs:27-41), as the
    install step already does (:603).
@@ -43,14 +43,14 @@ GMPInstallManager's own check honours (GMPInstallManager.sys.mjs:534-541,
    there (dom/media/webrtc/jsapi/DefaultCodecPreferences.cpp:23-42). The
    first WebRTC connection a site starts (the rtcpeer:Request that
    createOffer and createAnswer send, dom/media/PeerConnection.sys.mjs:
-   916-941) now turns OpenH264's updates on and runs the check at once, as
+   926-951) now turns OpenH264's updates on and runs the check at once, as
    GMPProvider does for Widevine (GMPProvider.sys.mjs:557-574). That first
    connection was negotiated before the codec arrived, so it goes without
    H.264 from OpenH264; later ones have it. From then on Firefox keeps
    OpenH264 updated, the startup check included. This happens once per
    profile (glyph.openh264.requested), so a user who turns the updates off
    afterwards keeps them off: setting a pref to its default value clears the
-   user value (modules/libpref/Preferences.cpp:939-942), so a user's false
+   user value (modules/libpref/Preferences.cpp:940-943), so a user's false
    cannot be told from Glyph's. OpenH264 turned off
    (media.gmp-gmpopenh264.enabled, Never Activate) is left alone. A private
    window's connection does the same as any other: the plugin is

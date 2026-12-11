@@ -66,7 +66,7 @@ LOCKPREF = _cp.LOCKPREF
 
 # Prefs Firefox Suggest's enterprise policy sets (docs/DEFAULTS.md, "Firefox
 # Suggest"); reported for their value, not checked against glyph.cfg.
-# Names: browser/app/profile/firefox.js:584, :596, :617 at Firefox 161.0.1.
+# Names: browser/app/profile/firefox.js:598, :610, :631 at Firefox 162.0.
 EXTRA_PREFS = [
     "browser.urlbar.suggest.quicksuggest.all",
     "browser.urlbar.suggest.quicksuggest.sponsored",
