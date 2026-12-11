@@ -73,9 +73,18 @@ rotating order. Medians are shown, and all samples are in each run's
 | Firefox + uBlock Origin, its default lists | 1014 (886-1307) | (no sample) | 846 (n=2) | 569 (n=2) |
 | Glyph, uBlock Origin's default lists | | | 752 (497-793) | 527 (523-529) |
 
-Some Firefox samples are missing. The launch ended with "pages did not
-load" and exit code 0: the launcher had exited and no browser process was
-left in its tree. Only official Firefox and its copies did this, on new
+Some samples are missing, and run B ended in failure: its Firefox with
+uBlock Origin's default lists had no sample at all, and `bench.py` exits 1
+when a browser has none. The failures were of three kinds:
+
+- "pages did not load" with exit code 0 (runs A to D);
+- "pages did not load" with exit code None, the browser still running
+  (run A);
+- warm-up launches that sent no report within 90 seconds (runs A, B, C
+  and D).
+
+In the exit-code-0 failures, the launcher had exited and no browser process
+was left in its tree. Only official Firefox and its copies did this, on new
 profiles and on warm ones alike. It was first taken for a browser restarting
 itself, which the tree walk could not follow. That fix is in (see
 [Benchmark fixes](#benchmark-fixes)), but run D still had the early exits,
@@ -164,11 +173,13 @@ not, so uBlock Origin downloads it on the first start.
   and 131 MB in Firefox, against 152 MB and 151 MB with Glyph's lists. The
   totals are Glyph 527 against 550 MB and Firefox with uBlock Origin 569
   against 596 MB.
-- **On the first start,** the phishing list makes the first compile larger
-  (Firefox's extension process: 564 MB against 346 MB, run A, one sample
-  with Glyph's lists). The run C numbers point the other way: after 120 seconds
-  on a new profile, the default-lists variants were still higher. So the
-  list's share of the first-start peak is not pinned down.
+- **On the first start,** one sample suggests that the phishing list makes
+  the first compile larger: Firefox's extension process was 564 MB with
+  Glyph's lists against 346 MB with the defaults (run A; only one sample
+  with Glyph's lists). Run C points the other way: after 120 seconds on a
+  new profile, the default-lists variants were higher (Glyph 752 MB with the
+  defaults against 493 MB with its own lists). The list's share of the
+  first-start peak is not established.
 
 ### 3. A first-run cost
 
@@ -245,7 +256,7 @@ Glyph uses about 8 % less memory than Firefox.
 
 ## Options for the owner
 
-Each of these trades privacy for memory. None is recommended.
+Options B to D trade privacy for memory, and none of them is recommended. A is the recommendation.
 
 | Option | Memory saved | Cost to privacy |
 |---|---|---|
@@ -264,7 +275,11 @@ In `scripts/bench/bench.py`:
   parent is no longer counted or killed. `bench.py selftest` covers the case.
 - **Restarts.** Every process found in the tree remains a starting point for
   the walk. A browser whose main process starts a new one and exits is
-  still followed (selftest, and a local test with dummy processes). This did
+  still followed (selftest, and a local test with dummy processes). Each
+  such process is remembered with its creation time. If its id later
+  belongs to a process with another creation time, that process is not
+  taken, nor are the processes it started. A process whose creation time
+  cannot be read is left out and named in the log. This did
   not stop official Firefox's early exits described under Results.
 - **Switches** for this investigation: `--measure` (browsers with changes),
   `--metrics`, `--settle`, `--warm` and `--procinfo`. The workflow passes
