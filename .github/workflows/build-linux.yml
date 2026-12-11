@@ -305,6 +305,12 @@ jobs:
       - name: First-run choices runtime check
         run: python3 tests/runtime/firstrun_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
+      # Only local messages can run SET_PREF on the first-run inputs: a
+      # message in the "cfr" collection is not loaded and its SET_PREF is not
+      # delivered, about:welcome's still applies (settings/glyph.cfg, issue #80).
+      - name: Remote messages runtime check
+        run: python3 tests/runtime/remote_messages_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
       # Glyph's first-run screens in about:welcome on a new profile, each
       # answer clicked or typed through and the prefs read back
       # (patches/ui/120-first-run-screens.patch); screenshots are kept.
@@ -325,6 +331,14 @@ jobs:
       # profiles from earlier builds (patches/ui/140-dns-filtering-detection.patch).
       - name: DNS filtering detection runtime check
         run: python3 tests/runtime/dns_filtering_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
+      # Nothing loads the doh-config or doh-providers Remote Settings
+      # collections: not at startup, not when Settings opens, not at a poll;
+      # the build ships no dump of them, and Settings' DNS over HTTPS provider
+      # menu still works (patches/privacy/doh-no-remote-settings.patch). Every
+      # request goes to a local proxy that records and refuses it.
+      - name: DoH Remote Settings collections removed
+        run: python3 tests/runtime/doh_remote_settings_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
       # The Strict mode card in Settings, clicked in about:preferences#privacy,
       # with GlyphStrict's state and the prefs read back
