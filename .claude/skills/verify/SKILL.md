@@ -143,8 +143,9 @@ zizmor) catch some of these; the rest only you can check.
   (a runtime test can lock a pref, or rewrite `distribution/policies.json`
   and send `EnterprisePolicies:Restart`), and delete the guard to see the
   test fail (#78). A locked pref reads its default, not its user value
-  (`Preferences.cpp:1290`): code that compares or restores user values must
-  read behind the lock, and the test must lock the pref at a value other
+  (`Preferences.cpp:1290`), and setting a user value equal to the default
+  clears it instead (`Preferences.cpp:940-947`): code that compares or
+  restores user values must read behind the lock, and the test must lock the pref at a value other
   than the one the code wrote. Read the control's text in each of those
   states too (#78).
 - **New UI is checked as assistive technology and the keyboard reach it.**

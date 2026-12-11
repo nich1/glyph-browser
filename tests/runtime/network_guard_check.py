@@ -84,7 +84,10 @@ try {
 } catch (e) {
   error = String(e);
 } finally {
-  // Put back what was there: the user value, or none.
+  // Put back what was there: the user value, or none. Setting a user value
+  // equal to the default clears it instead (modules/libpref/Preferences.cpp:
+  // 940-947), so a harness value of false over Glyph's locked false comes back
+  // as no user value, which reads the same.
   if (hadUserValue) {
     P.setBoolPref(name, before);
   } else {
@@ -177,10 +180,10 @@ def main(argv=None):
             caught = [d for d in direct if d["left"] and urlsplit(d["url"]).hostname == host]
             check("2. with network.proxy.allow_bypass true, Remote Settings retries without the proxy, "
                   "and the stop observer catches it", caught, direct)
-            check("2. ... and the pref is false again afterwards, locked again if it was, with a user value "
-                  "only if it had one",
+            check("2. ... and the pref is false again afterwards, locked again if it was, and left with no "
+                  "user value it did not have",
                   browser.script("chrome", 'return Services.prefs.getBoolPref("network.proxy.allow_bypass");')
-                  is False and got["relocked"] == got["locked"] and got["userValueAfter"] == got["hadUserValue"],
+                  is False and got["relocked"] == got["locked"] and (got["hadUserValue"] or not got["userValueAfter"]),
                   got)
 
             # 3. A request without the proxy, on purpose.
