@@ -467,14 +467,16 @@ approval stays.
 
 | Environment | Required reviewer | Deployment refs | Secrets |
 |---|---|---|---|
-| `release` | the owner | tags `v*.*.*-*` (`v0.1.1-161.0.1`), and `main` (for the dispatch mode) | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` |
+| `release` | the owner | tags `v*.*.*-*` (`v0.1.1-161.0.1`) and `v*-beta.*`, and `main` (for the dispatch mode) | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` |
 | `nightly` | none (decision 2) | `main` | the same two secrets |
-| `feed` | none | `main`, tags `v*.*.*-*` | `GLYPH_FEED_DEPLOY_KEY` |
+| `feed` | none | `main`, tags `v*.*.*-*` and `v*-beta.*` | `GLYPH_FEED_DEPLOY_KEY` |
 
 The environments were made on 2026-12-09 with tags `v*-beta.*`, the form
-this page first used. Until the owner adds `v*.*.*-*` to `release` and
-`feed`, a pushed release tag is refused at `sign`; a release dispatched on
-`main` is allowed.
+this page first used. On 2026-12-11 the owner added `v*.*.*-*` to `release`
+and `feed`, for the version form of DECISIONS.md, Versions, so a pushed
+release tag and a release dispatched on `main` are both allowed; `v*-beta.*`
+is still listed and matches no new tag. `release` keeps its required
+reviewer.
 
 #55's script uploads the signing secrets as **repository** secrets, which any
 workflow on any branch of this repository could read. They move into the
