@@ -107,7 +107,7 @@ stage() {
   else
     needed macos-arm64 macos
   fi
-  (cd "$out" && find . -type f -exec ls -l {} + | awk '{printf "%10s  %s\n", $5, $9}' | sort -k2)
+  (cd "$out" && find . -type f -printf '%10s  %P\n' | sort -k2)
 }
 
 selftest() {
