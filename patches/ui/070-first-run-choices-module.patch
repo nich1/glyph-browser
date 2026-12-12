@@ -27,11 +27,14 @@ clears the input:
   Settings' Custom, Off and Default store,
   browser/components/preferences/config/privacy.mjs:3550-3561).
 - messaging-system-action.glyph.firstrun.dns: "mullvad" or "cloudflare"
-  set network.trr.uri and network.trr.custom_uri to that provider's URL
-  (modules/libpref/init/all.js:3248, :3251, strings, default ""; Settings
-  writes both for a custom provider, config/privacy.mjs:3357-3359,
-  :3640-3658); "quad9", Glyph's default, clears both so glyph.cfg's values
-  apply; "custom" writes nothing (the screen opens Settings).
+  set network.trr.uri to that provider's URL (modules/libpref/init/
+  all.js:3248, string, default ""), as Settings' provider menu does for a
+  provider it lists (config/privacy.mjs:3731-3732); "quad9", Glyph's
+  default, clears it so glyph.cfg's value applies; "custom" writes nothing
+  (the screen opens Settings). network.trr.custom_uri (all.js:3251) is not
+  written: the menu shows "Custom" whenever network.trr.uri equals it
+  (config/privacy.mjs:3705-3717), and it lists the three providers from
+  doh-rollout.provider-list (settings/glyph.cfg).
 - messaging-system-action.glyph.firstrun.suggest: bool false sets
   browser.search.suggest.enabled to false, true clears its user value
   (modules/libpref/init/all.js:3440, bool, default true; read by
@@ -64,6 +67,13 @@ changed to another behaviour (Settings, about:config, the screen again), the
 record is cleared. A profile from before the record existed has none; one
 without a user value of network.trr.mode cannot be told apart from the
 default and keeps it.
+
+Profiles from before Settings listed the providers: this module used to
+write network.trr.custom_uri too, so Settings showed the provider as
+"Custom". At startup, a network.trr.custom_uri user value that is one of
+the three providers and equals network.trr.uri is cleared, so Settings shows
+the provider by name. network.trr.uri, the provider in use, is not changed;
+a custom address, or either pref locked, is left alone.
 ---
 diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
 index a96b576..b47e8bd 100644
@@ -79,10 +89,10 @@ index a96b576..b47e8bd 100644
  #endif
 diff --git a/browser/components/protections/GlyphFirstRun.sys.mjs b/browser/components/protections/GlyphFirstRun.sys.mjs
 new file mode 100644
-index 0000000..3175083
+index 0000000..9581083
 --- /dev/null
 +++ b/browser/components/protections/GlyphFirstRun.sys.mjs
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,368 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -112,10 +122,11 @@ index 0000000..3175083
 + *   Firefox's own Settings write for Custom, Off and Default. The choice is
 + *   also recorded in glyph.dns.firstRunChoice (DNS_CHOICE_PREF), below.
 + * - glyph.firstrun.dns: a provider id from PROVIDERS, or "custom". A provider
-+ *   sets network.trr.uri and network.trr.custom_uri to its URL, as Settings
-+ *   does for a custom provider; Glyph's default provider clears both, so
-+ *   glyph.cfg's defaults apply. "custom" writes nothing: the screen opens
-+ *   Settings, where the user enters the URL.
++ *   sets network.trr.uri to its URL, as Settings' provider menu does for a
++ *   provider it lists; Glyph's default provider clears it, so glyph.cfg's
++ *   default applies. network.trr.custom_uri is left alone: Settings shows
++ *   "Custom" whenever network.trr.uri equals it. "custom" writes nothing:
++ *   the screen opens Settings, where the user enters the URL.
 + * - glyph.firstrun.suggest: a bool. false sets browser.search.suggest.enabled
 + *   to false; true clears its user value (the default is true).
 + *
@@ -134,6 +145,13 @@ index 0000000..3175083
 + * Profiles from before the record existed have none; one whose
 + * network.trr.mode has no user value cannot be told apart from Glyph's
 + * default and keeps it.
++ *
++ * Before Settings listed Glyph's providers, this module wrote a provider to
++ * network.trr.custom_uri too, so Settings showed it as "Custom". At startup,
++ * a network.trr.custom_uri user value that is one of PROVIDERS and equals
++ * network.trr.uri is cleared, so Settings shows that provider by name
++ * (_showProviderByName). network.trr.uri, the provider in use, is not
++ * changed, and a custom address is kept.
 + */
 +
 +const INPUT_PREFIX = "messaging-system-action.glyph.firstrun.";
@@ -187,7 +205,7 @@ index 0000000..3175083
 +  }),
 +]);
 +
-+/** Glyph's default provider: choosing it clears the provider prefs. */
++/** Glyph's default provider: choosing it clears network.trr.uri. */
 +export const DEFAULT_PROVIDER = "quad9";
 +
 +/** The "Custom…" item: the screen opens Settings; the module writes nothing. */
@@ -210,6 +228,7 @@ index 0000000..3175083
 +    }
 +    this._initialized = true;
 +    this._keepDnsChoice();
++    this._showProviderByName();
 +    for (let pref of INPUTS) {
 +      Services.prefs.addObserver(pref, this);
 +    }
@@ -281,6 +300,28 @@ index 0000000..3175083
 +    }
 +    // "auto" with no user value always gives mode 0's behaviour unless the
 +    // default is not 0; then the default is Glyph's and is kept.
++  },
++
++  /**
++   * At startup: clears a network.trr.custom_uri that names the provider in
++   * use when that provider is one of PROVIDERS, which Settings lists. Left
++   * alone while either pref is locked, since a locked pref reads its
++   * default, not the user value.
++   */
++  _showProviderByName() {
++    if (
++      Services.prefs.prefIsLocked(PREF_TRR_CUSTOM_URI) ||
++      Services.prefs.prefIsLocked(PREF_TRR_URI)
++    ) {
++      return;
++    }
++    let custom = Services.prefs.getStringPref(PREF_TRR_CUSTOM_URI, "");
++    if (
++      custom == Services.prefs.getStringPref(PREF_TRR_URI, "") &&
++      this.providerForURI(custom)
++    ) {
++      Services.prefs.clearUserPref(PREF_TRR_CUSTOM_URI);
++    }
 +  },
 +
 +  /** network.trr.mode changed: a choice made elsewhere replaces the record. */
@@ -393,10 +434,8 @@ index 0000000..3175083
 +      let provider = PROVIDERS.find(p => p.id === value);
 +      if (provider?.id == DEFAULT_PROVIDER) {
 +        Services.prefs.clearUserPref(PREF_TRR_URI);
-+        Services.prefs.clearUserPref(PREF_TRR_CUSTOM_URI);
 +      } else if (provider) {
 +        Services.prefs.setStringPref(PREF_TRR_URI, provider.uri);
-+        Services.prefs.setStringPref(PREF_TRR_CUSTOM_URI, provider.uri);
 +      }
 +      // CUSTOM_PROVIDER, and anything unknown, write nothing.
 +    } finally {

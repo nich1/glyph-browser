@@ -71,6 +71,9 @@ The check fails if, in either run before the AFTER_STEPS:
 - a host is outside ALLOWED_HOSTS, the connections docs/DECISIONS.md
   ("Background connections") allows, and is not one of NOT_JUDGED, the
   connections this check reports but does not judge;
+- a channel to Remote Settings' backup domain (REMOTE_SETTINGS_BACKUP) was
+  not started by the system. The domain itself is allowed whether or not a
+  run reaches it, which depends on how the primary server's request fails;
 - a channel the observer saw did not go through the proxy: its host never
   reached the proxy, or the stop observer saw a channel leave without it
   (direct_channels), at any time, the AFTER_STEPS and the restart included;
@@ -175,6 +178,21 @@ ALLOWED_HOSTS = {
     # On, with a first-run toggle: search suggestions to DuckDuckGo.
     "duckduckgo.com",
 }
+
+# Keep: Remote Settings' backup domain (docs/DECISIONS.md, Background
+# connections > Keep, chosen 2026-12-11, issue #121). When a request of
+# Firefox's own (system principal, not a page load) to an essential domain
+# fails while the network is up, the channel retries it on that domain's
+# fallback (netwerk/protocol/http/nsHttpChannel.cpp:9224-9232, :9575-9598,
+# network.essential_domains_fallback, StaticPrefList.yaml:17961, true), from
+# the list in services/settings/dumps/main/moz-essential-domain-fallbacks.json
+# (loaded by netwerk/base/EssentialDomainsRemoteSettings.sys.mjs:42-57). It
+# maps firefox.settings.services.mozilla.com to this host. Whether it is
+# reached depends on how the primary request fails, so it is judged the same
+# either way: allowed, as long as every channel the observer saw to it was
+# started by the system, as a fallback must be. The list's other backup hosts
+# are not allowed.
+REMOTE_SETTINGS_BACKUP = "firefox-settings.mozilla-backup.org"
 
 # Keep: uBlock Origin list updates. Hosts of the lists Glyph turns on and of
 # uBlock Origin's own assets; allowed unless the observer saw something other
@@ -778,10 +796,23 @@ def judge_startup(tag, proxy_seen, channels, check):
     widevine = sorted({r["url"][:120] for r in channels if r["url"].startswith(WIDEVINE_URL_PREFIXES)})
     check(f"{tag}: no Widevine download from www.google.com at startup", not widevine, ", ".join(widevine))
 
+    backup = [r for r in channels if (urlsplit(r["url"]).hostname or "") == REMOTE_SETTINGS_BACKUP]
+    print(f"[{tag}] Remote Settings' backup domain {REMOTE_SETTINGS_BACKUP}: "
+          f"{'reached' if REMOTE_SETTINGS_BACKUP in reached else 'not reached'}, "
+          f"{len(backup)} channels seen by the observer")
+    check(f"{tag}: when {REMOTE_SETTINGS_BACKUP} is reached, the observer sees the channel that "
+          "reached it, so its origin is judged", REMOTE_SETTINGS_BACKUP not in reached or backup,
+          "reached with no channel seen")
+    not_system = [r for r in backup if r["origin"] != "system"]
+    check(f"{tag}: {REMOTE_SETTINGS_BACKUP}, Remote Settings' backup domain, is reached only by "
+          "the browser's own requests", not not_system,
+          ", ".join(f"{r['url'][:100]} (from {r['addon'] or r['origin']})" for r in not_system))
+
     not_ublock = {urlsplit(r["url"]).hostname for r in channels if r["addon"] != UBLOCK_ID}
     outside, elsewhere = [], []
     for h in sorted(reached):
-        if matches(h, FEED_HOSTS) or matches(h, ALLOWED_HOSTS) or h in STARTUP_HOSTS or h in LOCAL_HOSTS:
+        if (matches(h, FEED_HOSTS) or matches(h, ALLOWED_HOSTS) or h in STARTUP_HOSTS
+                or h in LOCAL_HOSTS or h == REMOTE_SETTINGS_BACKUP):
             continue
         if matches(h, UBLOCK_HOSTS) and h not in not_ublock:
             continue

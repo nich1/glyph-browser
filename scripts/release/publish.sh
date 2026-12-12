@@ -23,10 +23,12 @@
 #        signed complete MARs, named glyph-<version>-<platform>... It writes
 #        DIR/SHA256SUMS over them, creates the release as a draft with every
 #        file, then publishes it, so the page never shows half the files.
-#        It is a pre-release while Glyph is below 1.0. The tag is TAG if it
-#        exists, which must then be SHA; otherwise the release creates it at
-#        SHA (a dispatched release). Refuses when TAG already has a release.
-#        Needs gh, signed in with contents: write.
+#        It is a pre-release while Glyph is below 1.0. TAG must already
+#        exist, at SHA: the repository ruleset "Release tags: owner only"
+#        lets only the owner create v* tags (docs/release.md, section 4), so
+#        the workflow's token cannot make it here. A missing tag is refused
+#        before anything else is done ("push the tag first"). Refuses when
+#        TAG already has a release. Needs gh, signed in with contents: write.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -122,6 +124,14 @@ release() {
   [[ -d "$dir" ]] || die "no folder '$dir'."
   [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo must be OWNER/NAME."
 
+  # The tag first: only the owner may create v* tags (ruleset "Release tags:
+  # owner only"), so a missing one cannot be made here.
+  local at
+  if ! at="$(gh api "repos/$repo/commits/$tag" --jq .sha 2> /dev/null)" || [[ -z "$at" ]]; then
+    die "tag $tag does not exist: push the tag first (git tag $tag $sha && git push origin $tag). Only the owner may create release tags (docs/release.md, section 4)."
+  fi
+  [[ "$at" == "$sha" ]] || die "tag $tag is $at, not the commit built ($sha)."
+
   local want have f
   want="$(printf '%s\n' "glyph-$version-win64-setup.exe" "glyph-$version-macos-arm64.dmg" \
     "glyph-$version-linux-x86_64.tar.xz" "glyph-$version-win64.complete.mar" \
@@ -138,13 +148,6 @@ $have"
   if gh release view "$tag" --repo "$repo" > /dev/null 2>&1; then
     die "$tag already has a release; a tag is released once."
   fi
-  local at verify=()
-  if at="$(gh api "repos/$repo/commits/$tag" --jq .sha 2> /dev/null)" && [[ -n "$at" ]]; then
-    [[ "$at" == "$sha" ]] || die "tag $tag is $at, not the commit built ($sha)."
-    verify=(--verify-tag)
-  else
-    echo "Tag $tag does not exist yet: the release creates it at $sha."
-  fi
 
   # shellcheck disable=SC2086
   (cd "$dir" && sha256sum -- $want > SHA256SUMS && cat SHA256SUMS)
@@ -155,7 +158,7 @@ $have"
   local files=()
   # shellcheck disable=SC2086
   for f in $want SHA256SUMS; do files+=("$dir/$f"); done
-  gh release create "$tag" --repo "$repo" --draft ${pre[@]+"${pre[@]}"} ${verify[@]+"${verify[@]}"} \
+  gh release create "$tag" --repo "$repo" --draft ${pre[@]+"${pre[@]}"} --verify-tag \
     --target "$sha" --title "$name" --notes-file "$notes_file" "${files[@]}" \
     || die "could not create the draft release."
   gh release edit "$tag" --repo "$repo" --draft=false || die "the draft release $tag could not be published."
@@ -227,7 +230,7 @@ selftest() {
 printf '%s\n' "$*" >> "$GH_LOG"
 case "$1 $2" in
   "release view") [ -n "${GH_HAS_RELEASE:-}" ] ;;
-  "api "*) if [ -n "${GH_TAG_AT:-}" ]; then echo "$GH_TAG_AT"; else echo '{"message":"No commit found"}' >&2; exit 1; fi ;;
+  "api "*) if [ -n "${GH_TAG_EMPTY:-}" ]; then exit 0; elif [ -n "${GH_TAG_AT:-}" ]; then echo "$GH_TAG_AT"; else echo '{"message":"No commit found"}' >&2; exit 1; fi ;;
   "release create") exit "${GH_CREATE_RC:-0}" ;;
   "release edit") exit 0 ;;
   *) exit 3 ;;
@@ -259,8 +262,13 @@ EOF
   if (cd "$d" && sha256sum -c --quiet SHA256SUMS) && [[ "$(wc -l < "$d/SHA256SUMS")" -eq 6 ]]; then ok "release: SHA256SUMS covers the six files"; else bad "release: SHA256SUMS"; fi
   if grep -qF "$d/SHA256SUMS" "$t/gh.log"; then ok "release: SHA256SUMS is attached"; else bad "release: SHA256SUMS not attached" "$(cat "$t/gh.log")"; fi
   files
-  expect "release: dispatched, the release makes the tag" "does not exist yet" pass rel
-  if grep -qF -- "--verify-tag" "$t/gh.log"; then bad "release: --verify-tag for a tag that does not exist"; else ok "release: no --verify-tag for a new tag"; fi
+  expect "release: no tag yet" "push the tag first" fail rel
+  if grep -qF "release create" "$t/gh.log"; then bad "release: a release created without its tag" "$(cat "$t/gh.log")"; else ok "release: nothing created without the tag"; fi
+  if [[ -e "$d/SHA256SUMS" ]]; then bad "release: SHA256SUMS written before the missing tag was refused"; else ok "release: the missing tag is refused first"; fi
+  files; rm "$d/glyph-$v-macos-arm64.complete.mar"
+  expect "release: no tag and a missing MAR, the tag is named" "push the tag first" fail rel
+  files
+  expect "release: the tag lookup answers empty" "push the tag first" fail rel GH_TAG_EMPTY=1
   files
   expect "release: the tag is another commit" "not the commit built" fail rel GH_TAG_AT="$first"
   files

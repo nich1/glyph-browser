@@ -58,7 +58,11 @@ from main's tested builds, without the approval.
   `repository_dispatch`
   ([GitHub docs](https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication#using-the-github_token-in-a-workflow)),
   so automation can dispatch this workflow but could not start it by pushing
-  a tag. In this mode the first job creates the tag through the API.
+  a tag. This section first had the dispatch create the tag. Since
+  2026-12-11 only the owner may create `v*` tags (section 4), so a
+  dispatch needs a tag the owner already pushed at main's head; `meta`
+  refuses a missing one with "push the tag first". A dispatch now serves to
+  run a release again after a failed run.
 
 The first job, `meta`, refuses anything else: the tag must be `v` and a
 version `scripts/release/glyph-version.sh` accepts (the one pattern the builds
@@ -86,7 +90,7 @@ meta ──► build-linux ───► compat (information) ─┐
 
 | Job | Runs on | Permissions | Secrets | What it does |
 |---|---|---|---|---|
-| `meta` | ubuntu | `contents: read` (`write` only in dispatch mode, to create the tag) | none | Section 1.1 |
+| `meta` | ubuntu | `contents: read` | none | Section 1.1 |
 | `build-linux` | ubuntu | `contents: read` | none | `build-linux.yml` called with `channel: release`. Uploads the tarball, `glyph-<v>-linux-x86_64.complete.mar` (unsigned), `application.ini`, and `mar-tools` (below) |
 | `build-windows` | ubuntu (cross) | `contents: read` | none | `build-windows.yml` called with `channel: release`. Uploads the installer, the zip, the unsigned MAR, `application.ini` |
 | `build-macos` | macos-15 | `contents: read` | none | `build-macos.yml` (#4) called with `channel: release`. Uploads the `.dmg`, the unsigned MAR (section 1.5), `application.ini` |
@@ -340,9 +344,12 @@ release in `publish`. Differences from the design above:
 - In dispatch mode the builds check out the run's own commit (the build
   workflows build `github.sha`, and `test-windows.yml` requires it), so the
   `commit` input, if given, must be main's head, and the run must be
-  dispatched on main. The tag is made by `publish` (`gh release create
-  --target`), not by `meta`, so `meta` needs only `contents: read` and a
-  failed run leaves no tag behind.
+  dispatched on main. `publish` first made a missing tag (`gh release create
+  --target`). Since 2026-12-11 the ruleset of section 4 refuses that to the
+  workflow's token, so `meta` refuses a dispatch whose tag does not exist
+  yet, and `scripts/release/publish.sh release` checks the tag before
+  anything else, failing with "push the tag first"; it always passes
+  `--verify-tag`.
 - `compat` is not called: `compat.yml` runs only on `workflow_run` of main's
   Linux build and has no `workflow_call` yet. It was for information only.
 - No dry run: the workflow has no `pull_request` trigger. Its scripts have
@@ -429,10 +436,11 @@ manual. M5 hands a new Firefox version to a bump, build, release flow:
 3. **Merge.** As today: the owner, or a session the owner allowed to merge
    (AGENTS.md, Merging).
 4. **Release.** An ordinary Firefox release waits for the owner to tag. A
-   security release is dispatched automatically: on merge of a bump pull
-   request labelled `security`, a small job dispatches `release.yml` with
-   the next tag (decision 4) and main's head. The `release` environment's
-   approval is still the last gate.
+   security release was to be dispatched automatically: on merge of a bump
+   pull request labelled `security`, a small job would dispatch
+   `release.yml` with the next tag (decision 4) and main's head. Since
+   2026-12-11 only the owner may create `v*` tags (section 4), so that job
+   cannot make the tag; it can only tell the owner the tag to push.
 
 **Which releases are security releases.** The watcher's issue already links
 Mozilla's security advisories. Detecting them automatically (the version
@@ -476,7 +484,8 @@ this page first used. On 2026-12-11 the owner added `v*.*.*-*` to `release`
 and `feed`, for the version form of DECISIONS.md, Versions, so a pushed
 release tag and a release dispatched on `main` are both allowed; `v*-beta.*`
 is still listed and matches no new tag. `release` keeps its required
-reviewer.
+reviewer. Who may create those tags is set by the tag ruleset below (Fork
+safety): only the owner.
 
 The signing secrets live in the `release` and `nightly` environments, not at
 the repository level, where any workflow on any branch of this repository
@@ -512,8 +521,14 @@ them with `gh secret set --env release` and `--env nightly` (plan step 0).
   `.github/zizmor.yml` lets `actions/*` stay on version tags; whether the
   release workflows pin actions to a commit SHA is a question for the owner,
   not current policy.
-- A repository ruleset on tags `v*` blocks deleting or moving a release tag
-  once made.
+- A repository ruleset on tags `v*`, "Release tags: owner only" (id
+  29336843, made by the owner on 2026-12-11), blocks creating, moving and
+  deleting them; only the repository admin role, the owner, bypasses it.
+  Why: the `feed` environment has no required reviewer and gives its deploy
+  key to jobs on tags `v*.*.*-*`, so whoever creates such a tag can run a job
+  with that key. Only the owner may create release tags, so the key reaches
+  only runs on the owner's tags. The workflows' own token is refused too, so
+  `release.yml` never creates a tag (section 1.1).
 
 ## 5. The feed repository, `nich1/glyph-updates`
 

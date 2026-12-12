@@ -132,6 +132,8 @@ zizmor) catch some of these; the rest only you can check.
   goes for what a change makes untrue: a patch's header, a comment or a test
   saying something is "not yet" done or "no UI yet" (`git grep -n "yet"
   patches/ tests/ docs/`) (#78).
+  After editing a bullet, read the whole bullet back: a pointer such as
+  "the next line" must still point at what it names (#122).
 - **A change follows every decision about it, including later ones.** Read
   the `docs/DECISIONS.md` lines the change touches as they are on `main`
   today, not as the design quoted them, and check the code you build on
@@ -187,6 +189,8 @@ zizmor) catch some of these; the rest only you can check.
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test
   of the behaviour.
+  An allow rule is a branch too: show that an allowed host is still judged
+  when it is reached, not passed because nothing was seen (#122).
 - **A check does not inherit what it judges.** A runtime check built on a
   shared harness (`newtab_network_check.py`'s `proxy_prefs`, a profile's
   prefs, a mocked module) leaves out every harness setting that touches the

@@ -37,9 +37,11 @@
 # push-feed.sh run in both.
 #
 # Start it by pushing a tag (git tag v0.1.1-161.0.1 <commit> && git push
-# origin v0.1.1-161.0.1), or by dispatching it on main with the tag to make:
-# the builds check out the dispatched commit, main's head, and publish
-# creates the tag there. Neither a pull request nor a fork can start it.
+# origin v0.1.1-161.0.1), or by dispatching it on main with a tag the owner
+# already pushed at main's head (to run a release again after a failed run):
+# the builds check out the dispatched commit. Only the owner may create v*
+# tags (ruleset "Release tags: owner only", docs/release.md, section 4), so
+# the workflow never makes one. Neither a pull request nor a fork can start it.
 name: Release
 
 on:
@@ -49,7 +51,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The tag to release, v<Glyph's version>, like v0.1.1-161.0.1 (docs/DECISIONS.md, Versions). It must not exist yet, or must be this commit."
+        description: "The tag to release, v<Glyph's version>, like v0.1.1-161.0.1 (docs/DECISIONS.md, Versions). The owner must have pushed it already, at this commit."
         type: string
         required: true
       commit:
@@ -117,9 +119,13 @@ jobs:
               echo "Input commit $INPUT_COMMIT is not $sha, the head of main this run checks out; the builds can only build that one." >&2
               exit 1
             fi
-            if at="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null)"; then
-              [ "$at" = "$sha" ] || { echo "Tag $tag exists at $at, not $sha." >&2; exit 1; }
+            # Only the owner may create v* tags (docs/release.md, section 4):
+            # publish cannot make a missing one, so refuse before the builds.
+            if ! at="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null)" || [ -z "$at" ]; then
+              echo "Tag $tag does not exist: push the tag first (git tag $tag $sha && git push origin $tag). Only the owner may create release tags." >&2
+              exit 1
             fi
+            [ "$at" = "$sha" ] || { echo "Tag $tag exists at $at, not $sha." >&2; exit 1; }
           fi
           base="$(git show "$sha:version" | tr -d '[:space:]')"
           [ "$base" = "$firefox" ] || { echo "$tag says Firefox $firefox, but version at $sha is $base." >&2; exit 1; }
@@ -335,7 +341,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      # Create the release, and its tag when dispatched.
+      # Create the release (its tag already exists: only the owner may create
+      # v* tags, docs/release.md, section 4).
       contents: write
     steps:
       - uses: actions/checkout@v7

@@ -14,10 +14,14 @@ browser.search.region US, the only way a user gets a home region in Glyph
 (the region lookup is off), which in Firefox 162.0 is what lets DoHConfig
 go on to read its collections (toolkit/components/doh/DoHConfig.sys.mjs:
 183-227, :320-322).
+Then it starts once more for each of EXISTING_PROFILES, a profile folder
+whose prefs.js an earlier Glyph could have written, and reads Settings' DNS
+over HTTPS page.
 
-Each run watches four moments: startup (after the browser-first-window-ready
+Each run watches these moments: startup (after the browser-first-window-ready
 listeners ran, then --wait seconds), Settings opened on the privacy pane,
-Settings' DNS over HTTPS page, and a Remote Settings poll. At each it records,
+Settings' DNS over HTTPS page, in the first run the provider choices made
+there, and a Remote Settings poll. At each it records,
 for each collection:
 
 - Remote Settings' own log lines naming main/doh-config or
@@ -66,15 +70,25 @@ The check fails if, in either run:
   database holds data for either;
 - Settings' privacy pane has no DNS over HTTPS section, or the DNS over HTTPS
   page's provider menu is not what Glyph's settings give: DoHConfig's
-  provider list empty, the menu offering only "Custom" (in both Settings'
-  setting and the rendered moz-select), "Custom" selected and its address
-  Quad9's (settings/glyph.cfg). docs/DECISIONS.md (DNS) chose this menu on
-  2026-12-09;
-- the menu does not follow doh-rollout.provider-list, the preference
-  DoHConfig reads its provider list from when Remote Settings gives none
-  (DoHConfig.sys.mjs:64-74, :96-107, :128-134): set to Quad9, Mullvad and
-  Cloudflare it must offer them, Quad9 first as the default, and offer only
-  "Custom" again once cleared (first run only);
+  provider list Quad9, Mullvad and Cloudflare, from doh-rollout.provider-list
+  in settings/glyph.cfg (DoHConfig.sys.mjs:64-74, :96-107, :128-134), the
+  menu offering those three plus "Custom" (in both Settings' setting and the
+  rendered moz-select), Quad9 marked as the default and selected.
+  docs/DECISIONS.md (DNS) chose this menu on 2026-12-11;
+- in the first run only (MENU_CHOICES): choosing each provider in the menu
+  (Setting.userChange, what the moz-select's change event calls) does not
+  set network.trr.uri to its address with network.trr.custom_uri untouched
+  and the menu showing it; choosing Custom and entering an address does not
+  make that address the provider, shown as Custom; or a first-run screen
+  choice (the input pref about:welcome's SET_PREF writes,
+  messaging-system-action.glyph.firstrun.dns) does not set network.trr.uri
+  alone and show the provider by name in the menu;
+- an existing profile (EXISTING_PROFILES, a prefs.js written before the
+  browser starts) does not keep its provider: one whose first-run choice was
+  written to network.trr.custom_uri too, as before 2026-12-11, must keep
+  network.trr.uri and show the provider by name, its custom_uri cleared by
+  GlyphFirstRun at startup; one with a custom address must keep it in both
+  prefs and show Custom with it;
 - the poll did not sync the control collection, or asked the local server
   for either DoH collection, or the bundle pull did not read the control;
 - any request tried the network without the proxy (the stop observer);
@@ -127,7 +141,32 @@ PROVIDERS = [
     {"UIName": "Mullvad", "uri": "https://dns.mullvad.net/dns-query"},
     {"UIName": "Cloudflare", "uri": "https://cloudflare-dns.com/dns-query"},
 ]
-PROVIDER_LIST_PREF = "doh-rollout.provider-list"
+PROVIDER_URIS = [p["uri"] for p in PROVIDERS]
+URI = "network.trr.uri"
+CUSTOM_URI = "network.trr.custom_uri"
+FIRSTRUN_DNS = "messaging-system-action.glyph.firstrun.dns"
+# A custom provider's address for the checks. The proxy refuses it like any
+# other host, and no DoH confirmation query is sent (TEST_PREFS).
+CUSTOM = "https://dns.example.invalid/dns-query"
+# No DoH confirmation query to a provider the check switches to
+# (netwerk/dns/TRRService.cpp:851-853 in Firefox 162.0), as in
+# tests/runtime/firstrun_check.py.
+TEST_PREFS = {"network.trr.confirmationNS": "skip"}
+
+# Profiles as an earlier Glyph left them: their prefs.js, and what each must
+# show after the update.
+EXISTING_PROFILES = [
+    {
+        "label": "first-run Mullvad, from before 2026-12-11",
+        "prefs": {URI: PROVIDERS[1]["uri"], CUSTOM_URI: PROVIDERS[1]["uri"]},
+        "uri": PROVIDERS[1]["uri"], "custom_user": False, "menu": PROVIDERS[1]["uri"],
+    },
+    {
+        "label": "custom address",
+        "prefs": {URI: CUSTOM, CUSTOM_URI: CUSTOM},
+        "uri": CUSTOM, "custom_user": True, "custom": CUSTOM, "menu": "custom",
+    },
+]
 
 
 def _load(name, path):
@@ -201,33 +240,58 @@ const setting = win.Preferences.getSetting("dohProviderSelect");
 const config = setting.getControlConfig({{}});
 const custom = doc.getElementById("dohCustomProvider");
 const {{ DoHConfigController }} = ChromeUtils.importESModule({json.dumps(MODULES["DoHConfig"])});
-return {{
-  configOptions: config.options.map(o => o.value),
-  rendered: [...sel.querySelectorAll("moz-option")].map(o => o.value ?? o.getAttribute("value")),
-  value: setting.value,
-  custom: custom ? custom.value : null,
-  providerList: DoHConfigController.currentConfig.providerList.map(p => p.uri),
-}};
-"""
-
-# Sets or clears doh-rollout.provider-list and reads the menu Settings builds.
-WITH_PROVIDER_LIST = f"""
-const [value] = arguments;
-if (value === null) {{
-  Services.prefs.clearUserPref({json.dumps(PROVIDER_LIST_PREF)});
-}} else {{
-  Services.prefs.setStringPref({json.dumps(PROVIDER_LIST_PREF)}, value);
-}}
-const win = gBrowser.selectedBrowser.contentWindow;
-const {{ DoHConfigController }} = ChromeUtils.importESModule({json.dumps(MODULES["DoHConfig"])});
-const config = win.Preferences.getSetting("dohProviderSelect").getControlConfig({{}});
+const P = Services.prefs;
+const pref = n => ({{ value: P.getStringPref(n, ""), user: P.prefHasUserValue(n) }});
 return {{
   configOptions: config.options.map(o => o.value),
   defaultOption: (config.options.find(o => o.l10nId == "connection-dns-over-https-url-item-default") || {{}}).value || null,
   names: config.options.map(o => (o.l10nArgs || {{}}).name || null),
+  rendered: [...sel.querySelectorAll("moz-option")].map(o => o.value ?? o.getAttribute("value")),
+  value: setting.value,
+  selected: sel.value,
+  custom: custom ? custom.value : null,
   providerList: DoHConfigController.currentConfig.providerList.map(p => p.uri),
+  uri: pref({json.dumps(URI)}),
+  customUri: pref({json.dumps(CUSTOM_URI)}),
 }};
 """
+
+# Chooses a menu item as the moz-select's change event does
+# (Setting.userChange, toolkit/content/preferences/Setting.mjs:389-394), or,
+# with a second argument, enters that address in the Custom field
+# (dohCustomProvider, config/privacy.mjs:3639-3657). Then DOH_UI.
+CHOOSE = f"""
+const [value, address] = arguments;
+const win = gBrowser.selectedBrowser.contentWindow;
+win.Preferences.getSetting("dohProviderSelect").userChange(value);
+if (address) {{
+  win.Preferences.getSetting("dohCustomProvider").userChange(address);
+}}
+await new Promise(r => win.requestAnimationFrame(() => win.setTimeout(r, 200)));
+return (() => {{ {{DOH_UI_BODY}} }})();
+"""
+
+# Writes the first-run screen's provider input, as about:welcome's SET_PREF
+# does; GlyphFirstRun applies it from its pref observer. Then DOH_UI.
+FIRSTRUN = f"""
+const [id] = arguments;
+Services.prefs.setStringPref({json.dumps(FIRSTRUN_DNS)}, id);
+const win = gBrowser.selectedBrowser.contentWindow;
+await new Promise(r => win.requestAnimationFrame(() => win.setTimeout(r, 200)));
+const input = Services.prefs.prefHasUserValue({json.dumps(FIRSTRUN_DNS)});
+const ui = await (async () => {{ {{DOH_UI_BODY}} }})();
+return {{ ...ui, inputLeft: input }};
+"""
+
+RESET = f"""
+Services.prefs.clearUserPref({json.dumps(URI)});
+Services.prefs.clearUserPref({json.dumps(CUSTOM_URI)});
+return true;
+"""
+
+CHOOSE = _async(CHOOSE.replace("{DOH_UI_BODY}", DOH_UI))
+FIRSTRUN = _async(FIRSTRUN.replace("{DOH_UI_BODY}", DOH_UI))
+
 
 # One poll, with the server's answer replaced: each collection named changed
 # at a time newer than any copy, and the server is the local one (arguments[1])
@@ -385,6 +449,7 @@ def session(run, net, args, work, label, extra_prefs, check):
         "remote.prefs.recommended": False,
         "services.settings.loglevel": "debug",
         "browser.dom.window.dump.enabled": True,
+        **TEST_PREFS,
         **extra_prefs,
         **net.proxy_prefs(port),
     }
@@ -426,25 +491,12 @@ def session(run, net, args, work, label, extra_prefs, check):
         ui = script(DOH_UI) or ui
         check(f"[{label}] Settings' DNS over HTTPS page has the provider menu", ui, ui)
         if ui:
-            check(f"[{label}] DoHConfig's provider list is empty (no list from doh-providers)",
-                  ui["providerList"] == [], ui)
-            check(f"[{label}] the provider menu offers only Custom, in Settings and as rendered",
-                  ui["configOptions"] == ["custom"] and ui["rendered"] == ["custom"], ui)
-            check(f"[{label}] Custom is selected, with Quad9's address",
-                  ui["value"] == "custom" and ui["custom"] == QUAD9, ui)
+            check_menu(check, label, ui, QUAD9)
         observe("Settings, DNS over HTTPS page")
 
-        if args.provider_list and ui:
-            listed = script(WITH_PROVIDER_LIST, json.dumps(PROVIDERS))
-            want = [p["uri"] for p in PROVIDERS]
-            check(f"[{label}] with {PROVIDER_LIST_PREF} set, the menu offers Quad9 (default), "
-                  "Mullvad, Cloudflare and Custom",
-                  listed["providerList"] == want and listed["configOptions"] == want + ["custom"]
-                  and listed["defaultOption"] == QUAD9
-                  and listed["names"][:3] == [p["UIName"] for p in PROVIDERS], listed)
-            cleared = script(WITH_PROVIDER_LIST, None)
-            check(f"[{label}] with {PROVIDER_LIST_PREF} cleared, only Custom again",
-                  cleared["providerList"] == [] and cleared["configOptions"] == ["custom"], cleared)
+        if args.choices and ui:
+            menu_choices(check, label, script)
+            observe("Settings, after the provider choices")
 
         if args.poll:
             bundle = script(BUNDLE, every)
@@ -498,6 +550,96 @@ def session(run, net, args, work, label, extra_prefs, check):
     return dumps
 
 
+def check_menu(check, label, ui, selected):
+    """The provider menu lists Glyph's three providers plus Custom, Quad9 as
+    the default, and shows `selected`."""
+    check(f"[{label}] DoHConfig's provider list is Quad9, Mullvad and Cloudflare "
+          "(doh-rollout.provider-list, no list from doh-providers)",
+          ui["providerList"] == PROVIDER_URIS, ui)
+    check(f"[{label}] the provider menu offers Quad9, Mullvad, Cloudflare and Custom, "
+          "in Settings and as rendered",
+          ui["configOptions"] == PROVIDER_URIS + ["custom"]
+          and ui["rendered"] == PROVIDER_URIS + ["custom"], ui)
+    check(f"[{label}] the menu names them Quad9, Mullvad and Cloudflare, Quad9 marked as the default",
+          ui["names"][:3] == [p["UIName"] for p in PROVIDERS] and ui["defaultOption"] == QUAD9, ui)
+    check(f"[{label}] the menu shows {selected}, in Settings and as rendered",
+          ui["value"] == selected and ui["selected"] == selected, ui)
+
+
+def menu_choices(check, label, script):
+    """Each menu choice and each first-run choice sets the right address."""
+    for p in PROVIDERS[1:] + PROVIDERS[:1]:
+        ui = script(CHOOSE, p["uri"])
+        check(f"[{label}] choosing {p['UIName']} in the menu sets network.trr.uri to {p['uri']}, "
+              "leaves network.trr.custom_uri alone and shows it",
+              ui and ui["uri"]["value"] == p["uri"] and not ui["customUri"]["user"]
+              and ui["value"] == p["uri"] and ui["selected"] == p["uri"], ui)
+    ui = script(CHOOSE, "custom", CUSTOM)
+    check(f"[{label}] choosing Custom and entering an address makes it the provider, shown as Custom",
+          ui and ui["uri"]["value"] == CUSTOM and ui["customUri"]["value"] == CUSTOM
+          and ui["value"] == "custom" and ui["custom"] == CUSTOM, ui)
+    ui = script(CHOOSE, PROVIDERS[2]["uri"])
+    check(f"[{label}] choosing Cloudflare after a custom address sets it and keeps the address for Custom",
+          ui and ui["uri"]["value"] == PROVIDERS[2]["uri"] and ui["customUri"]["value"] == CUSTOM
+          and ui["value"] == PROVIDERS[2]["uri"], ui)
+    script(RESET)
+    for p in PROVIDERS[1:] + PROVIDERS[:1]:
+        ui = script(FIRSTRUN, p["UIName"].lower())
+        want_user = p["uri"] != QUAD9
+        check(f"[{label}] the first-run choice {p['UIName']} sets network.trr.uri alone "
+              f"({'a user value' if want_user else 'back to the default'}) and the menu shows it by name",
+              ui and not ui["inputLeft"] and ui["uri"]["value"] == p["uri"]
+              and ui["uri"]["user"] == want_user and not ui["customUri"]["user"]
+              and ui["value"] == p["uri"] and ui["selected"] == p["uri"], ui)
+    script(RESET)
+
+
+def existing_profile(run, net, args, work, case, check):
+    """Starts a profile whose prefs.js an earlier Glyph wrote, and reads its
+    provider and the menu."""
+    label = "existing profile, " + case["label"]
+    proxy = net.RefusingProxy()
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    profile = Path(work) / ("existing-" + str(EXISTING_PROFILES.index(case)))
+    profile.mkdir(parents=True)
+    (profile / "prefs.js").write_text(
+        "".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in case["prefs"].items()))
+    prefs = {"remote.prefs.recommended": False, **TEST_PREFS, **net.proxy_prefs(proxy.server_address[1])}
+    # The profile is given to start(), so the browser's own folder holds only
+    # its log.
+    run_dir = profile.parent / (profile.name + "-run")
+    run_dir.mkdir()
+    browser = run.Browser(args.browser, run_dir)
+    try:
+        browser.start(prefs=prefs, profile=profile)
+        script = lambda body, *a: browser.script("chrome", body, list(a))
+        script(net.WATCH)
+        check(f"[{label}] startup finished", wait_for(lambda: script(READY), 60))
+        script(OPEN_SETTINGS)
+        wait_for(lambda: script(PANE_STATE) == "doh", 30)
+        script(OPEN_DOH)
+        ui = wait_for(lambda: script(DOH_UI), 30)
+        time.sleep(2)
+        ui = script(DOH_UI) or ui
+        direct = script("return window.__glyphDirect || [];")
+    finally:
+        browser.stop()
+        proxy.shutdown()
+    check(f"[{label}] Settings' DNS over HTTPS page has the provider menu", ui, ui)
+    if ui:
+        check(f"[{label}] network.trr.uri is still {case['uri']}",
+              ui["uri"]["value"] == case["uri"] and ui["uri"]["user"], ui["uri"])
+        if case["custom_user"]:
+            check(f"[{label}] network.trr.custom_uri is still {case['custom']}, shown in the Custom field",
+                  ui["customUri"]["user"] and ui["customUri"]["value"] == case["custom"]
+                  and ui["custom"] == case["custom"], ui)
+        else:
+            check(f"[{label}] network.trr.custom_uri, which named a listed provider, was cleared",
+                  not ui["customUri"]["user"], ui["customUri"])
+        check_menu(check, label, ui, case["menu"])
+    net.judge_direct(f"[{label}]", direct, check)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--browser", required=True, help="browser executable")
@@ -509,10 +651,12 @@ def main(argv=None):
     check = Check()
     with tempfile.TemporaryDirectory(prefix="glyph-doh-rs-") as work:
         try:
-            args.provider_list, args.poll = True, True
+            args.choices, args.poll = True, True
             dumps = session(run, net, args, work, "no region", {}, check)
-            args.provider_list, args.poll = False, False
+            args.choices, args.poll = False, False
             session(run, net, args, work, "region US", {"browser.search.region": "US"}, check)
+            for case in EXISTING_PROFILES:
+                existing_profile(run, net, args, work, case, check)
         except run.BrowserDied as e:
             print(f"The browser did not start or stopped: {e}", file=sys.stderr)
             return 2

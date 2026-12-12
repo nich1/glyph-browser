@@ -87,11 +87,12 @@ Services.prefs.setStringPref(IN + "dns", "mullvad");
 show();
 ```
 
-Expect `network.trr.uri` and `network.trr.custom_uri` both
-`"https://dns.mullvad.net/dns-query"`, and no user value for the input.
+Expect `network.trr.uri` `"https://dns.mullvad.net/dns-query"`, no user
+value for `network.trr.custom_uri` and none for the input. Settings > Privacy
+& Security > DNS over HTTPS shows Mullvad in the provider menu, not Custom.
 `"cloudflare"` gives `"https://cloudflare-dns.com/dns-query"`; `"quad9"`
-clears both, so Glyph's default (Quad9) applies; `"custom"` and anything else
-change nothing.
+clears `network.trr.uri`, so Glyph's default (Quad9) applies; `"custom"` and
+anything else change nothing.
 
 ## 5. Search suggestions
 

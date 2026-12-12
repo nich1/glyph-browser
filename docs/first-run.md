@@ -241,7 +241,7 @@ registration line, like `GlyphStrict.sys.mjs`
 |---|---|---|
 | `messaging-system-action.glyph.firstrun.use` (screen 1) | `personal`, `work`, `shared`; anything else is treated as no answer | Nothing. The value is read only by screen 2's targeting, then cleared (section 6) |
 | `messaging-system-action.glyph.firstrun.dnsMode` (screen 2) | `always`, `auto`, `network` | `always`: `network.trr.mode` = 2 (user value). `auto`: clears the user value of `network.trr.mode` (Glyph's default, 0, applies: filtering detection on). `network`: `network.trr.mode` = 5 (user value) |
-| `messaging-system-action.glyph.firstrun.dns` (screen 3) | one of the provider ids Glyph ships, or `custom` (decision 6) | `network.trr.uri` and `network.trr.custom_uri` to that provider's URL; for Quad9, clears both user values so `glyph.cfg`'s defaults apply |
+| `messaging-system-action.glyph.firstrun.dns` (screen 3) | one of the provider ids Glyph ships, or `custom` (decision 6) | `network.trr.uri` to that provider's URL; for Quad9, clears its user value so `glyph.cfg`'s default applies. `network.trr.custom_uri` is not written, so Settings lists the provider by name (decision of 2026-12-11) |
 | `messaging-system-action.glyph.firstrun.suggest` (screen 4) | `true` or `false` | `false`: `browser.search.suggest.enabled` = false (user value). `true`: clears the user value (default true) |
 
 After applying each one, the module clears it.
@@ -277,6 +277,10 @@ Why these prefs:
   `network.trr.custom_uri` or is not in that list (`dohProviderSelect`,
   `config/privacy.mjs:3804-3815`), so after picking Cloudflare, for example,
   Settings shows "Custom" with Cloudflare's URL, as it already does for Quad9.
+  Superseded on 2026-12-11: Settings' menu now lists Quad9, Mullvad and
+  Cloudflare from `doh-rollout.provider-list` (`settings/glyph.cfg`), and the
+  module writes only `network.trr.uri`, so Settings shows the provider by
+  name (`docs/DEFAULTS.md`, Privacy: DNS).
 - **Suggestions.** `browser.search.suggest.enabled` is the switch that stops
   the remote request: the suggestion controller fetches from the engine only
   while it is true (`toolkit/components/search/SearchSuggestionController.sys.mjs:23`,
@@ -465,7 +469,7 @@ branch** of `doh-rollout.mode`:
 | `network.trr.mode` | `defaultPref` 2 (`glyph.cfg:125`) | not set (Firefox's default 0, `StaticPrefList.yaml:16456-16459`) | Lets `doh-rollout.mode` decide (`TRRServiceBase.cpp:140-145`); a user value (from the screen or Settings) still wins (`:136-138`) |
 | `doh-rollout.mode` | not set anywhere in Firefox (only `doh-rollout.clearModeOnShutdown`, `firefox.js:3124`) | `defaultPref` 2 in `glyph.cfg`; the module sets the default-branch value to 0 while a check says "disable" and back to 2 when one passes | Encrypted from the first launch, as decided. Name from `netwerk/dns/TRRServiceBase.h:25`; the resolver re-reads it on change (`TRRService.cpp:186-187`, `:373-377`) |
 | `doh-rollout.provider-steering.enabled` | not set | `defaultPref` false | Keeps `Heuristics.run()` from querying `doh.test` (section 3.3) |
-| `network.trr.uri`, `network.trr.custom_uri`, `network.trr.default_provider_uri` | `defaultPref` Quad9 | unchanged | The provider; wins in every mode (`TRRServiceBase.cpp:98-111`) |
+| `network.trr.uri`, `network.trr.default_provider_uri` | `defaultPref` Quad9 (`network.trr.custom_uri` too until 2026-12-11) | unchanged | The provider; wins in every mode (`TRRServiceBase.cpp:98-111`) |
 
 Why the default branch: `DoHController` only ever sets or clears **user**
 values of `doh-rollout.mode` (`DoHController.sys.mjs:473-505`). In Glyph it
