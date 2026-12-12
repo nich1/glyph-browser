@@ -491,12 +491,14 @@ jobs:
           exec(compile(open(path, encoding="utf-8").read(), path, "exec"), {"__file__": path}, loc)
           substs = dict(loc["substs"])
           use = substs.get("PROFILE_USE_CFLAGS") or []
+          # --with-pgo-jarlog takes one value, kept as a list (nargs=1).
+          jarlogs = list(substs.get("PGO_JARLOG_PATH") or [])
           print("MOZ_PROFILE_USE:", substs.get("MOZ_PROFILE_USE"))
           print("MOZ_PROFILE_GENERATE:", substs.get("MOZ_PROFILE_GENERATE"))
           print("PROFILE_USE_CFLAGS:", use)
           print("PGO_JARLOG_PATH:", substs.get("PGO_JARLOG_PATH"))
           ok = (substs.get("MOZ_PROFILE_USE") and not substs.get("MOZ_PROFILE_GENERATE")
-                and f"/clang:-fprofile-use={prof}" in use and substs.get("PGO_JARLOG_PATH") == jarlog)
+                and f"/clang:-fprofile-use={prof}" in use and jarlogs == [jarlog])
           sys.exit(0 if ok else "the optimised build was not configured with the profile and the jar log")
           PY
           if "$HOME/.mozbuild/clang/bin/llvm-objdump" -h "$OBJDIR/dist/bin/xul.dll" | grep -E '\.lprf[cd]'; then
