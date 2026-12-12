@@ -328,7 +328,13 @@ and its objects are no use to any other build's cache (see "Costs" below).
    decoding) come from the Firefox source and are served on `localhost`
    ports 8888 and 8000; Mozilla's `pgo-extended-corpus` (JetStream) is not
    used. The run writes the raw profile (`.profraw`, one file per process)
-   and the jar log, the order in which startup reads `omni.ja`;
+   and the jar log, the order in which startup reads `omni.ja`. Its profile
+   has Firefox's test preferences, from `testing/profiles`; one of them,
+   `extensions.installDistroAddons` false
+   (`testing/profiles/unittest-required/user.js:96`), keeps the bundled
+   uBlock Origin from being installed
+   (`toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs:3371` skips
+   `installDistributionAddons`), so the training runs without it;
 3. `use`: `--enable-profile-use`, with `--with-pgo-profile-path` set to the
    merged profile and `--with-pgo-jarlog` to the jar log, and the usual thin
    LTO. `GLYPH_PGO_PROFILE` and `GLYPH_PGO_JARLOG` give the two files; they
