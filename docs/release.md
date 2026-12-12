@@ -332,7 +332,10 @@ commits again and pushes, up to 5 attempts in all, pausing 5, 10, 20 and 40
 seconds (`FEED_BACKOFF`, plus up to 5 seconds at random so two retrying runs
 part) before each retry. It never force-pushes (the feed repository's
 ruleset blocks that anyway, section 5), and a push rejected while `main` has
-not moved fails at once. The Pages wait compares what Pages serves with this
+not moved fails at once. If the publish that moved `main` changed this
+run's own channel folder (a rollback run by hand while a release's `feed` job
+retries, say), the script stops instead of overwriting it: decide which feed
+should win and run again. The Pages wait compares what Pages serves with this
 run's files, not with whatever `main` holds. Its selftest runs the race on a
 local bare repository that refuses non-fast-forward pushes: the release
 channel lands while the nightly's push waits, the nightly's push is rejected,

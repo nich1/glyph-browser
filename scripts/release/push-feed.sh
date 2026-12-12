@@ -140,7 +140,8 @@ $have"
   # attempts with a growing pause. It never forces a push. A push rejected
   # while main has not moved is not a race, and fails at once.
   local tries=5 backoff="${FEED_BACKOFF:-5}" attempt=1 before pause
-  [[ "$backoff" =~ ^[0-9]+$ ]] || die "FEED_BACKOFF is '$backoff', not whole seconds."
+  # No leading zero: bash would read 08 as octal, and fail only on a retry.
+  [[ "$backoff" =~ ^(0|[1-9][0-9]*)$ ]] || die "FEED_BACKOFF is '$backoff', not whole seconds."
   while :; do
     [[ -f "$tmp/feed/.nojekyll" ]] || die "$repo has no .nojekyll: it is not the seeded feed repository (docs/release.md, section 5)."
     rm -rf "$tmp/feed/update/$channel"
@@ -159,11 +160,19 @@ $have"
     fi
     "${g[@]}" fetch -q --depth 1 origin main || die "the push to $repo failed, and so did fetching its main."
     [[ "$("${g[@]}" rev-parse FETCH_HEAD)" != "$before" ]] || die "the push to $repo failed."
+    if [[ "$("${g[@]}" rev-parse FETCH_HEAD)" == "$("${g[@]}" rev-parse HEAD)" ]]; then
+      echo "Pushed $("${g[@]}" rev-parse --short HEAD) to $repo: $message (the push reported a failure, but main is this commit)"
+      break
+    fi
     ((attempt < tries)) || die "the push to $repo was still rejected after $tries attempts: other publishes kept moving its main."
     pause=$((backoff * (1 << (attempt - 1)) + RANDOM % (backoff + 1)))
     echo "The push to $repo was rejected: its main moved (another publish). Retrying on the new main in ${pause}s (attempt $((attempt + 1)) of $tries)."
     sleep "$pause"
     "${g[@]}" fetch -q --depth 1 origin main || die "could not fetch $repo's main."
+    # A publish of this same channel landed meanwhile (say a rollback run by
+    # hand): replacing its files would silently undo it, so stop instead.
+    "${g[@]}" diff --quiet "$before" FETCH_HEAD -- "update/$channel" \
+      || die "another publish changed update/$channel/ on $repo meanwhile; not overwriting it. Check which feed should win, then run again."
     "${g[@]}" reset -q --hard FETCH_HEAD
     attempt=$((attempt + 1))
   done
@@ -284,6 +293,7 @@ selftest() {
   run fail "no message" "give --message" --channel nightly --empty
   run fail "neither --empty nor --from" "give --empty or --from" --channel nightly --message m
   BACKOFF=soon run fail "FEED_BACKOFF not a number" "not whole seconds" --channel nightly --empty --message m
+  BACKOFF=08 run fail "FEED_BACKOFF with a leading zero" "not whole seconds" --channel nightly --empty --message m
   run fail "--from a folder that does not exist" "no folder $t/nowhere" --channel nightly --from "$t/nowhere" --message m
   # Pages never serves the pushed files: it gives up after FEED_WAIT (2 s),
   # well inside the 60 s this case allows.
@@ -366,6 +376,16 @@ HOOK
     test "$(git -C "$t/bare.git" log --format=%s main | tr '\n' '|')" = "nightly: raced|release: other|seed|"
   expect_true "  the nightly's commit touches only update/nightly" \
     test "$(git -C "$t/bare.git" diff --name-only main~1 main | grep -vc '^update/nightly/')" = 0
+  # Another publish of the same channel lands first: the retry must not
+  # overwrite it.
+  printf 'set -e\nrm -rf "%s/other"\ngit clone -q "%s/bare.git" "%s/other"\nmkdir -p "%s/other/update/nightly"\necho rollback > "%s/other/update/nightly/marker"\ngit -C "%s/other" add -A\ngit -C "%s/other" -c user.name=o -c user.email=o@invalid commit -q -m "nightly: by hand"\ngit -C "%s/other" push -q origin HEAD:main\n' \
+    "$tw" "$tw" "$tw" "$tw" "$tw" "$tw" "$tw" "$tw" > "$t/race.sh"
+  rm -f "$t/count" "$t/log"
+  RACE_DIR="$t" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$tw/hooks" \
+    REPO="$url/bare.git" BASE=pages BACKOFF=0 run fail "the same channel published meanwhile" "not overwriting it" \
+    --channel nightly --empty --message "nightly: second"
+  expect_true "  and the other publish is still on main" \
+    test "$(git -C "$t/bare.git" log -1 --format=%s main)" = "nightly: by hand"
   # Another publisher pushes before every attempt: 5 attempts, then it fails,
   # and its commit never lands.
   printf 'set -e\nrm -rf "%s/other"\ngit clone -q "%s/bare.git" "%s/other"\ngit -C "%s/other" -c user.name=o -c user.email=o@invalid commit -q --allow-empty -m other\ngit -C "%s/other" push -q origin HEAD:main\n' \
