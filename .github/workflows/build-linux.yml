@@ -19,9 +19,10 @@ on:
       - ".claude/**"
       - "LICENSE"
   # The nightly's build: main, every day, with profile-guided optimisation
-  # (PGO, below), before nightly.yml picks it at 09:00 UTC.
+  # (PGO, below), early enough to finish, with test-windows.yml after it,
+  # before nightly.yml picks it at 09:00 UTC.
   schedule:
-    - cron: "17 2 * * *"
+    - cron: "17 0 * * *"
   # By hand, for either update channel.
   workflow_dispatch:
     inputs:

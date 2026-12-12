@@ -28,9 +28,12 @@ on), run in name order, and its header says what a stage may define. Likewise
 checks for each feature are modules in `scripts/checks/`. A new feature adds a
 stage or a module instead of editing the middle of a shared script.
 
-`build/mozconfig` in brief: release, optimised, no debug build, **no debug
-symbols**, no tests, no crash reporter, sccache as the compiler cache, object
-directory `obj-glyph`. No updater, until the owner commits Glyph's update
+`build/mozconfig` in brief: release, optimised, thin link-time optimisation,
+no debug build, **no debug symbols**, no tests, no crash reporter, sccache as
+the compiler cache, object directory `obj-glyph`. The nightly and release
+builds of Linux and Windows add profile-guided optimisation, which
+`build/mozconfig` turns on from `GLYPH_PGO`: see "Profile-guided
+optimisation" below. No updater, until the owner commits Glyph's update
 certificates to `keys/update/`: see "The updater gate" below.
 
 ## The updater gate
@@ -186,9 +189,11 @@ selftest`, run by `scripts/check.sh`, tries each refusal.
 ## How CI builds
 
 `.github/workflows/build-linux.yml` runs on `ubuntu-24.04` with a 350-minute
-timeout, on pull requests, on pushes to `main`, and by hand
-(`workflow_dispatch`). A newer push to a pull request cancels its older run;
-runs on `main` always finish.
+timeout, on pull requests, on pushes to `main`, by hand
+(`workflow_dispatch`), and every day at 00:17 UTC on `main` for the nightly,
+with profile-guided optimisation (see "Profile-guided optimisation" below). A
+newer push to a pull request cancels its older run; runs on `main` always
+finish.
 
 **Steps**
 
@@ -199,6 +204,9 @@ runs on `main` always finish.
    run `mach bootstrap`.
 4. Restore the compiler cache, `./mach build`, print sccache statistics, save
    the compiler cache, delete superseded entries, save the toolchain cache.
+   A PGO build first makes the instrumented build and runs the training
+   (the "PGO 1/3" and "PGO 2/3" steps), then builds from the profile, and
+   saves no compiler cache.
 5. `./mach package`.
 6. Smoke test: `glyph --version`, a headless screenshot of `about:blank`,
    and `scripts/check-package.py ... --run`.
@@ -211,7 +219,7 @@ runs on `main` always finish.
 | Cache | Path | Key | Saved when |
 |---|---|---|---|
 | Toolchains | `~/.mozbuild`, minus `toolchains/`, `srcdirs/` and `machrc` | `mozbuild-linux-x64-<Firefox version>` | From `main` only (not pull requests), after a successful bootstrap that missed the cache |
-| Compiler (sccache) | `~/.cache/sccache`, capped at 3G (`SCCACHE_CACHE_SIZE`) | `sccache-linux-x64-<version>-<hash of build/mozconfig>-<run id>-<attempt>` | `main`: whenever anything missed. Pull request: only after more than 300 misses |
+| Compiler (sccache) | `~/.cache/sccache`, capped at 3G (`SCCACHE_CACHE_SIZE`; 20G in a PGO build, which saves nothing) | `sccache-linux-x64-<version>-<hash of build/mozconfig>-<run id>-<attempt>` | `main`: whenever anything missed. Pull request: only after more than 300 misses. Never from a PGO or release build |
 
 GitHub scopes caches by branch: a run restores its own branch's newest entry,
 then `main`'s. The sccache restore falls back first to the same version and
@@ -286,6 +294,118 @@ minutes for fetch, bootstrap and build; swap in use and disk free at the end;
 size of the object directory, `~/.mozbuild` and the compiler cache; compiler
 cache hit rate (hits and misses) and which entry it was restored from; whether
 the toolchain cache hit.
+
+## Profile-guided optimisation
+
+Profile-guided optimisation (PGO) builds the browser twice: first with
+counters in its code, then, after that build has run a set of pages, again
+with the counts telling the compiler which code is hot. Mozilla's release
+builds use it; Glyph's nightly and release builds of Linux and Windows do
+too. macOS does not: it gets no updates yet (`docs/DECISIONS.md`, Releases).
+
+**Which builds.** `GLYPH_PGO_BUILD` is true in `build-linux.yml` and
+`build-windows.yml` for:
+
+- the scheduled run, every day at 00:17 UTC on `main`. `nightly.yml`
+  publishes only these at 09:00 (`docs/release.md`, section 2);
+- release builds: `release.yml` calls both with `pgo: true`;
+- a run by hand with `pgo` ticked:
+  `gh workflow run build-linux.yml --ref <branch> -f pgo=true`. It publishes
+  nothing, like any other build run.
+
+Pull-request and push builds don't use it. It about doubles a build's time,
+and its objects are no use to any other build's cache (see "Costs" below).
+
+**The three stages.** `build/mozconfig` reads `GLYPH_PGO`:
+
+1. `generate`: `--enable-profile-generate`, an instrumented build without
+   LTO (`build/moz.configure/lto-pgo.configure:338-340` turns LTO off for it),
+   then `./mach package`, as `./mach build` packages it with `MOZ_PGO=1`
+   (`python/mozbuild/mozbuild/build_commands.py:343-352`);
+2. the training run: Firefox's own `build/pgo/profileserver.py` with the
+   instrumented package, through `scripts/ci/pgo-profile.py`. Its pages
+   (Speedometer 2 and 3, the web audio benchmark, Talos pages, image
+   decoding) come from the Firefox source and are served on `localhost`
+   ports 8888 and 8000; Mozilla's `pgo-extended-corpus` (JetStream) is not
+   used. The run writes the raw profile (`.profraw`, one file per process)
+   and the jar log, the order in which startup reads `omni.ja`;
+3. `use`: `--enable-profile-use`, with `--with-pgo-profile-path` set to the
+   merged profile and `--with-pgo-jarlog` to the jar log, and the usual thin
+   LTO. `GLYPH_PGO_PROFILE` and `GLYPH_PGO_JARLOG` give the two files; they
+   must stay in place for `./mach package` and the MAR, because those read
+   the same mozconfig.
+
+PGO is C++ only (not `cross`): Rust's profile would come from rustc's own
+LLVM, which is newer than the bootstrapped clang's `llvm-profdata` (the same
+mismatch that rules out cross-language LTO, `build/mozconfig`).
+
+**Linux** runs all three stages in its one build job. After the "PGO 1/3"
+step, "PGO 2/3" runs the training under Xvfb (as Firefox's Linux profile
+job does, `taskcluster/kinds/generate-profile/kind.yml`, `NEED_XVFB`) and
+under `scripts/ci/net_guard.py`, merges the profile with the bootstrapped
+`llvm-profdata`, deletes the instrumented object directory and puts
+`GLYPH_PGO=use` in the job's environment. The usual "Build" step is then the
+optimised build, and "PGO 3/3: check the optimised build" reads
+`config.status` (the profile and jar log are configured, the profile
+generator is not) and fails if `libxul.so` still has LLVM's counter
+sections. The merged profile and the jar log are uploaded as
+`glyph-linux-x64-pgo-profile`.
+
+**Windows** needs Windows for the training run, so it takes three jobs:
+`pgo-instrumented` (cross-compiled on Linux; uploads the zip and a tarball
+of the Firefox files the run reads, from `scripts/ci/pgo-profile.py
+paths`, as `glyph-windows-x64-pgo-instrumented`), `pgo-profile` (a
+`windows-2025` runner, which has a desktop session; uploads the raw profile
+and the jar log as `glyph-windows-x64-pgo-profile`) and `build`, which merges
+the raw profile with its own `llvm-profdata` before configuring: the Windows
+runner has no `llvm-profdata`, and the build job's is the one from the
+same bootstrapped clang that built the instrumented code. Firefox
+splits its own Windows PGO the same way; Floorp does too, on GitHub's
+runners. A push or pull-request build skips both PGO jobs and starts `build`
+at once.
+
+**Only local pages.** The training run must reach nothing beyond the
+runner:
+
+- `scripts/ci/pgo-profile.py` adds proxy prefs to the profile
+  `profileserver.py` makes, pointing every request at a proxy on
+  `127.0.0.1` that refuses it and records it
+  (`tests/runtime/newtab_network_check.py`, `RefusingProxy` and
+  `proxy_prefs`). The training pages are on `localhost`, which never goes
+  through a proxy while `network.proxy.allow_hijacking_localhost` is false
+  (`netwerk/base/nsProtocolProxyService.cpp:1178-1188`). The log lists the
+  requests the proxy refused;
+- on Linux the run is under `scripts/ci/net_guard.py run --allow-dns-file
+  tests/runtime/startup_dns.txt`: a packet beyond the machine, or a name
+  lookup the file does not list, fails the step;
+- on Windows, `net_guard.py` has no version (issue #115). A Windows Firewall
+  rule blocks the instrumented `glyph.exe` from every address but
+  `127.0.0.0/8` and `::1` and logs what it drops. The job first shows the
+  rule works (a copy of `curl.exe` under the same rule fails to reach
+  `192.0.2.1`, and the log has its dropped packet), and fails if the log
+  shows any packet dropped during the run.
+
+**Caches.** A Linux PGO build restores `main`'s compiler cache but never
+saves one: its C++ objects are instrumented or shaped by that night's
+profile, so no other build could use them, and a saved copy would push
+`main`'s out of the repository's 10 GB. Rust objects, which PGO leaves as
+they are, still come from the cache; `SCCACHE_CACHE_SIZE` is 20G in a PGO
+build so the instrumented build's objects don't evict them before the
+optimised build. Windows has no compiler cache.
+
+**Costs.** PGO_COSTS_TABLE
+
+**How LibreWolf and Floorp do it.** Floorp runs all three stages on
+GitHub's runners: everything is built on `ubuntu-latest` (Windows
+cross-compiled), the Windows training run happens on `windows-latest` with
+MozillaBuild and `mach`, and only the merged profile and jar log move
+between jobs; it uses cross-language PGO and LTO
+(`Floorp-Projects/Floorp-Runtime`, `.github/workflows/`). LibreWolf's CI
+(`codeberg.org/librewolf/bsys6`) runs no training: it builds with
+`--enable-profile-use` and profiles committed to the repository
+(`assets/<platform>.profdata`, Git LFS), and its source does not say how they
+are made. Glyph trains on every nightly instead, so the profile always
+matches the code it is used for.
 
 ## Getting a build without building
 

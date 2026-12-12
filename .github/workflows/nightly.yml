@@ -4,7 +4,7 @@
 # (docs/release.md, section 2; docs/DECISIONS.md, Channels and Updates).
 #
 # Once a day it takes the latest successful scheduled Build (Windows x64) run
-# of main, the one built with profile-guided optimisation at 02:17 UTC
+# of main, the one built with profile-guided optimisation at 00:17 UTC
 # (build-windows.yml, docs/BUILDING.md), and only if the Windows runtime test
 # (test-windows.yml) passed for that same build, with the scheduled Linux
 # build and the macOS push build of the same commit when they succeeded.

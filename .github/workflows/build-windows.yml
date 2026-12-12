@@ -21,10 +21,11 @@ on:
       - ".claude/**"
       - "LICENSE"
   # The nightly's build: main, every day, with profile-guided optimisation
-  # (PGO, below), before nightly.yml picks it at 09:00 UTC. Its success
+  # (PGO, below), early enough to finish, with test-windows.yml after it,
+  # before nightly.yml picks it at 09:00 UTC. Its success
   # starts test-windows.yml, as a push build's does.
   schedule:
-    - cron: "17 2 * * *"
+    - cron: "17 0 * * *"
   # By hand, for either update channel.
   workflow_dispatch:
     inputs:
@@ -207,9 +208,8 @@ jobs:
   # drops; scripts/ci/net_guard.py has no Windows version (issue #115).
   # The raw profile (.profraw) and the jar log go to the build job, whose
   # bootstrapped llvm-profdata merges them: llvm-profdata.exe is not on this
-  # runner, and configure builds the instrumented Windows code without name
-  # compression so another llvm-profdata can read it
-  # (build/moz.configure/lto-pgo.configure:206-210).
+  # runner, and the build job's comes from the same bootstrapped clang that
+  # built the instrumented code.
   pgo-profile:
     needs: pgo-instrumented
     runs-on: windows-2025
@@ -231,11 +231,13 @@ jobs:
       - name: Unpack
         run: |
           set -euo pipefail
-          in="$RUNNER_TEMP/pgo-instrumented"
-          mkdir -p "$RUNNER_TEMP/pgo-run" "$RUNNER_TEMP/pgo-src"
-          python -I -m zipfile -e "$(cygpath -w "$in/glyph-instrumented.win64.zip")" "$(cygpath -w "$RUNNER_TEMP/pgo-run")"
-          tar -xzf "$in/training.tar.gz" -C "$RUNNER_TEMP/pgo-src"
-          ls "$RUNNER_TEMP/pgo-run/glyph/glyph.exe" "$RUNNER_TEMP/pgo-src/build/pgo/profileserver.py"
+          # Unix-style paths: Git's tar reads "D:\..." as a remote host.
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          in="$tmp/pgo-instrumented"
+          mkdir -p "$tmp/pgo-run" "$tmp/pgo-src"
+          python -I -m zipfile -e "$(cygpath -w "$in/glyph-instrumented.win64.zip")" "$(cygpath -w "$tmp/pgo-run")"
+          tar -xzf "$in/training.tar.gz" -C "$tmp/pgo-src"
+          ls "$tmp/pgo-run/glyph/glyph.exe" "$tmp/pgo-src/build/pgo/profileserver.py"
           python --version
 
       # Outbound packets from glyph.exe to anything but 127.0.0.0/8 and ::1
@@ -244,6 +246,7 @@ jobs:
       # reach 192.0.2.1 (an address for documentation, RFC 5737), and its
       # dropped packet must be in the log.
       - name: Block the browser from the network
+        id: firewall
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -273,14 +276,15 @@ jobs:
         run: |
           set -euo pipefail
           start=$(date +%s)
-          python scripts/ci/pgo-profile.py run --src "$(cygpath -w "$RUNNER_TEMP/pgo-src")" \
-            --binary "$(cygpath -w "$RUNNER_TEMP/pgo-run/glyph/glyph.exe")" \
-            --out "$(cygpath -w "$RUNNER_TEMP/pgo-profile")"
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          python scripts/ci/pgo-profile.py run --src "$(cygpath -w "$tmp/pgo-src")" \
+            --binary "$(cygpath -w "$tmp/pgo-run/glyph/glyph.exe")" \
+            --out "$(cygpath -w "$tmp/pgo-profile")"
           echo "## PGO training run (Windows x64): $(( ($(date +%s) - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
 
       # Any packet the rule dropped during the run fails the job.
       - name: Check the firewall log
-        if: always()
+        if: always() && steps.firewall.outcome == 'success'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

@@ -45,8 +45,8 @@ ac_add_options --enable-lto=thin
 #   (build/moz.configure/lto-pgo.configure:10-24, --enable-profile-generate);
 # - use: the optimised build, from the merged profile and the jar log the
 #   training run wrote (lto-pgo.configure:26-37, --enable-profile-use;
-#   :70-96, --with-pgo-profile-path, which must be an absolute path to a file;
-#   :236-242, --with-pgo-jarlog).
+#   :66-98, --with-pgo-profile-path, which must be an absolute path to a file;
+#   :217-223, --with-pgo-jarlog).
 # C++ only, not "cross": Rust's profile data comes from rustc's own LLVM,
 # which is newer than the bootstrapped clang's llvm-profdata (see LTO above).
 case "${GLYPH_PGO:-}" in
