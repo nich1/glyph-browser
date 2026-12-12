@@ -620,8 +620,11 @@ check_sign_mars() {
 # to the feed repository with its deploy key, replaces only that channel,
 # commits as the given author, refuses a feed folder missing a target or
 # holding more, a repository that is not the seeded feed, a missing key or
-# author, and fails when the served files never match what it pushed. Its
-# selftest uses a local repository and file:// in place of GitHub and Pages.
+# author, and fails when the served files never match what it pushed. When
+# another publish pushed first it retries on top of it, keeping the other
+# channel's files, and never forces. Its selftest uses local repositories
+# (one bare, raced by a second publish) and file:// in place of GitHub and
+# Pages.
 check_push_feed() {
   local name="scripts/release/push-feed.sh selftest" out
   if out="$(bash scripts/release/push-feed.sh selftest 2>&1)"; then

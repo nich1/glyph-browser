@@ -286,9 +286,12 @@ Runs in environment `feed`, after `publish`. It:
 3. clones `nich1/glyph-updates` with the deploy key, replaces
    `update/release/<target>/update.xml` for each target, commits as the
    owner with the message `release: v0.1.1-161.0.1 (Firefox 161.0.1)`, and
-   pushes;
+   pushes; if another publish pushed first, it puts the release files on
+   top of that publish's commit and pushes again (below, "Two publishes at
+   once");
 4. waits (up to 15 minutes) until `https://nich1.github.io/glyph-updates/update/release/<target>/update.xml`
-   serves the new build ID, and writes the result to the run summary.
+   serves the files it wrote, byte for byte, and writes the result to the
+   run summary.
 
 **Targets.** `%BUILD_TARGET%` is `Services.appinfo.OS + "_" + UpdateUtils.ABI`
 (`toolkit/modules/UpdateUtils.sys.mjs:87-88`). On Windows the ABI ends in the
@@ -314,6 +317,45 @@ offered.
 release spreading, the owner runs the feed job's script by hand with `--empty`
 (or edits the files on GitHub) to serve `<updates></updates>`
 (spikes/updater.md, section 4.3).
+
+**Two publishes at once.** Each channel's files are its own
+(`update/release/`, `update/nightly/`), but both go to the one `main` branch
+of `nich1/glyph-updates`, and `scripts/release/push-feed.sh` clones, commits
+and pushes. A push made after another publish's clone and before its push is
+not a fast-forward, and GitHub rejects it. The two workflows' concurrency
+groups keep two nightlies apart (`nightly`) and two releases apart
+(`release`), but a release and the nightly are in different groups, and the
+owner can run the script by hand (Rollback, above). So the script retries:
+when its push is rejected and `main` has moved, it fetches the new `main`,
+keeps every file there as it is, replaces only its own channel's folder,
+commits again and pushes, up to 5 attempts in all, pausing 5, 10, 20 and 40
+seconds (`FEED_BACKOFF`, plus up to 5 seconds at random so two retrying runs
+part) before each retry. It never force-pushes (the feed repository's
+ruleset blocks that anyway, section 5), and a push rejected while `main` has
+not moved fails at once. If the publish that moved `main` changed this
+run's own channel folder (a rollback run by hand while a release's `feed` job
+retries, say), the script stops instead of overwriting it: decide which feed
+should win and run again. The Pages wait compares what Pages serves with this
+run's files, not with whatever `main` holds. Its selftest runs the race on a
+local bare repository that refuses non-fast-forward pushes: the release
+channel lands while the nightly's push waits, the nightly's push is rejected,
+retries on top, and both channels' files are served.
+
+A shared concurrency group for the three `feed` jobs (job-level
+`concurrency: glyph-feed`) is not used, as the fix or beside it:
+
+- it would not cover a run by hand, so the script needs the retry anyway;
+- GitHub keeps one running and one pending job per group and cancels the
+  pending one when another is queued, even with `cancel-in-progress: false`
+  (`test-windows.yml`'s comment on its own group). With today's `nightly`
+  and `release` groups at most two `feed` jobs exist at once, one per
+  workflow, so none would be dropped; but a third writer added to the group
+  later would make one end cancelled, not failed: a feed that silently never
+  updates;
+- each `feed` job would wait for the other channel's Pages wait (up to 15
+  minutes, `FEED_WAIT`) before it starts.
+
+The existing `nightly` and `release` groups stay as they are.
 
 **Replays are refused.** The in-browser version is Firefox's (DECISIONS.md,
 Versions), but each build's MAR and feed entry carry its own update version
