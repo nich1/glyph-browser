@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Runtime check: canvas readback noise (patches/fingerprinting/canvas-randomize-readback.patch).
+"""Runtime check: canvas readback noise (patches/fingerprinting/canvas-randomize-readback.patch
+and canvas-randomize-webgl-todataurl.patch).
 
     tests/runtime/canvas_noise_check.py --browser PATH
     tests/runtime/canvas_noise_check.py selftest
@@ -10,10 +11,12 @@ tests/compat/run.py's Browser. A local HTTP server on 127.0.0.1 serves one
 page, opened as two sites: http://127.0.0.1:PORT/ and http://localhost:PORT/.
 Nothing else is loaded.
 
-The page draws a fixed 64x64 image of opaque rectangles on a 2D canvas and
-the same rectangles on a WebGL canvas (scissored clears), then reads them
-back with getImageData(), toDataURL() (PNG, decoded here) and WebGL
-readPixels(). Checks:
+The page draws a fixed 64x64 image of opaque rectangles on a 2D canvas, and
+the same rectangles (scissored clears) on a WebGL canvas and on a WebGL
+OffscreenCanvas, then reads them back with getImageData(), the 2D
+toDataURL() (PNG, decoded here), WebGL readPixels(), the WebGL canvas's
+toDataURL() and toBlob(), and the OffscreenCanvas's convertToBlob() (PNGs).
+Checks 1 to 3 cover each of those six readbacks:
 
 1. The noise is on: each readback differs from the drawn pixels. A site
    reads the same pixels on a reload (one browsing session), and the two
@@ -39,10 +42,23 @@ readPixels(). Checks:
    second round in the encoder would change them. (Stock Firefox's encoder
    adds no pixel noise for EfficientRandomize: nsPNGEncoder adds a 16-byte
    deBG chunk after the image data, image/encoders/png/nsPNGEncoder.cpp:106-107,
-   :586; the JPEG, WebP and BMP encoders ignore the key.) Reported, not
-   checked: whether the PNG has that chunk, and whether WebGL's toDataURL()
-   is noised (ClientWebGLContext::GetInputStream, which the patch leaves
-   alone, dom/canvas/ClientWebGLContext.cpp:1466).
+   :586; the JPEG, WebP and BMP encoders ignore the key.)
+5. WebGL is noised once on every encode path: toDataURL(), toBlob() and
+   convertToBlob() return the same pixels on each site. toBlob() and
+   convertToBlob() noise in ClientWebGLContext::GetImageBuffer
+   (canvas-randomize-readback.patch), toDataURL() in GetInputStream
+   (canvas-randomize-webgl-todataurl.patch; stock 162.0 noises there only
+   for Randomize, dom/canvas/ClientWebGLContext.cpp:1466), both through
+   nsRFPService::RandomizePixels on the same snapshot buffer
+   (gfx/thebes/gfxUtils.cpp:1563-1577, :1602-1629). Its noise depends only
+   on the cookie jar's randomization key and the bytes
+   (GenerateCanvasKeyFromImageData, nsRFPService.cpp:1676, called at
+   :1917), so a path that skips the noise, or adds a second round, breaks
+   the agreement. Without canvas-randomize-webgl-todataurl.patch, check 1
+   fails for WebGL toDataURL and this check fails on both sites.
+   Reported, not checked: which chunks each PNG has. Only the pixels are
+   compared; whether the encoder was given the key, and so adds the deBG
+   chunk, differs by path (gfxUtils.cpp:1629 passes none).
 
 Two controls: with privacy.fingerprintingProtection false the noise stays,
 because EfficientCanvasRandomization is in the baseline set
@@ -132,7 +148,26 @@ function b64(bytes) {
   }
   return btoa(s);
 }
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    if (!blob) { reject(new Error("no blob")); return; }
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+function drawGL(gl) {
+  gl.enable(gl.SCISSOR_TEST);
+  for (const [x, y, w, h, [r, g, b]] of RECTS) {
+    gl.scissor(x, H - y - h, w, h);
+    gl.clearColor(r / 255, g / 255, b / 255, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+}
+const GL_OPTIONS = {preserveDrawingBuffer: true, antialias: false};
 const out = {};
+(async () => {
 try {
   const c = document.createElement("canvas");
   c.width = W; c.height = H;
@@ -154,26 +189,49 @@ try {
   g.width = W; g.height = H;
   let why = "";
   g.addEventListener("webglcontextcreationerror", e => { why = e.statusMessage; });
-  const gl = g.getContext("webgl", {preserveDrawingBuffer: true, antialias: false});
+  const gl = g.getContext("webgl", GL_OPTIONS);
   if (!gl) throw new Error("no WebGL context: " + (why || "no statusMessage"));
-  gl.enable(gl.SCISSOR_TEST);
-  for (const [x, y, w, h, [r, g, b]] of RECTS) {
-    gl.scissor(x, H - y - h, w, h);
-    gl.clearColor(r / 255, g / 255, b / 255, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-  }
+  drawGL(gl);
   const px = new Uint8Array(W * H * 4);
   gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
   out.gl = b64(px);
   out.gl_png = g.toDataURL("image/png");
+  try {
+    out.gl_blob = await blobToDataURL(await new Promise(r => g.toBlob(r, "image/png")));
+  } catch (e) {
+    out.error_gl_blob = String(e);
+  }
 } catch (e) {
   out.error_gl = String(e);
 }
+try {
+  const oc = new OffscreenCanvas(W, H);
+  const ogl = oc.getContext("webgl", GL_OPTIONS);
+  if (!ogl) throw new Error("no WebGL context on an OffscreenCanvas");
+  drawGL(ogl);
+  out.off_blob = await blobToDataURL(await oc.convertToBlob({type: "image/png"}));
+} catch (e) {
+  out.error_off = String(e);
+}
 document.getElementById("out").textContent = JSON.stringify(out);
+})();
 </script>
 """
 
-READ_OUT = 'return document.getElementById("out").textContent;'
+# The page writes its result when its last readback (a blob, read back as a
+# data URL) is done. Marionette waits for the returned promise.
+READ_OUT = """
+return new Promise(resolve => {
+  const start = Date.now();
+  const poll = () => {
+    const text = document.getElementById("out").textContent;
+    if (text) resolve(text);
+    else if (Date.now() - start > 20000) resolve(JSON.stringify({error_page: "no result after 20 s"}));
+    else setTimeout(poll, 50);
+  };
+  poll();
+});
+"""
 
 # The canvas permission (dom/canvas/CanvasUtils.cpp:45) for the page in the
 # selected tab, or removed.
@@ -297,15 +355,21 @@ def diff_stats(expected, got):
     return changed, biggest, alpha
 
 
+# Readbacks the page returns as PNG data URLs: 2D toDataURL, WebGL toDataURL,
+# WebGL toBlob, and convertToBlob on a WebGL OffscreenCanvas.
+PNG_KEYS = ("png", "gl_png", "gl_blob", "off_blob")
+
+
 def parse_measurement(text):
-    """The page's JSON into {"gid", "png", "png_chunks", "gl", "gl_png", ...}
+    """The page's JSON into {"gid", "png", "png_chunks", "gl", "gl_png",
+    "gl_blob", "off_blob", ...}
     with pixels as RGBA bytes (None where the page could not read them)."""
     raw = json.loads(text)
     m = {"errors": {k: v for k, v in raw.items() if k.startswith("error")}}
     m["gid"] = base64.b64decode(raw["gid"]) if "gid" in raw else None
     m["gid_twice_equal"] = raw.get("gid_twice_equal")
     m["gl"] = base64.b64decode(raw["gl"]) if "gl" in raw else None
-    for key in ("png", "gl_png"):
+    for key in PNG_KEYS:
         m[key] = m[key + "_chunks"] = None
         if key in raw:
             try:
@@ -345,7 +409,9 @@ def evaluate(r):
             return f"not read: {m['errors'] or 'missing'}"
         return f"{s[0]} pixels changed, max channel change {s[1]}, alpha changed in {s[2]}"
 
-    apis = (("gid", "getImageData"), ("png", "toDataURL PNG"), ("gl", "WebGL readPixels"))
+    apis = (("gid", "getImageData"), ("png", "toDataURL PNG"), ("gl", "WebGL readPixels"),
+            ("gl_png", "WebGL toDataURL PNG"), ("gl_blob", "WebGL toBlob PNG"),
+            ("off_blob", "WebGL OffscreenCanvas convertToBlob PNG"))
 
     a1, a2, b1 = r["a1"], r["a2"], r["b1"]
     # 1. The noise is on.
@@ -385,6 +451,15 @@ def evaluate(r):
     # 4. toDataURL is noised once.
     check("toDataURL noised once: the PNG's pixels are getImageData()'s exactly",
           a1.get("png") is not None and a1.get("png") == a1.get("gid"), "")
+    # The WebGL encoders all start from the same y-flipped snapshot of the
+    # drawing buffer and noise it once with the site's key, and the noise
+    # depends only on the key and the bytes (nsRFPService::RandomizeElements),
+    # so the three agree. A path left un-noised, or noised twice, does not.
+    for phase in ("a1", "b1"):
+        m = r[phase]
+        check(f"WebGL noised once ({phase}): toDataURL, toBlob and OffscreenCanvas convertToBlob agree",
+              m.get("gl_png") is not None and m.get("gl_png") == m.get("gl_blob") == m.get("off_blob"),
+              "; ".join(f"{label}: {show(m, api)}" for api, label in apis[3:]))
 
     # Controls.
     check("control: Fingerprinting Protection off, the baseline keeps getImageData noised",
@@ -398,14 +473,9 @@ def evaluate(r):
 def report(r):
     """Lines that are recorded, not checked."""
     a1 = r["a1"]
-    exp = expected_rgba()
-    s = diff_stats(exp, a1.get("gl_png"))
-    return [
-        f"INFO: 2D toDataURL PNG chunks: {a1.get('png_chunks')}",
-        f"INFO: WebGL toDataURL PNG chunks: {a1.get('gl_png_chunks')}",
-        "INFO: WebGL toDataURL pixels: " + (
-            "not read" if s is None else f"{s[0]} pixels changed, max channel change {s[1]}"),
-    ]
+    return [f"INFO: {label} PNG chunks: {a1.get(key + '_chunks')}"
+            for key, label in (("png", "2D toDataURL"), ("gl_png", "WebGL toDataURL"),
+                               ("gl_blob", "WebGL toBlob"), ("off_blob", "WebGL OffscreenCanvas convertToBlob"))]
 
 
 # --- The run -------------------------------------------------------------------
@@ -550,9 +620,11 @@ def _noise(rgba, seed, count=100, flips=(1, 2)):
     return bytes(px)
 
 
-def _measurement(gid, png, gl):
+def _measurement(gid, png, gl, gl_png=None):
+    """gl_png stands for all three WebGL encodes, which agree in a good run."""
     return {"gid": gid, "png": png, "gl": gl, "gid_twice_equal": True, "errors": {},
-            "png_chunks": ["IHDR", "IDAT", "deBG", "IEND"], "gl_png": None, "gl_png_chunks": None}
+            "gl_png": gl_png, "gl_blob": gl_png, "off_blob": gl_png,
+            **{k + "_chunks": ["IHDR", "IDAT", "IEND"] for k in PNG_KEYS}}
 
 
 def _good_phases():
@@ -560,9 +632,9 @@ def _good_phases():
 
     def noisy(site):
         g = _noise(exp, f"{site}-2d")
-        return _measurement(g, g, _noise(exp_gl, f"{site}-gl"))
+        return _measurement(g, g, _noise(exp_gl, f"{site}-gl"), _noise(exp, f"{site}-gl-png"))
 
-    clean = _measurement(exp, exp, exp_gl)
+    clean = _measurement(exp, exp, exp_gl, exp)
     return {"a1": noisy("a"), "a2": noisy("a"), "b1": noisy("b"),
             "perm_a": dict(clean), "perm_b": noisy("b"), "perm_a_after": noisy("a"),
             "etp_b": dict(clean), "etp_a": noisy("a"), "etp_b_after": noisy("b"),
@@ -592,7 +664,7 @@ def selftest():
         problems.append(f"a good run fails: {failed}")
 
     exp, exp_gl = expected_rgba(), expected_rgba(bottom_up=True)
-    clean = _measurement(exp, exp, exp_gl)
+    clean = _measurement(exp, exp, exp_gl, exp)
 
     def faulty(change):
         r = {k: dict(v) for k, v in _good_phases().items()}
@@ -648,6 +720,32 @@ def selftest():
         ("noise with everything off", lambda r: r["all_off"].update(gid=_noise(exp, "x")),
          "its baseline off, getImageData is exact"),
         ("a readback missing", lambda r: r["a1"].update(gl=None), "noise on: WebGL readPixels differs"),
+        ("no noise in WebGL toDataURL (Glyph before canvas-randomize-webgl-todataurl.patch)",
+         lambda r: [r[k].update(gl_png=exp) for k in ("a1", "a2", "b1")],
+         "noise on: WebGL toDataURL PNG differs"),
+        ("no noise in WebGL toBlob", lambda r: [r[k].update(gl_blob=exp) for k in ("a1", "a2", "b1")],
+         "noise on: WebGL toBlob PNG differs"),
+        ("no noise in OffscreenCanvas convertToBlob",
+         lambda r: [r[k].update(off_blob=exp) for k in ("a1", "a2", "b1")],
+         "noise on: WebGL OffscreenCanvas convertToBlob PNG differs"),
+        ("the same WebGL toDataURL noise on both sites",
+         lambda r: r["b1"].update(gl_png=r["a1"]["gl_png"], gl_blob=r["a1"]["gl_png"],
+                                  off_blob=r["a1"]["gl_png"]),
+         "WebGL toDataURL PNG differs between the two sites"),
+        ("WebGL toDataURL noise changes on a reload", lambda r: r["a2"].update(gl_png=_noise(exp, "re")),
+         "WebGL toDataURL PNG is the same on a reload"),
+        ("the canvas permission leaves WebGL toDataURL noised",
+         lambda r: r["perm_a"].update(gl_png=_noise(exp, "p2")),
+         "exit with the canvas permission: WebGL toDataURL PNG is exact"),
+        ("tracking protection off leaves WebGL toBlob noised",
+         lambda r: r["etp_b"].update(gl_blob=_noise(exp, "e2")),
+         "exit with tracking protection off for the site: WebGL toBlob PNG is exact"),
+        ("tracking protection off leaves convertToBlob noised",
+         lambda r: r["etp_b"].update(off_blob=_noise(exp, "e3")),
+         "exit with tracking protection off for the site: WebGL OffscreenCanvas convertToBlob PNG is exact"),
+        ("WebGL toDataURL noised twice", lambda r: r["a1"].update(gl_png=_noise(r["a1"]["gl_blob"], "twice")),
+         "WebGL noised once (a1)"),
+        ("convertToBlob missing", lambda r: r["b1"].update(off_blob=None), "WebGL noised once (b1)"),
     ]
     for what, change, expect in faults:
         failed = [n for n, ok, _ in evaluate(faulty(change)) if not ok]

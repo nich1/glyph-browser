@@ -252,14 +252,15 @@ it must be `false` here (`settings/glyph.cfg:77-78`). Captchas also score
 clean profiles and new IP addresses lower: compare with stock Firefox in a
 fresh profile on the same network before calling it a Glyph failure.
 
-### X. Canvas readback (canvas-randomize-readback.patch)
+### X. Canvas readback (canvas-randomize-readback.patch, canvas-randomize-webgl-todataurl.patch)
 
 Every window gives a page that reads canvas pixels back (`getImageData`, a
-2D canvas's `toDataURL` and `toBlob`, WebGL `readPixels`) a few slightly
+2D or WebGL canvas's `toDataURL` and `toBlob`, WebGL `readPixels`) a few slightly
 changed pixels: up
 to 255 pixels per read, each colour channel by at most 3, alpha never.
 `tests/runtime/canvas_noise_check.py` checks that on every build, in a local
-page. These rows check what it cannot: whether real sites still work. Do each
+page. A canvas handed to a worker with `transferControlToOffscreen()` is not
+noised yet (issue #128). These rows check what it cannot: whether real sites still work. Do each
 in Glyph and in stock Firefox 162.0, side by side.
 
 | ID | Steps | Pass |
