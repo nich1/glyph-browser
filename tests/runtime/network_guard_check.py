@@ -16,9 +16,13 @@ makes, in one session:
    refuses it, and Remote Settings must not retry it without the proxy: the
    proxy records its host and the stop observer sees no channel leave.
 2. The same request with network.proxy.allow_bypass true for its duration,
-   as the harness ran before issue #115. Remote Settings retries it without
-   the proxy (Utils.sys.mjs:253-267), the way it reached Mozilla's servers in
-   #113's CI runs, and the stop observer must catch that retry.
+   as the harness ran before issue #115. Glyph locks the pref false
+   (settings/glyph.cfg, issue #118), so the step unlocks it first and locks
+   it again after; a locked pref reads its locked value whatever is set
+   (modules/libpref/Preferences.cpp:1291). Remote Settings retries the
+   request without the proxy (Utils.sys.mjs:249-267), the way it reached
+   Mozilla's servers in #113's CI runs, and the stop observer must catch that
+   retry.
 3. A request made without the proxy on purpose: network.proxy.type 0 for its
    duration, a fetch of http://192.0.2.1/ (an address for documentation,
    RFC 5737, routed nowhere), with network.http.connection-timeout at 5
@@ -56,23 +60,45 @@ def _load(name, path):
 
 
 # Remote Settings' fetch of its server's root, with allow_bypass set for the
-# call's duration when asked. Returns the address and the error, if any.
+# call's duration when asked, unlocked for it if locked. Returns the address
+# and the error, if any.
 RS_FETCH = r"""
 return (async () => {
 const { Utils } = ChromeUtils.importESModule("resource://services-settings/Utils.sys.mjs");
+const P = Services.prefs;
+const name = "network.proxy.allow_bypass";
 const url = Utils.SERVER_URL + "/";
 const allow = arguments[0];
-const before = Services.prefs.getBoolPref("network.proxy.allow_bypass");
-Services.prefs.setBoolPref("network.proxy.allow_bypass", allow);
+const locked = P.prefIsLocked(name);
+if (locked) {
+  P.unlockPref(name);
+}
+// Read after unlocking: a locked pref reads its default, not its user value
+// (modules/libpref/Preferences.cpp:1291).
+const before = P.getBoolPref(name);
+const hadUserValue = P.prefHasUserValue(name);
+P.setBoolPref(name, allow);
 let error = null, status = null;
 try {
   status = (await Utils.fetch(url)).status;
 } catch (e) {
   error = String(e);
 } finally {
-  Services.prefs.setBoolPref("network.proxy.allow_bypass", before);
+  // Put back what was there: the user value, or none. Setting a user value
+  // equal to the default clears it instead (modules/libpref/Preferences.cpp:
+  // 940-947), so a harness value of false over Glyph's locked false comes back
+  // as no user value, which reads the same.
+  if (hadUserValue) {
+    P.setBoolPref(name, before);
+  } else {
+    P.clearUserPref(name);
+  }
+  if (locked) {
+    P.lockPref(name);
+  }
 }
-return { url, status, error, before };
+return { url, status, error, before, hadUserValue, userValueAfter: P.prefHasUserValue(name), locked,
+         relocked: P.prefIsLocked(name) };
 })();
 """
 
@@ -154,9 +180,11 @@ def main(argv=None):
             caught = [d for d in direct if d["left"] and urlsplit(d["url"]).hostname == host]
             check("2. with network.proxy.allow_bypass true, Remote Settings retries without the proxy, "
                   "and the stop observer catches it", caught, direct)
-            check("2. ... and the pref is false again afterwards",
+            check("2. ... and the pref is false again afterwards, locked again if it was, and left with no "
+                  "user value it did not have",
                   browser.script("chrome", 'return Services.prefs.getBoolPref("network.proxy.allow_bypass");')
-                  is False)
+                  is False and got["relocked"] == got["locked"] and (got["hadUserValue"] or not got["userValueAfter"]),
+                  got)
 
             # 3. A request without the proxy, on purpose.
             got, hosts, direct = step(DIRECT_FETCH, TARGET)
