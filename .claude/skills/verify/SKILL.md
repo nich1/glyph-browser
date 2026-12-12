@@ -143,8 +143,9 @@ zizmor) catch some of these; the rest only you can check.
   (a runtime test can lock a pref, or rewrite `distribution/policies.json`
   and send `EnterprisePolicies:Restart`), and delete the guard to see the
   test fail (#78). A locked pref reads its default, not its user value
-  (`Preferences.cpp:1290`): code that compares or restores user values must
-  read behind the lock, and the test must lock the pref at a value other
+  (`Preferences.cpp:1290`), and setting a user value equal to the default
+  clears it instead (`Preferences.cpp:940-947`): code that compares or
+  restores user values must read behind the lock, and the test must lock the pref at a value other
   than the one the code wrote. Read the control's text in each of those
   states too (#78).
 - **New UI is checked as assistive technology and the keyboard reach it.**
@@ -186,6 +187,12 @@ zizmor) catch some of these; the rest only you can check.
   run it against an unpatched build or a corrupted copy and show the failure
   (step 1 above). Grepping for a string your own change writes is not a test
   of the behaviour.
+- **A check does not inherit what it judges.** A runtime check built on a
+  shared harness (`newtab_network_check.py`'s `proxy_prefs`, a profile's
+  prefs, a mocked module) leaves out every harness setting that touches the
+  behaviour under test, and fails if the profile it starts sets one;
+  otherwise the harness, not the build, decides the result. List the
+  harness's settings and say for each why it cannot change the answer (#120).
 - **A runtime result names what it ran.** Build the browser, or the files
   swapped into one, from the committed patches applied fresh to the pinned
   source, never from files edited by hand. Give each runtime result with the
