@@ -2,18 +2,23 @@
 
 How fast Glyph is next to official Firefox of the same version and Google
 Chrome, measured the same way on every Windows build of main. The first use
-is to know where Glyph stands; the second is to see whether building with
-profile-guided optimisation and link-time optimisation (which Mozilla's
-release builds use and `build/mozconfig` does not) closes any gap with
-Firefox. For that, repeatability across runs matters more than the absolute
-numbers.
+is to know where Glyph stands; the second is to see how much of any gap with
+Firefox comes from how Glyph is built. Mozilla's release builds use
+profile-guided optimisation (PGO) and link-time optimisation (LTO). Every
+Glyph build uses thin LTO; the nightly and release builds also use PGO,
+and pull-request and push builds don't (`docs/BUILDING.md`, "Profile-guided
+optimisation"). For that, repeatability across runs matters more than the
+absolute numbers.
 
 ## Where it runs
 
 `.github/workflows/bench.yml` runs `scripts/bench/bench.py` on a
 `windows-2025` GitHub runner:
 
-- after each successful "Build (Windows x64)" run of main;
+- after each successful "Build (Windows x64)" run of main: the push builds,
+  without PGO, and the scheduled nightly build, with PGO. The run's
+  summary names the build run; `gh run view <id> --json event` says which
+  (`push` or `schedule`);
 - on a pull request that changes the benchmark itself (the workflow or
   `scripts/bench/`), against main's latest Windows build;
 - by hand (Actions, "Benchmark (Windows)", Run workflow), optionally with
@@ -142,9 +147,10 @@ noise; the "Run workflow" button makes one.
 
 For Glyph against Firefox, the summary also gives Glyph's median as a share
 of Firefox's. The two run the same engine at the same version, so a gap
-there comes from how they are built (Glyph's build has no profile-guided or
-link-time optimisation) or from what Glyph turns on or off (uBlock Origin,
-its settings). Chrome is there as an outside reference.
+there comes from how they are built (a push build of Glyph has thin LTO and
+no PGO; the nightly has thin LTO and PGO; Mozilla's release builds use
+both, with their own LTO settings) or from what Glyph turns on or off (uBlock Origin, its
+settings). Chrome is there as an outside reference.
 
 ## Noise and limits
 

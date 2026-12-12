@@ -152,9 +152,12 @@ jobs:
       # build-linux.yml deletes its own superseded compiler-cache entries.
       actions: write
     uses: ./.github/workflows/build-linux.yml # zizmor: ignore[self-repository]
+    # Linux and Windows releases are built with profile-guided optimisation
+    # (docs/BUILDING.md); macOS gets no updates yet (docs/DECISIONS.md, Releases).
     with:
       channel: release
       glyph_version: ${{ needs.meta.outputs.version }}
+      pgo: true
 
   build-windows:
     needs: meta
@@ -164,6 +167,7 @@ jobs:
     with:
       channel: release
       glyph_version: ${{ needs.meta.outputs.version }}
+      pgo: true
 
   build-macos:
     needs: meta
