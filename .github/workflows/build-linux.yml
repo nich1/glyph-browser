@@ -569,6 +569,19 @@ jobs:
           --allow-dns-file tests/runtime/startup_dns.txt
           -- python3 tests/runtime/network_guard_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
 
+      # Every AI feature is off (docs/DECISIONS.md, chosen 2026-12-11): the
+      # AIControls policy and the AI prefs of settings/glyph.cfg are in force,
+      # the ML engine refuses to start, no model download is attempted, and
+      # the chatbot sidebar tool, the AI Controls pane in Settings and the
+      # AI context menu items are gone (tests/runtime/ai_off_check.py). Every
+      # request goes to a local proxy that records and refuses it, and the
+      # network guard refuses and reports anything that skips the proxy.
+      - name: AI features off
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        run: >-
+          python3 scripts/ci/net_guard.py run --allow-dns-file tests/runtime/startup_dns.txt
+          -- python3 tests/runtime/ai_off_check.py --browser firefox-src/obj-glyph/dist/bin/glyph
+
       # The new tab and home pages reach no feed on the network: no weather
       # from Merino, no wallpaper downloads (settings/glyph.cfg). A fresh
       # profile reaches no push server, plugin download or region lookup at

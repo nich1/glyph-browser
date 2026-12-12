@@ -48,6 +48,16 @@
       "Locked": true
     },
     "IPProtectionAvailable": false,
+    "AIControls": {
+      "Default": {
+        "Value": "blocked",
+        "Locked": true
+      },
+      "Translations": {
+        "Value": "available",
+        "Locked": false
+      }
+    },
     "ExtensionSettings": {
       "*": {
         "installation_mode": "allowed"

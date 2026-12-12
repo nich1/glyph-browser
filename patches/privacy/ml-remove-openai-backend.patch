@@ -1,0 +1,122 @@
+Glyph: remove the ML engine's OpenAI backend, as LibreWolf does.
+
+docs/DECISIONS.md (Privacy, AI features, chosen 2026-12-11): every AI
+feature is off, as LibreWolf does. This is LibreWolf's remove-openai.patch
+(codeberg.org/librewolf/source, tag 161.0.1-1), unchanged; it applies to
+Firefox 162.0. Line numbers are Firefox 162.0's.
+
+The OpenAI backend sends a pipeline's prompts to a remote server speaking
+OpenAI's API (toolkit/components/ml/content/backends/OpenAIPipeline.mjs:443).
+Smart Window's chat runs on it (browser/components/aiwindow/models/
+openAIEngine.sys.mjs:277-279). settings/glyph.cfg already stops the engine
+(browser.ml.enable locked false, which createEngine checks at
+toolkit/components/ml/content/EngineProcess.sys.mjs:1227-1232) and the
+AIControls policy blocks Smart Window; this patch takes the backend out of
+the build as well, so turning the engine back on does not bring it back.
+
+What this patch changes:
+
+1. "openai" leaves BACKENDS (EngineProcess.sys.mjs:34-41). PipelineOptions
+   rejects a backend not in BACKENDS (:1023-1034), so a pipeline asking for
+   it fails before any engine starts; Pipeline.mjs's switch, which would
+   otherwise fall through to ONNX (backends/Pipeline.mjs:56-57), is never
+   reached with it.
+2. Pipeline.mjs no longer imports OpenAIPipeline or dispatches to it
+   (backends/Pipeline.mjs:16, :49-51).
+3. OpenAIPipeline.mjs and the vendored OpenAI client (openai.mjs) are no
+   longer packaged (toolkit/components/ml/jar.mn:26, :28); the client's
+   licence entry goes with it (toolkit/components/ml/moz.build:83). The
+   Nightly-only openai-dev.mjs (jar.mn:33) is not in release builds.
+4. about:inference, a developer page, loses its OpenAI preset
+   (toolkit/components/aboutinference/content/aboutInference.js:679-698).
+
+tests/runtime/ai_off_check.py checks 1 and 3 in the built browser.
+
+diff --git a/toolkit/components/aboutinference/content/aboutInference.js b/toolkit/components/aboutinference/content/aboutInference.js
+index a6dccf2cff..caa27c0a9f 100644
+--- a/toolkit/components/aboutinference/content/aboutInference.js
++++ b/toolkit/components/aboutinference/content/aboutInference.js
+@@ -676,7 +676,7 @@ const INFERENCE_PAD_PRESETS = {
+     dtype: "q8",
+     backend: "onnx",
+   },
+-  openai: {
++/*  openai: {
+     inputArgs: [
+       {
+         role: "system",
+@@ -695,7 +695,7 @@ const INFERENCE_PAD_PRESETS = {
+     apiKey: "ollama",
+     baseURL: "http://localhost:11434/v1",
+     backend: "openai",
+-  },
++  }, */
+ };
+ 
+ const PREDEFINED = Object.keys(INFERENCE_PAD_PRESETS);
+diff --git a/toolkit/components/ml/content/EngineProcess.sys.mjs b/toolkit/components/ml/content/EngineProcess.sys.mjs
+index 059df6d7ad..8e12594fe9 100644
+--- a/toolkit/components/ml/content/EngineProcess.sys.mjs
++++ b/toolkit/components/ml/content/EngineProcess.sys.mjs
+@@ -36,7 +36,7 @@ export const BACKENDS = Object.freeze({
+   onnxNative: "onnx-native",
+   llamaCpp: "llama.cpp",
+   bestOnnx: "best-onnx",
+-  openai: "openai",
++//  openai: "openai",
+   staticEmbeddings: "static-embeddings",
+ });
+ 
+diff --git a/toolkit/components/ml/content/backends/Pipeline.mjs b/toolkit/components/ml/content/backends/Pipeline.mjs
+index 5007d0db2c..4c3daa4812 100644
+--- a/toolkit/components/ml/content/backends/Pipeline.mjs
++++ b/toolkit/components/ml/content/backends/Pipeline.mjs
+@@ -13,7 +13,7 @@ ChromeUtils.defineESModuleGetters(
+     LlamaCppPipeline:
+       "chrome://global/content/ml/backends/LlamaCppPipeline.mjs",
+     PipelineOptions: "chrome://global/content/ml/EngineProcess.sys.mjs",
+-    OpenAIPipeline: "chrome://global/content/ml/backends/OpenAIPipeline.mjs",
++//    OpenAIPipeline: "chrome://global/content/ml/backends/OpenAIPipeline.mjs",
+     StaticEmbeddingsPipeline:
+       "chrome://global/content/ml/backends/StaticEmbeddingsPipeline.mjs",
+   },
+@@ -46,9 +46,9 @@ export async function getBackend(consumer, wasm, options) {
+     case "llama.cpp":
+       factory = lazy.LlamaCppPipeline.initialize;
+       break;
+-    case "openai":
++/*    case "openai":
+       factory = lazy.OpenAIPipeline.initialize;
+-      break;
++      break; */
+     case "static-embeddings":
+       factory = lazy.StaticEmbeddingsPipeline.initialize;
+       break;
+diff --git a/toolkit/components/ml/jar.mn b/toolkit/components/ml/jar.mn
+index 5237880966..3de1cfb4f8 100644
+--- a/toolkit/components/ml/jar.mn
++++ b/toolkit/components/ml/jar.mn
+@@ -23,9 +23,9 @@ toolkit.jar:
+     content/global/ml/transformers.js           	        (vendor/transformers.js)
+     content/global/ml/ThomSample.mjs                      (content/ThomSample.mjs)
+     content/global/ml/backends/LlamaCppPipeline.mjs       (content/backends/LlamaCppPipeline.mjs)
+-    content/global/ml/backends/OpenAIPipeline.mjs         (content/backends/OpenAIPipeline.mjs)
++#    content/global/ml/backends/OpenAIPipeline.mjs         (content/backends/OpenAIPipeline.mjs)
+     content/global/ml/backends/StaticEmbeddingsPipeline.mjs (content/backends/StaticEmbeddingsPipeline.mjs)
+-    content/global/ml/openai.mjs                          (vendor/openai/dist/openai.mjs)
++#    content/global/ml/openai.mjs                          (vendor/openai/dist/openai.mjs)
+     content/global/ml/MLTelemetry.sys.mjs                 (MLTelemetry.sys.mjs)
+ #ifdef NIGHTLY_BUILD
+     content/global/ml/ort.webgpu-dev.mjs        	        (vendor/ort.webgpu-dev.mjs)
+diff --git a/toolkit/components/ml/moz.build b/toolkit/components/ml/moz.build
+index d65a41a169..920f3d9ac1 100644
+--- a/toolkit/components/ml/moz.build
++++ b/toolkit/components/ml/moz.build
+@@ -80,7 +80,6 @@ FINAL_LIBRARY = "xul"
+ 
+ LICENSED_UNDER += ["apache"]
+ LICENSED_UNDER["apache"].paths = [
+-    "vendor/openai/dist/openai.mjs",
+     "vendor/transformers.js",
+ ]
+ if CONFIG["NIGHTLY_BUILD"]:

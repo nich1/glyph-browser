@@ -562,6 +562,18 @@ jobs:
           if [ ! -f tests/runtime/network_guard_check.py ]; then echo "::notice::The build's commit has no tests/runtime/network_guard_check.py; nothing to check."; exit 0; fi
           python tests/runtime/network_guard_check.py --browser "$EXE"
 
+      # Every AI feature is off: the policy and prefs in force, the ML engine
+      # refuses to start, no model download is attempted, and the AI UI entry
+      # points are gone (tests/runtime/ai_off_check.py).
+      # It runs even if a step above failed, but only behind the firewall rule.
+      - name: AI features off
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' && steps.firewall.outcome == 'success' }}
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: |
+          if [ ! -f tests/runtime/ai_off_check.py ]; then echo "::notice::The build's commit has no tests/runtime/ai_off_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/ai_off_check.py --browser "$EXE"
+
       # The new tab and home pages reach no feed on the network, and a fresh
       # profile no push server, plugin download or region lookup at startup
       # (tests/runtime/newtab_network_check.py).
