@@ -304,7 +304,11 @@ jobs:
           python3 - "$GLYPH_PGO_PROFILE" "$GLYPH_PGO_JARLOG" <<'PY'
           # config.status is Python that defines substs; mozbuild reads it
           # the same way (mozbuild/backend/configenvironment.py:40-75).
-          import sys
+          import glob, sys
+          # Its first line imports mozbuild, which needs Firefox's Python
+          # packages, as mach puts them on the path.
+          src = "."
+          sys.path[:0] = sorted(glob.glob(f"{src}/python/*/")) + sorted(glob.glob(f"{src}/third_party/python/*/"))
           prof, jarlog = sys.argv[1:]
           path = "obj-glyph/config.status"
           loc = {}

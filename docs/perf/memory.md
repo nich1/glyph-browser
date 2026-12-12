@@ -223,10 +223,10 @@ They make no difference to memory, or make Glyph use less.
 
 Glyph's build as measured here, a push build of main (thin LTO, no PGO, no
 debug symbols, not `MOZILLA_OFFICIAL`), uses no more memory than Mozilla's.
-The nightly and release builds have used PGO since pull request #126
-(`docs/BUILDING.md`, "Profile-guided optimisation"); `docs/BENCHMARKS.md`,
-"PGO before and after", compares the two kinds of build, memory included. Glyph without uBlock Origin, `glyph.cfg`
-or policies is at 394 MB, against Firefox's 473 MB (run A), and 384 against 461 (run B). Code
+The nightly and release builds use PGO (pull request #126;
+`docs/BUILDING.md`, "Profile-guided optimisation"); `docs/BENCHMARKS.md`,
+"PGO before and after", compares the two kinds of build, memory included.
+Glyph without uBlock Origin, `glyph.cfg` or policies is at 394 MB, against Firefox's 473 MB (run A), and 384 against 461 (run B). Code
 from `xul.dll` is in shared image pages, which a private working set does not
 count, so code size has little effect on this number. The build's effect
 is on speed (Speedometer), not memory.
