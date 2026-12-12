@@ -562,6 +562,18 @@ jobs:
           if [ ! -f tests/runtime/network_guard_check.py ]; then echo "::notice::The build's commit has no tests/runtime/network_guard_check.py; nothing to check."; exit 0; fi
           python tests/runtime/network_guard_check.py --browser "$EXE"
 
+      # Every AI feature is off: the policy and prefs in force, the ML engine
+      # refuses to start, no model download is attempted, and the AI UI entry
+      # points are gone (tests/runtime/ai_off_check.py).
+      # It runs even if a step above failed, but only behind the firewall rule.
+      - name: AI features off
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' && steps.firewall.outcome == 'success' }}
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: |
+          if [ ! -f tests/runtime/ai_off_check.py ]; then echo "::notice::The build's commit has no tests/runtime/ai_off_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/ai_off_check.py --browser "$EXE"
+
       # The new tab and home pages reach no feed on the network, and a fresh
       # profile no push server, plugin download or region lookup at startup
       # (tests/runtime/newtab_network_check.py).
@@ -571,6 +583,19 @@ jobs:
         run: |
           if [ ! -f tests/runtime/newtab_network_check.py ]; then echo "::notice::The build's commit has no tests/runtime/newtab_network_check.py; nothing to check."; exit 0; fi
           python tests/runtime/newtab_network_check.py --browser "$EXE"
+
+      # A Remote Settings request that fails through the user's proxy is not
+      # sent again without it: network.proxy.allow_bypass and
+      # network.proxy.failover_direct are false and locked by glyph.cfg
+      # (tests/runtime/proxy_bypass_check.py, issue #118).
+      # It runs even if a step above failed, but only behind the firewall rule.
+      - name: Remote Settings keeps to the user's proxy
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' && steps.firewall.outcome == 'success' }}
+        env:
+          EXE: ${{ steps.unpack.outputs.exe }}
+        run: |
+          if [ ! -f tests/runtime/proxy_bypass_check.py ]; then echo "::notice::The build's commit has no tests/runtime/proxy_bypass_check.py; nothing to check."; exit 0; fi
+          python tests/runtime/proxy_bypass_check.py --browser "$EXE"
 
       # The smoke test below loads real sites.
       - name: Unblock the browser
