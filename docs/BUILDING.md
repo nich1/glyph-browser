@@ -380,10 +380,14 @@ runner:
   lookup the file does not list, fails the step;
 - on Windows, `net_guard.py` has no version (issue #115). A Windows Firewall
   rule blocks the instrumented `glyph.exe` from every address but
-  `127.0.0.0/8` and `::1` and logs what it drops. The job first shows the
-  rule works (a copy of `curl.exe` under the same rule fails to reach
-  `192.0.2.1`, and the log has its dropped packet), and fails if the log
-  shows any packet dropped during the run.
+  `127.0.0.0/8` and `::1`, and Windows records each connection it blocks in
+  the Security log (event 5157, turned on with `auditpol`). The job first
+  shows both work: the runner's `curl.exe` reaches `github.com`, a copy of
+  it under the same kind of rule does not, and the copy's blocked
+  connection is in the log. It fails if the log records any blocked
+  connection of `glyph.exe` during the run. Name lookups go through
+  Windows' DNS Client service, not `glyph.exe`, so unlike `net_guard.py`
+  this sees connections, not lookups.
 
 **Caches.** A Linux PGO build restores `main`'s compiler cache but never
 saves one: its C++ objects are instrumented or shaped by that night's
