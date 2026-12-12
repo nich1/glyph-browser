@@ -51,11 +51,13 @@ await new Promise(resolve => {
 
 ## 2. Canvas readback is randomised
 
-Patch: `patches/fingerprinting/canvas-randomize-readback.patch`. Automated in
+Patches: `patches/fingerprinting/canvas-randomize-readback.patch` and
+`patches/fingerprinting/canvas-randomize-webgl-todataurl.patch`. Automated in
 `tests/runtime/canvas_noise_check.py`, which CI runs on every Linux and
-Windows build: the noise on `getImageData()`, `toDataURL()` and WebGL
-`readPixels()`, its bound, its two exits, and that `toDataURL()` is noised
-once. The steps below do the same by hand. Firefox skips
+Windows build: the noise on `getImageData()`, a 2D canvas's `toDataURL()`,
+WebGL `readPixels()`, a WebGL canvas's `toDataURL()` and `toBlob()`, and a
+WebGL `OffscreenCanvas`'s `convertToBlob()`; its bound, its two exits, that
+it differs between two sites, and that each `toDataURL()` is noised once. The steps below do the same by hand. Firefox skips
 the noise for a canvas whose pixels are all the same, so the test draws two
 colours.
 
@@ -86,7 +88,10 @@ Per site: run the snippet on a second origin (for example
 changed pixel indexes on each, and check they differ between the two.
 
 WebGL: the same check with `gl.readPixels()` on a WebGL canvas cleared to two
-colours with `gl.scissor` should also report changed pixels.
+colours with `gl.scissor` should also report changed pixels, and so should
+the pixels of its `toDataURL("image/png")` and `toBlob()` (draw the PNG on a
+2D canvas of a site with the canvas permission, or decode it outside the
+browser, to read them exactly).
 
 Exempting the site (shield icon in the address bar, turn off Enhanced Tracking
 Protection for the site, reload) must make the snippet return

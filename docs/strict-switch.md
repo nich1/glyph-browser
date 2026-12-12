@@ -61,7 +61,8 @@ resistFingerprinting on, Firefox uses it instead of Fingerprinting Protection
 (`nsRFPService::GetFingerprintingProtectionType`, `nsRFPService.cpp:279-292`).
 Under resistFingerprinting every protection target is on
 (`nsRFPService.cpp:326-327`, `:351-353`), so FPP's target list and Glyph's
-canvas noise patch (`patches/fingerprinting/canvas-randomize-readback.patch`)
+canvas noise patches (`patches/fingerprinting/canvas-randomize-readback.patch`,
+`canvas-randomize-webgl-todataurl.patch`)
 no longer decide what a page sees. Canvas reads become all or nothing: blocked
 until the user allows the site, then exact, because the noise paths apply
 only to sites without the canvas permission (`dom/canvas/CanvasUtils.cpp:381-397`;
