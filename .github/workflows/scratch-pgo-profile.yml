@@ -1,0 +1,138 @@
+# Scratch only, never merged: the Windows PGO training job of
+# build-windows.yml on an earlier run's instrumented build.
+name: Scratch PGO profile (Windows)
+on:
+  push:
+    branches: [scratch/pgo-windows-profile]
+permissions:
+  contents: read
+  actions: read
+env:
+  MOZ_NOSPAM: "1"
+jobs:
+  training-files:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash scripts/fetch.sh
+      - run: |
+          set -euo pipefail
+          python3 scripts/ci/pgo-profile.py paths firefox-src > "$RUNNER_TEMP/paths.txt"
+          mkdir -p "$RUNNER_TEMP/t"
+          tar -czf "$RUNNER_TEMP/t/training.tar.gz" -C firefox-src -T "$RUNNER_TEMP/paths.txt"
+          ls -l "$RUNNER_TEMP/t"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scratch-training
+          path: ${{ runner.temp }}/t/
+          retention-days: 1
+
+  pgo-profile:
+    needs: training-files
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Scratch: the instrumented build of run 48951117532, and this run's
+      # training files in place of that run's.
+      - name: Download the instrumented build
+        uses: actions/download-artifact@v7
+        with:
+          name: glyph-windows-x64-pgo-instrumented
+          path: ${{ runner.temp }}/pgo-instrumented
+          run-id: "48951117532"
+          github-token: ${{ github.token }}
+
+      - name: Download the training files
+        uses: actions/download-artifact@v7
+        with:
+          name: scratch-training
+          path: ${{ runner.temp }}/scratch-training
+
+      - name: Use this run's training files
+        run: cp "$(cygpath -u "$RUNNER_TEMP")/scratch-training/training.tar.gz" "$(cygpath -u "$RUNNER_TEMP")/pgo-instrumented/training.tar.gz"
+
+      - name: Unpack
+        run: |
+          set -euo pipefail
+          # Unix-style paths: Git's tar reads "D:\..." as a remote host.
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          in="$tmp/pgo-instrumented"
+          mkdir -p "$tmp/pgo-run" "$tmp/pgo-src"
+          python -I -m zipfile -e "$(cygpath -w "$in/glyph-instrumented.win64.zip")" "$(cygpath -w "$tmp/pgo-run")"
+          tar -xzf "$in/training.tar.gz" -C "$tmp/pgo-src"
+          ls "$tmp/pgo-run/glyph/glyph.exe" "$tmp/pgo-src/build/pgo/profileserver.py"
+          python --version
+
+      # Outbound packets from glyph.exe to anything but 127.0.0.0/8 and ::1
+      # are blocked and logged. The probe first shows the rule and the log
+      # work: a copy of curl.exe under the same kind of rule must fail to
+      # reach 192.0.2.1 (an address for documentation, RFC 5737), and its
+      # dropped packet must be in the log.
+      - name: Block the browser from the network
+        id: firewall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'pgo-run\glyph\glyph.exe'
+          $probeDir = Join-Path $env:RUNNER_TEMP 'probe'
+          New-Item -ItemType Directory -Force $probeDir | Out-Null
+          $probe = Join-Path $probeDir 'curl.exe'
+          Copy-Item "$env:SystemRoot\System32\curl.exe" $probe
+          $remote = @('0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255',
+                      '::', '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+          $log = "$env:SystemRoot\System32\LogFiles\Firewall\pfirewall.log"
+          Set-NetFirewallProfile -All -Enabled True -DefaultOutboundAction Allow `
+            -LogBlocked True -LogMaxSizeKilobytes 32767 -LogFileName $log
+          foreach ($p in @($exe, $probe)) {
+            New-NetFirewallRule -DisplayName "glyph-pgo-block $p" -Direction Outbound -Action Block `
+              -Program $p -RemoteAddress $remote | Out-Null
+          }
+          & $probe --silent --max-time 10 http://192.0.2.1/
+          if ($LASTEXITCODE -eq 0) { throw 'the probe reached 192.0.2.1: the firewall rule does not hold' }
+          Start-Sleep -Seconds 10
+          $drops = @(Get-Content $log -ErrorAction SilentlyContinue | Select-String -SimpleMatch ' 192.0.2.1 ' | Select-String -SimpleMatch 'DROP')
+          if ($drops.Count -eq 0) { throw 'the probe was blocked but the firewall log has no DROP line for it' }
+          $drops | ForEach-Object { "probe: $_" }
+          "LOG_LINES=$((Get-Content $log).Count)" >> $env:GITHUB_ENV
+
+      - name: "PGO 2/3: training run on local pages"
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          python scripts/ci/pgo-profile.py run --src "$(cygpath -w "$tmp/pgo-src")" \
+            --binary "$(cygpath -w "$tmp/pgo-run/glyph/glyph.exe")" \
+            --out "$(cygpath -w "$tmp/pgo-profile")"
+          echo "## PGO training run (Windows x64): $(( ($(date +%s) - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+
+      # Any packet the rule dropped during the run fails the job.
+      - name: Check the firewall log
+        if: always() && steps.firewall.outcome == 'success'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Start-Sleep -Seconds 10
+          $log = "$env:SystemRoot\System32\LogFiles\Firewall\pfirewall.log"
+          $lines = @(Get-Content $log | Select-Object -Skip ([int]$env:LOG_LINES))
+          $drops = @($lines | Where-Object { $_ -match ' DROP ' -and $_ -match ' SEND' })
+          "$($lines.Count) new log line(s), $($drops.Count) outbound packet(s) dropped"
+          $drops | ForEach-Object { "dropped: $_" }
+          if ($drops.Count -gt 0) { throw 'the browser tried to reach beyond this machine during the training run' }
+
+      - name: Upload the profile
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-windows-x64-pgo-profile
+          path: ${{ runner.temp }}/pgo-profile/
+          retention-days: 7
+          if-no-files-found: error
+
