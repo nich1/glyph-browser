@@ -12,8 +12,10 @@ window's chrome context.
 
 First, the harness: the profile starts with only the prefs start_prefs()
 lists, none of them a pref this check judges (JUDGED_PREFIXES), and the
-browser starts with none of those set (Firefox's own "standard" tracking
-protection category aside), without Marionette's recommended prefs, and with
+browser starts with none of those set (aside from what Firefox writes in a
+new profile: the "standard" tracking protection category and the one-time
+privacy.trackingprotection.allow_list.hasMigratedCategoryPrefs marker),
+without Marionette's recommended prefs, and with
 no site on Firefox's tracker allow list. Then it reads back what
 patches/ui/090-shield-section.patch adds:
 

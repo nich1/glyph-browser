@@ -80,7 +80,10 @@ jobs:
             echo "::error::The check did not fail on the missing Glyph section."
             bad=1
           fi
-          if grep -q '^FAIL: harness:' "$out" || [ "$(grep -c '^PASS: harness:' "$out")" -ne 3 ]; then
+          # At least the three harness checks in shield_check.py's HARNESS_CHECKS
+          # (the profile's judged prefs, Marionette's recommended prefs, the
+          # tracker allow list) must pass, and none may fail; more may be added.
+          if grep -q '^FAIL: harness:' "$out" || [ "$(grep -c '^PASS: harness:' "$out")" -lt 3 ]; then
             echo "::error::The harness checks did not all pass, so the failure may be the harness's."
             bad=1
           fi
