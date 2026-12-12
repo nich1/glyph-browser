@@ -793,6 +793,9 @@ def judge_startup(tag, proxy_seen, channels, check):
     print(f"[{tag}] Remote Settings' backup domain {REMOTE_SETTINGS_BACKUP}: "
           f"{'reached' if REMOTE_SETTINGS_BACKUP in reached else 'not reached'}, "
           f"{len(backup)} channels seen by the observer")
+    check(f"{tag}: when {REMOTE_SETTINGS_BACKUP} is reached, the observer sees the channel that "
+          "reached it, so its origin is judged", REMOTE_SETTINGS_BACKUP not in reached or backup,
+          "reached with no channel seen")
     not_system = [r for r in backup if r["origin"] != "system"]
     check(f"{tag}: {REMOTE_SETTINGS_BACKUP}, Remote Settings' backup domain, is reached only by "
           "the browser's own requests", not not_system,

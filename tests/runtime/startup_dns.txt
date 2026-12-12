@@ -28,7 +28,7 @@ sitereview.zscaler.com
 # check (chosen 2026-12-11): Firefox's network connectivity service looks
 # these up with the system resolver (netwerk/base/NetworkConnectivityService.cpp:
 # 367-400, RecheckDNS; the names from modules/libpref/init/all.js:3242-3244
-# and, for ipv4only.arpa, :395).
+# and, for ipv4only.arpa, NetworkConnectivityService.cpp:395).
 example.org
 cloudflare-dns.com
 ipv4only.arpa
