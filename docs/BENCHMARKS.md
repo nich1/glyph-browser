@@ -152,6 +152,38 @@ no PGO; the nightly has thin LTO and PGO; Mozilla's release builds use
 both, with their own LTO settings) or from what Glyph turns on or off (uBlock Origin, its
 settings). Chrome is there as an outside reference.
 
+## PGO before and after
+
+Measured on 2026-12-12 for pull request #126: the same commit's Windows
+build without PGO (a pull-request build, run 48951123732) and with it (run
+49007288125), each benchmarked twice with five rounds against Firefox 162.0
+(Chrome not measured). GitHub gave every PGO run a different CPU model from
+its non-PGO pair, so the absolute numbers don't compare; Glyph's median as
+a share of Firefox's in the same run does.
+
+| Glyph / Firefox, median | Without PGO | With PGO |
+|---|---|---|
+| Speedometer 3.1 (higher is better) | 0.680, 0.673 | 0.852, 0.815 |
+| Cold startup (lower is better) | 1.297, 1.273 | 1.173, 1.244 |
+| Memory (lower is better) | 2.00, 2.24 | 2.38, 2.17 |
+
+| Run | Build | CPU | Speedometer, Glyph / Firefox | Startup ms | Memory MB |
+|---|---|---|---|---|---|
+| 48964820482 | without PGO | Intel Xeon Platinum 8573C | 10.1 / 14.9 | 2463 / 1899 | 958 / 478 |
+| 49036798849 | without PGO | Intel Xeon 6973P-C | 11.6 / 17.2 | 2216 / 1741 | 1094 / 489 |
+| 49031377170 | with PGO | AMD EPYC 9V74 | 16.5 / 19.4 | 1744 / 1486 | 1150 / 484 |
+| 49036801049 | with PGO | AMD EPYC 9V74 | 14.5 / 17.8 | 1923 / 1546 | 1052 / 485 |
+
+PGO closes about half of Glyph's Speedometer gap with Firefox: from about
+two thirds of Firefox's score to about five sixths, in both pairs. Startup
+moves a little in Glyph's favour, by less than the spread between the two
+runs of each build. Memory doesn't change: the two kinds of build overlap,
+and Glyph's spread here (up to 29%) is larger than any difference
+(`docs/perf/memory.md` explains what makes up Glyph's number). The rest of
+the Speedometer gap was not traced; Glyph's builds still differ from
+Mozilla's in other ways, among them thin LTO for C++ only and no
+`MOZILLA_OFFICIAL` (`build/mozconfig`).
+
 ## Noise and limits
 
 - GitHub's runners are shared virtual machines. Another tenant's load, disk

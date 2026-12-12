@@ -408,8 +408,8 @@ the run ids are in its description):
 
 | | Without PGO | With PGO |
 |---|---|---|
-| Linux build job | 29-37 min with `main`'s compiler cache; 62-103 min of build without it | 129-202 min: instrumented build and package 61-97, training 3, optimised build 61-97 |
-| Windows build | one job, 73-122 min | three jobs in a row: instrumented WIN_INSTR, training WIN_TRAIN, optimised WIN_OPT; WIN_TOTAL in all |
+| Linux build job | 29-37 min with `main`'s compiler cache; 62-103 min of build without it | 129-202 min over four runs (146 for the one that passed every step): instrumented build and package 61-97, training 2-3, optimised build 61-97 |
+| Windows build | one job, 73-122 min | three jobs in a row: instrumented 87 min (135 in an earlier run), training 5 (of which the run 4), optimised 140; 234 min from start to finish |
 | Disk (Linux) | | the instrumented object directory is deleted before the optimised build; 115 GB free after "Free disk space" |
 | Artifacts | | profile about 100 MB merged on Linux, 275 MB of raw profiles on Windows; instrumented Windows build and training files kept 3 days |
 

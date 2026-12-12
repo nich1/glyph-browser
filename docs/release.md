@@ -91,8 +91,8 @@ meta ──► build-linux ───► compat (information) ─┐
 | Job | Runs on | Permissions | Secrets | What it does |
 |---|---|---|---|---|
 | `meta` | ubuntu | `contents: read` | none | Section 1.1 |
-| `build-linux` | ubuntu | `contents: read` | none | `build-linux.yml` called with `channel: release`. Uploads the tarball, `glyph-<v>-linux-x86_64.complete.mar` (unsigned), `application.ini`, and `mar-tools` (below) |
-| `build-windows` | ubuntu (cross) | `contents: read` | none | `build-windows.yml` called with `channel: release`. Uploads the installer, the zip, the unsigned MAR, `application.ini` |
+| `build-linux` | ubuntu | `contents: read` | none | `build-linux.yml` called with `channel: release` and `pgo: true` (profile-guided optimisation, [BUILDING.md](BUILDING.md)). Uploads the tarball, `glyph-<v>-linux-x86_64.complete.mar` (unsigned), `application.ini`, and `mar-tools` (below) |
+| `build-windows` | ubuntu (cross), its training run on windows-2025 | `contents: read` | none | `build-windows.yml` called with `channel: release` and `pgo: true`. Uploads the installer, the zip, the unsigned MAR, `application.ini` |
 | `build-macos` | macos-15 | `contents: read` | none | `build-macos.yml` (#4) called with `channel: release`. Uploads the `.dmg`, the unsigned MAR (section 1.5), `application.ini` |
 | `test-windows` | windows-2025 | `contents: read`, `actions: read` | none | `test-windows.yml` called on this run's installer and zip. Must pass |
 | `compat` | ubuntu | `contents: read` | none | The top-sites smoke test on the Linux build, for information, as on main today |
@@ -465,7 +465,7 @@ feed:
 | Bump pull request and its builds | `upstream-bump.yml` | The slowest build: 1h14m to 3h02m measured (section 1.2) |
 | Patch fixes, if any | An agent | Hours; this is where the margin goes |
 | Merge | The owner, or an allowed session | Owner's time |
-| Release builds and tests | `release.yml` | The slowest build plus the Windows test; not measured yet |
+| Release builds and tests | `release.yml` | The slowest build plus the Windows test; with PGO the Windows build took 3h54m once (BUILDING.md, "Profile-guided optimisation"); the whole flow is not measured yet |
 | Approval | The owner | Owner's time |
 | Feed live | `feed` job and Pages | Minutes |
 | Clients update | Each install checks every 6 hours and installs on restart | 0 to 6 h, plus a restart |
