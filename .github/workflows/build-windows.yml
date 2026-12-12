@@ -280,6 +280,9 @@ jobs:
           "probe: $($blocked.Count) blocked connection(s) recorded, the first:"
           $blocked[0].Message
           "PGO_FW_SINCE=$((Get-Date).ToUniversalTime().ToString('o'))" >> $env:GITHUB_ENV
+          # The runner exits with the last native command's code: the probe's
+          # failure, which is the result wanted here.
+          exit 0
 
       - name: "PGO 2/3: training run on local pages"
         run: |
