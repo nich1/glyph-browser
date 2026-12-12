@@ -259,7 +259,8 @@ Every window gives a page that reads canvas pixels back (`getImageData`, a
 changed pixels: up
 to 255 pixels per read, each colour channel by at most 3, alpha never.
 `tests/runtime/canvas_noise_check.py` checks that on every build, in a local
-page. These rows check what it cannot: whether real sites still work. Do each
+page. A canvas handed to a worker with `transferControlToOffscreen()` is not
+noised yet (issue #128). These rows check what it cannot: whether real sites still work. Do each
 in Glyph and in stock Firefox 162.0, side by side.
 
 | ID | Steps | Pass |
