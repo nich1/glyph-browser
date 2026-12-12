@@ -17,7 +17,7 @@ Glyph's Windows build is cross-compiled, so its training run happens on a
 Windows runner that has only Python and this tarball. It:
 
 - puts Firefox's own Python packages on the path (testing/mozbase/*,
-  third_party/python/*, python/mozbuild and build/pgo), after the
+  third_party/python/*, python/* and build/pgo), after the
   interpreter's, and stands in for mozbuild.base, the one module
   profileserver.py needs from a configured tree: it reads only
   MozbuildObject.from_environment().topsrcdir, and get_binary_path() when no
@@ -60,7 +60,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 # (build/sparse-profiles/profile-generate), and the packages profileserver.py
 # imports, which that list takes from build/sparse-profiles/mach.
 SPARSE = "build/sparse-profiles/profile-generate"
-PACKAGES = ["testing/mozbase", "third_party/python", "python/mozbuild"]
+PACKAGES = ["testing/mozbase", "third_party/python", "python"]
 
 
 def sparse_paths(text):
@@ -100,13 +100,14 @@ def paths(src):
 
 def package_dirs(src):
     """Directories to append to sys.path: every package folder of
-    testing/mozbase and third_party/python, python/mozbuild and build/pgo."""
+    testing/mozbase, third_party/python and python (mozlog needs
+    python/mozterm), and build/pgo."""
     dirs = []
-    for parent in ("testing/mozbase", "third_party/python"):
+    for parent in ("testing/mozbase", "third_party/python", "python"):
         base = os.path.join(src, parent)
         dirs += sorted(os.path.join(base, d) for d in os.listdir(base)
                        if os.path.isdir(os.path.join(base, d)))
-    return dirs + [os.path.join(src, "python", "mozbuild"), os.path.join(src, "build", "pgo")]
+    return dirs + [os.path.join(src, "build", "pgo")]
 
 
 class BinaryNotFoundException(Exception):
@@ -151,6 +152,9 @@ def check_outputs(out, merged):
 
 
 def run(args):
+    # Lines in the order they happen, with profileserver.py's and the
+    # browser's in the same log.
+    sys.stdout.reconfigure(line_buffering=True)
     src = os.path.abspath(args.src)
     out = os.path.abspath(args.out)
     binary = os.path.abspath(args.binary)
@@ -187,6 +191,8 @@ def run(args):
         def __init__(self, *a, preferences=None, **kw):
             prefs = dict(preferences or {})
             prefs.update(extra)
+            print(f"pgo-profile.py: {len(prefs)} prefs in the training profile, with "
+                  f"{', '.join(f'{k}={v!r}' for k, v in extra.items())}", flush=True)
             super().__init__(*a, preferences=prefs, **kw)
 
     # profileserver.py does `from mozprofile import FirefoxProfile`.
