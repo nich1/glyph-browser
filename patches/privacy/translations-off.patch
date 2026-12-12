@@ -1,0 +1,104 @@
+Glyph: no translations Remote Settings data while page translation is off.
+
+docs/DECISIONS.md (AI features) records the owner's choice of 2026-12-12:
+page translation is off. settings/glyph.cfg locks browser.translations.enable
+false and the AIControls policy blocks and locks Translations; this patch
+covers what reads the translations collections without asking either. Line
+numbers are Firefox 162.0's.
+
+1. TranslationsParent's two Remote Settings clients, for the language models
+   ("translations-models-v2") and the translation engine
+   ("translations-wasm-v2", toolkit/components/translations/
+   TranslationsUtils.mjs:39-49), are created only while Translations is
+   enabled (TranslationsFeature.isEnabled, toolkit/components/translations/
+   TranslationsFeature.sys.mjs:78-80). Every read of either collection goes
+   through these two getters (toolkit/components/translations/actors/
+   TranslationsParent.sys.mjs:3419-3431, :3780-3792). Without this, opening
+   Settings reads the models collection whatever the prefs: the general
+   pane's init calls initTranslations (browser/components/preferences/
+   main.js:254), which calls TranslationsState.create (:776) and so
+   TranslationsParent.getSupportedLanguages (:409-410; TranslationsParent.
+   sys.mjs:3072-3074, :3029-3032, :3565-3578) even when the section is
+   hidden (:372-381). about:translations does the same as it loads
+   (toolkit/components/translations/content/about-translations.mjs:2727-2736,
+   :296, :533, :574-575, :550; AboutTranslationsParent.sys.mjs:138-139).
+   Firefox ships no dump of either -v2 collection
+   (services/settings/dumps/main/moz.build), so get() on an empty database
+   pulls it from Mozilla's server (services/settings/RemoteSettingsClient.
+   sys.mjs:498-519). Now the read rejects: Settings shows its translations
+   error inside the hidden section (main.js:776-784), and about:translations
+   gets no languages; its page then turns to the disabled state
+   (about-translations.mjs:353-362).
+
+2. The dumps of the older collections, translations-models and
+   translations-wasm, are no longer packaged
+   (services/settings/dumps/main/moz.build:34-35). Firefox 162 reads neither
+   name; a packaged dump only made a poll sync them
+   (services/settings/remote-settings.sys.mjs:188-217, :533-539).
+   last_modified.json still names them (gen_last_modified.py:79-83), which
+   only get() of a client with local data reads.
+
+3. Remote Settings skips all four collections (GLYPH_REMOVED_COLLECTIONS):
+   no poll syncs them, even in a profile whose database an earlier build
+   filled, and the startup bundle does not import them (:286-300).
+
+Language models an earlier build downloaded stay in the profile.
+
+Checked by tests/runtime/ai_off_check.py.
+---
+diff --git a/services/settings/dumps/main/moz.build b/services/settings/dumps/main/moz.build
+index ecbda1e..d23adec 100644
+--- a/services/settings/dumps/main/moz.build
++++ b/services/settings/dumps/main/moz.build
+@@ -30,8 +30,6 @@ if not CONFIG["MOZ_BUILD_APP"].startswith("mobile/"):
+         "search-config-v2.json",
+         "search-config-v3.json",
+         "search-default-override-allowlist.json",
+-        "translations-models.json",
+-        "translations-wasm.json",
+         "url-classifier-skip-urls.json",
+         "url-parser-default-unknown-schemes-interventions.json",
+         "websites-with-shared-credential-backends.json",
+diff --git a/services/settings/remote-settings.sys.mjs b/services/settings/remote-settings.sys.mjs
+index 43a9d67..92852b1 100644
+--- a/services/settings/remote-settings.sys.mjs
++++ b/services/settings/remote-settings.sys.mjs
+@@ -55,6 +55,10 @@ const GLYPH_REMOVED_COLLECTIONS = new Set([
+   "doh-config",
+   "doh-providers",
+   "ai-window-prompts",
++  "translations-models",
++  "translations-models-v2",
++  "translations-wasm",
++  "translations-wasm-v2",
+ ]);
+ 
+ ChromeUtils.defineLazyGetter(lazy, "gPrefs", () => {
+diff --git a/toolkit/components/translations/actors/TranslationsParent.sys.mjs b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
+index 27419e8..4e290eb 100644
+--- a/toolkit/components/translations/actors/TranslationsParent.sys.mjs
++++ b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
+@@ -3417,6 +3417,12 @@ export class TranslationsParent extends JSWindowActorParent {
+    * @returns {RemoteSettingsClient}
+    */
+   static #getTranslationModelsRemoteClient() {
++    // Glyph: page translation is off (docs/DECISIONS.md in Glyph's
++    // repository, "AI features"). No client, so nothing reads or syncs the
++    // language models' collection while Translations is not enabled.
++    if (!TranslationsParent.AIFeature.isEnabled) {
++      throw new Error("Translations is off");
++    }
+     if (TranslationsParent.#translationModelsRemoteClient) {
+       return TranslationsParent.#translationModelsRemoteClient;
+     }
+@@ -3778,6 +3784,10 @@ export class TranslationsParent extends JSWindowActorParent {
+    * @returns {RemoteSettingsClient}
+    */
+   static #getTranslationsWasmRemoteClient() {
++    // Glyph: the same for the translation engine's collection.
++    if (!TranslationsParent.AIFeature.isEnabled) {
++      throw new Error("Translations is off");
++    }
+     if (TranslationsParent.#translationsWasmRemoteClient) {
+       return TranslationsParent.#translationsWasmRemoteClient;
+     }

@@ -1,0 +1,178 @@
+Glyph: remove Smart Window's prompts (the ai-window-prompts collection).
+
+docs/DECISIONS.md (AI features) records the owner's choice of 2026-12-12 to
+remove Smart Window's prompt list. Line numbers are Firefox 162.0's.
+
+Where it was read. AIWindow.init runs in every window at startup, as a
+browser-window-delayed-startup listener (browser/components/aiwindow/ui/
+aiwindow.manifest:6), and its first run calls getAllModelsData
+(browser/components/aiwindow/ui/modules/AIWindow.sys.mjs:164). That reads
+the records of each model choice (browser/components/aiwindow/models/
+Utils.sys.mjs:686-707, :628-644, :547-595) through getRemoteRecords
+(:91-110), which creates a Remote Settings client for "ai-window-prompts"
+(getRemoteClient, :62-80) and calls get(). The line before it,
+SmartWindowTelemetry.init (AIWindow.sys.mjs:163), reads the chosen model's
+record the same way when a model is chosen (browser/components/aiwindow/ui/
+modules/SmartWindowTelemetry.sys.mjs:99, :193-196). get() on an empty local database
+imports the packaged dump (services/settings/RemoteSettingsClient.sys.mjs:
+488-497), shipped in the browser's defaults/settings/main
+(services/settings/dumps/main/moz.build:8), or pulls from the server when
+there is none (:498-519). Smart Window's prompt loader reads the same
+records (browser/components/aiwindow/models/PromptLoader.sys.mjs:115, :477).
+A Remote Settings poll syncs every collection the server lists that has a
+registered client, a local database or a packaged dump
+(services/settings/remote-settings.sys.mjs:188-217, :533-539).
+
+What this patch changes:
+
+1. AIWindow.init no longer reads the model data. Its cache falls back to
+   FALLBACK_MODELS (getCachedModelsData, Utils.sys.mjs:714-716).
+
+2. getRemoteRecords returns no records and getRemoteClient throws: nothing
+   creates a client for the collection, so no get() imports or pulls it.
+   Callers fall back as when Remote Settings is unavailable
+   (resolveChatModelChoice returns null, Utils.sys.mjs:558-572, and
+   getModelForChoice the fallback, :633-643). Smart Window itself is locked
+   off (settings/glyph.cfg and the AIControls policy).
+
+3. The dump is no longer packaged. Remote Settings' summary of dump dates,
+   last_modified.json, is generated from every JSON file in the source's
+   dumps folder (services/settings/dumps/gen_last_modified.py:79-83), so it
+   still names main/ai-window-prompts. Only get() reads it, for a client
+   that already has local data (RemoteSettingsClient.sys.mjs:533-559), and
+   it allows a listed dump that is not packaged (:549-552).
+
+4. Remote Settings skips the collection (GLYPH_REMOVED_COLLECTIONS, from
+   patches/privacy/doh-no-remote-settings.patch, which this patch follows):
+   a poll finds no client for it (_client, remote-settings.sys.mjs:188),
+   even in a profile whose database an earlier build filled, and the startup
+   bundle does not import it (:286-300).
+
+Checked by tests/runtime/ai_off_check.py.
+---
+diff --git a/browser/components/aiwindow/models/Utils.sys.mjs b/browser/components/aiwindow/models/Utils.sys.mjs
+index e8a17f3..5ee1150 100644
+--- a/browser/components/aiwindow/models/Utils.sys.mjs
++++ b/browser/components/aiwindow/models/Utils.sys.mjs
+@@ -6,7 +6,6 @@
+ 
+ import { openAIEngine } from "moz-src:///browser/components/aiwindow/models/openAIEngine.sys.mjs";
+ import { clearTimeout, setTimeout } from "resource://gre/modules/Timer.sys.mjs";
+-import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
+ 
+ // Re-exported for back-compat with existing tests that import openAIEngine
+ // from Utils. New code should import it from openAIEngine.sys.mjs directly.
+@@ -18,12 +17,6 @@ const MODEL_CHOICE_PREF = "browser.smartwindow.firstrun.modelChoice";
+ const AUTO_MODEL_PREF = "browser.smartwindow.firstrun.singlePageWithAutoModel";
+ export const AUTO_MODEL_CHOICE_ID = "4";
+ 
+-const RS_AI_WINDOW_COLLECTION = "ai-window-prompts";
+-
+-const lazy = XPCOMUtils.declareLazy({
+-  RemoteSettings: "resource://services-settings/remote-settings.sys.mjs",
+-});
+-
+ let _remoteClient = null;
+ 
+ /** @type {Promise<object[]>|null} */
+@@ -60,23 +53,10 @@ function touchRecordsCache() {
+  * @returns {RemoteSettingsClient}
+  */
+ export function getRemoteClient() {
+-  if (_remoteClient) {
+-    return _remoteClient;
+-  }
+-  const client = lazy.RemoteSettings(RS_AI_WINDOW_COLLECTION, {
+-    bucketName: "main",
+-  });
+-  client.on("sync", async () => {
+-    // Dropped before the models refresh below, which reads records back.
+-    dropRecordsCache();
+-    try {
+-      await refreshModelsDataCache();
+-    } catch (e) {
+-      console.error("Failed to refresh models cache on sync", e);
+-    }
+-  });
+-  _remoteClient = client;
+-  return client;
++  // Glyph: Smart Window's prompts are removed (docs/DECISIONS.md in Glyph's
++  // repository, "AI features"), so there is no Remote Settings client for
++  // them.
++  throw new Error("Smart Window's prompts are removed in Glyph");
+ }
+ 
+ /**
+@@ -89,24 +69,10 @@ export function getRemoteClient() {
+  * @returns {Promise<object[]>}
+  */
+ export function getRemoteRecords() {
+-  if (_recordsPromise) {
+-    touchRecordsCache();
+-    return _recordsPromise;
+-  }
+-  const promise = getRemoteClient()
+-    .get()
+-    .catch(error => {
+-      // Never leave a failed read cached, or one transient error would be
+-      // served for the rest of the session. Guarded so a sync that landed
+-      // while this read was in flight keeps its fresher entry.
+-      if (_recordsPromise === promise) {
+-        dropRecordsCache();
+-      }
+-      throw error;
+-    });
+-  _recordsPromise = promise;
+-  touchRecordsCache();
+-  return promise;
++  // Glyph: no records. Callers fall back as they do when Remote Settings is
++  // unavailable (resolveChatModelChoice returns null, getModelForChoice uses
++  // FALLBACK_MODELS).
++  return Promise.resolve([]);
+ }
+ 
+ /**
+diff --git a/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs b/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
+index b0491b3..2f32ef4 100644
+--- a/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
++++ b/browser/components/aiwindow/ui/modules/AIWindow.sys.mjs
+@@ -161,7 +161,6 @@ export const AIWindow = {
+       this.onAuthProviderLogout
+     );
+     lazy.SmartWindowTelemetry.init();
+-    lazy.getAllModelsData(); // loads model data into cache for about:preferences
+     lazy.NimbusFeatures.smartWindow.onUpdate(this.onNimbusUpdate);
+     this._initialized = true;
+     lazy.AIWindowToolbarButtons.init();
+diff --git a/services/settings/dumps/main/moz.build b/services/settings/dumps/main/moz.build
+index 2fc8928..ecbda1e 100644
+--- a/services/settings/dumps/main/moz.build
++++ b/services/settings/dumps/main/moz.build
+@@ -5,7 +5,6 @@
+ if CONFIG["MOZ_BUILD_APP"] == "browser":
+     # These collections are only referenced from browser/
+     FINAL_TARGET_FILES.defaults.settings.main += [
+-        "ai-window-prompts.json",
+         "language-dictionaries.json",
+         "newtab-section-layouts.json",
+         "newtab-sections-ordering.json",
+diff --git a/services/settings/remote-settings.sys.mjs b/services/settings/remote-settings.sys.mjs
+index d2de0d0..43a9d67 100644
+--- a/services/settings/remote-settings.sys.mjs
++++ b/services/settings/remote-settings.sys.mjs
+@@ -49,8 +49,13 @@ const SIGNERS_BY_BUCKET = {
+ };
+ 
+ // Glyph: collections that are never imported or synced, whatever the server
+-// lists (docs/DECISIONS.md in Glyph's repository, "To remove").
+-const GLYPH_REMOVED_COLLECTIONS = new Set(["doh-config", "doh-providers"]);
++// lists (docs/DECISIONS.md in Glyph's repository, "To remove" and "AI
++// features").
++const GLYPH_REMOVED_COLLECTIONS = new Set([
++  "doh-config",
++  "doh-providers",
++  "ai-window-prompts",
++]);
+ 
+ ChromeUtils.defineLazyGetter(lazy, "gPrefs", () => {
+   return Services.prefs.getBranch(PREF_SETTINGS_BRANCH);
