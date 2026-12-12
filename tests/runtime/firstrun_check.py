@@ -167,14 +167,23 @@ resetOutputs();
 // Provider.
 for (const p of PROVIDERS.filter(p => p.id != "quad9")) {
   P.setStringPref(DNS, p.id);
-  check(`dns ${p.id}: both provider prefs set to ${p.uri}`,
-        P.getStringPref(URI) == p.uri && P.getStringPref(CUSTOM_URI) == p.uri,
-        `${P.getStringPref(URI)} ${P.getStringPref(CUSTOM_URI)}`);
+  // Settings' menu shows "Custom" whenever network.trr.uri equals
+  // network.trr.custom_uri (config/privacy.mjs:3705-3717), so only
+  // network.trr.uri is written.
+  check(`dns ${p.id}: network.trr.uri set to ${p.uri}, network.trr.custom_uri not written`,
+        P.getStringPref(URI) == p.uri && !user(CUSTOM_URI),
+        `${P.getStringPref(URI)} ${user(CUSTOM_URI)}`);
   check(`dns ${p.id}: input cleared`, !user(DNS));
 }
 P.setStringPref(DNS, "quad9");
-check("dns quad9: both provider prefs back to Glyph's defaults",
+check("dns quad9: network.trr.uri back to Glyph's default",
       !user(URI) && !user(CUSTOM_URI));
+P.setStringPref(CUSTOM_URI, "https://dns.example.invalid/dns-query");
+P.setStringPref(DNS, "cloudflare");
+check("dns cloudflare: a custom address in network.trr.custom_uri is kept",
+      P.getStringPref(URI) == "https://cloudflare-dns.com/dns-query" &&
+      P.getStringPref(CUSTOM_URI) == "https://dns.example.invalid/dns-query");
+P.clearUserPref(CUSTOM_URI);
 P.setStringPref(DNS, "mullvad");
 for (const value of ["custom", "Quad9", "https://evil.example/dns-query", ""]) {
   P.setStringPref(DNS, value);
@@ -188,6 +197,43 @@ check("providerForURI finds a provider",
       GlyphFirstRun.providerForURI("https://cloudflare-dns.com/dns-query")?.id == "cloudflare");
 check("providerForURI returns null for another URL",
       GlyphFirstRun.providerForURI("https://example.com/dns-query") === null);
+resetOutputs();
+
+// A profile from before Settings listed the providers: the module wrote the
+// provider to network.trr.custom_uri too. _showProviderByName, run by init,
+// clears that copy and nothing else.
+const MULLVAD = "https://dns.mullvad.net/dns-query", OTHER = "https://dns.example.invalid/dns-query";
+P.setStringPref(URI, MULLVAD);
+P.setStringPref(CUSTOM_URI, MULLVAD);
+GlyphFirstRun._showProviderByName();
+check("an old first-run provider in network.trr.custom_uri is cleared, network.trr.uri kept",
+      !user(CUSTOM_URI) && P.getStringPref(URI) == MULLVAD);
+P.setStringPref(URI, OTHER);
+P.setStringPref(CUSTOM_URI, OTHER);
+GlyphFirstRun._showProviderByName();
+check("a custom address is kept in both prefs",
+      P.getStringPref(URI) == OTHER && P.getStringPref(CUSTOM_URI) == OTHER);
+P.setStringPref(URI, "https://cloudflare-dns.com/dns-query");
+P.setStringPref(CUSTOM_URI, MULLVAD);
+GlyphFirstRun._showProviderByName();
+check("a listed provider in network.trr.custom_uri that is not the one in use is kept",
+      P.getStringPref(CUSTOM_URI) == MULLVAD);
+// A locked pref reads its default (modules/libpref/Preferences.cpp:1290), so
+// each is locked at Mullvad's address, the value that would let the clear
+// through if the module did not check the lock.
+const D = P.getDefaultBranch("");
+for (const locked of [CUSTOM_URI, URI]) {
+  const before = D.getStringPref(locked, "");
+  P.setStringPref(URI, MULLVAD);
+  P.setStringPref(CUSTOM_URI, MULLVAD);
+  D.setStringPref(locked, MULLVAD);
+  P.lockPref(locked);
+  GlyphFirstRun._showProviderByName();
+  P.unlockPref(locked);
+  D.setStringPref(locked, before);
+  check(`with ${locked} locked, network.trr.custom_uri is left alone`,
+        user(CUSTOM_URI) && P.getStringPref(CUSTOM_URI) == MULLVAD);
+}
 resetOutputs();
 
 // Search suggestions.

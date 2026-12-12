@@ -17,7 +17,8 @@ with about:blank (remote/shared/RecommendedPreferences.sys.mjs:423). Then:
 - each answer (personal device, school or work, shared or family, skipped)
   preselects the DNS behaviour and shows the reason docs/first-run.md
   (sections 2.2 and 5) gives, and keeping it writes the prefs section 2.2
-  gives: network.trr.mode, network.trr.uri and network.trr.custom_uri,
+  gives: network.trr.mode, network.trr.uri (never network.trr.custom_uri,
+  so Settings' menu lists the provider by name),
   browser.search.suggest.enabled. The answer pref is set only between screen
   1 and screen 2. "School or work" never shows the provider screen;
 - "Custom…" opens Settings at DNS over HTTPS and writes no provider;
@@ -622,9 +623,9 @@ def run_checks(c, built_in, out):
 
     def personal_suggest(s):
         p = c.prefs()
-        c.check("personal: Mullvad written to network.trr.uri and network.trr.custom_uri",
-                p[URI]["value"] == MULLVAD and p[CUSTOM_URI]["value"] == MULLVAD
-                and p[URI]["user"] and p[CUSTOM_URI]["user"], (p[URI], p[CUSTOM_URI]))
+        c.check("personal: Mullvad written to network.trr.uri only, so Settings lists it by name",
+                p[URI]["value"] == MULLVAD and p[URI]["user"] and not p[CUSTOM_URI]["user"],
+                (p[URI], p[CUSTOM_URI]))
         c.check("screen 4: suggestions, checked", s["title"] == TEXT["suggest"]
                 and checked(s) == ["glyph-suggest"], f"{s['title']!r} {checked(s)}")
         shot("suggest")
@@ -719,13 +720,13 @@ def run_checks(c, built_in, out):
     # 6. Opened again by hand after earlier choices: each screen preselects
     # what the prefs already say, so pressing through changes nothing.
     reset()
-    before = {URI: CLOUDFLARE, CUSTOM_URI: CLOUDFLARE, SUGGEST: False}
+    before = {URI: CLOUDFLARE, SUGGEST: False}
     c.chrome(SET_PREFS, [before])
 
     def kept(s):
         p = c.prefs()
         c.check("reopened: pressing through keeps Cloudflare and suggestions off",
-                p[URI]["value"] == CLOUDFLARE and p[CUSTOM_URI]["value"] == CLOUDFLARE
+                p[URI]["value"] == CLOUDFLARE and not p[CUSTOM_URI]["user"]
                 and p[SUGGEST]["value"] is False and not p[TRR_MODE]["user"], p)
 
     flow(c, "reopened", [

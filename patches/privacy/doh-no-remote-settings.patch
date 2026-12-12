@@ -64,15 +64,13 @@ Settings. DoHConfig's only other readers are Settings' DNS over HTTPS pages
 (browser/components/preferences/config/privacy.mjs:34, :3415-3431, :3580,
 :3671-3673, :3707, :3734; Firefox 162 removed the older
 browser/components/preferences/privacy.js). Their provider menu lists
-currentConfig.providerList (privacy.mjs:3671-3697). In a Glyph profile with
-no home region that list was already empty, so the menu offers "Custom",
-showing network.trr.uri (Quad9, glyph.cfg), as docs/DECISIONS.md (DNS,
-chosen 2026-12-09) describes; that does not change. With a home region set by
+currentConfig.providerList (privacy.mjs:3671-3697). With a home region set by
 hand (browser.search.region), Firefox's list from doh-providers (Cloudflare,
-NextDNS for the US) no longer appears. The list can still be given by the
-preference doh-rollout.provider-list, a JSON array of {uri, UIName}, which
-the getter reads first (DoHConfig.sys.mjs:64-74, :96-107, :128-134).
-Glyph does not set it.
+NextDNS for the US) no longer appears. The list comes from the preference
+doh-rollout.provider-list, a JSON array of {uri, UIName}, which the getter
+reads first (DoHConfig.sys.mjs:64-74, :96-107, :128-134). Glyph's
+settings/glyph.cfg sets it to Quad9, Mullvad and Cloudflare, the menu
+docs/DECISIONS.md (DNS, chosen 2026-12-11) describes.
 
 The first-run DNS choice (GlyphFirstRun, patches/ui/070) writes
 network.trr.mode and network.trr.uri and does not read DoHConfig.
