@@ -3,10 +3,13 @@
 # channel, so an installed nightly updates itself to the next one
 # (docs/release.md, section 2; docs/DECISIONS.md, Channels and Updates).
 #
-# Once a day it takes the latest successful Build (Windows x64) run of main,
-# and only if the Windows runtime test (test-windows.yml) passed for that same
-# build, with the Linux and macOS builds of the same commit when they
-# succeeded. When main has not changed since the last nightly, it does
+# Once a day it takes the latest successful scheduled Build (Windows x64) run
+# of main, the one built with profile-guided optimisation at 02:17 UTC
+# (build-windows.yml, docs/BUILDING.md), and only if the Windows runtime test
+# (test-windows.yml) passed for that same build, with the scheduled Linux
+# build and the macOS push build of the same commit when they succeeded.
+# Without such a build of a newer commit there is no nightly that day: a
+# nightly is never a build without profile-guided optimisation. When main has not changed since the last nightly, it does
 # nothing. The nightly tag moves with each release; versioned releases are
 # never touched.
 #
@@ -92,11 +95,24 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          read -r run sha < <(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
-            --branch main --event push --status success --limit 1 \
-            --json databaseId,headSha --jq '.[0] // empty | "\(.databaseId) \(.headSha)"') || true
+          newest() { # event
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
+              --branch main --event "$1" --status success --limit 1 \
+              --json databaseId,headSha --jq '.[0] // empty | "\(.databaseId) \(.headSha)"'
+          }
+          # The nightly's builds are the scheduled ones, built with
+          # profile-guided optimisation. The dry run tests this pipeline, not
+          # the build, so before main has a scheduled build it takes a push
+          # build instead.
+          event=schedule
+          read -r run sha < <(newest schedule) || true
+          if [ "$EVENT" = pull_request ] && [ -z "${run:-}" ]; then
+            echo "::notice::No scheduled build of main yet; the dry run takes a push build."
+            event=push
+            read -r run sha < <(newest push) || true
+          fi
           if ! [[ "${run:-}" =~ ^[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "No successful Build (Windows x64) run on main." >&2
+            echo "No successful $event Build (Windows x64) run on main." >&2
             exit 1
           fi
           # test-windows.yml names each run after the build run it tested (its
@@ -124,13 +140,16 @@ jobs:
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The Linux and macOS builds of the same commit, if they succeeded.
-          same() { # workflow
-            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --branch main --event push \
+          # The Linux build of the same commit and event (scheduled: with
+          # profile-guided optimisation), and the macOS push build, if they
+          # succeeded. macOS has no scheduled build: it gets no updates yet
+          # (docs/DECISIONS.md, Releases).
+          same() { # workflow event
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --branch main --event "$2" \
               --status success --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty'
           }
-          linux="$(same build-linux.yml)"
-          macos="$(same build-macos.yml)"
+          linux="$(same build-linux.yml "$event")"
+          macos="$(same build-macos.yml push)"
           echo "Windows build $run, Linux build ${linux:-none}, macOS build ${macos:-none}, of $sha; the nightly was ${prev:-none}."
           {
             echo "publish=true"

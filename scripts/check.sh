@@ -563,6 +563,15 @@ check_net_guard() {
   run_selftest scripts/ci/net_guard.py
 }
 
+# scripts/ci/pgo-profile.py, the training run of the profile-guided builds,
+# still reads Firefox's sparse profile and refuses a bad entry, fails on a
+# missing or empty profile or jar log, and build/mozconfig still turns
+# GLYPH_PGO into the right options and refuses a missing path or another
+# value. The run itself needs an instrumented build and runs on CI.
+check_pgo_profile() {
+  run_selftest scripts/ci/pgo-profile.py
+}
+
 # No private key material: no PEM private key, PKCS#12 bundle, NSS
 # database or oversized file in keys/ (docs/keys.md). The selftest first
 # proves each rule still refuses what it should.
@@ -684,7 +693,7 @@ check_unnumbered() {
   fi
 }
 
-# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_canvas_noise, check_net_guard, check_patch_issues and check_feed do.
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_canvas_noise, check_net_guard, check_pgo_profile, check_patch_issues and check_feed do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -925,6 +934,7 @@ check_bench
 check_canvas_noise
 check_runtime_load
 check_net_guard
+check_pgo_profile
 check_patch_issues
 check_feed
 check_sign_mars
