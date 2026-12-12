@@ -403,7 +403,22 @@ they are, still come from the cache; `SCCACHE_CACHE_SIZE` is 20G in a PGO
 build so the instrumented build's objects don't evict them before the
 optimised build. Windows has no compiler cache.
 
-**Costs.** PGO_COSTS_TABLE
+**Costs.** Measured on GitHub's runners on 2026-12-12 (pull request #126;
+the run ids are in its description):
+
+| | Without PGO | With PGO |
+|---|---|---|
+| Linux build job | 29-37 min with `main`'s compiler cache; 62-103 min of build without it | 129-202 min: instrumented build and package 61-97, training 3, optimised build 61-97 |
+| Windows build | one job, 73-122 min | three jobs in a row: instrumented WIN_INSTR, training WIN_TRAIN, optimised WIN_OPT; WIN_TOTAL in all |
+| Disk (Linux) | | the instrumented object directory is deleted before the optimised build; 115 GB free after "Free disk space" |
+| Artifacts | | profile about 100 MB merged on Linux, 275 MB of raw profiles on Windows; instrumented Windows build and training files kept 3 days |
+
+The scheduled builds start at 00:17 UTC so that the slower of the two,
+Windows, and `test-windows.yml` after it, finish before `nightly.yml` runs
+at 09:00. Each stays well inside GitHub's 6-hour job limit (the build jobs
+have a 350-minute timeout). In both measured Linux runs the compiler cache
+served 98% of the Rust compiles and 3% of the C and C++ ones, so the spread
+between them is the runners' own speed.
 
 **How LibreWolf and Floorp do it.** Floorp runs all three stages on
 GitHub's runners: everything is built on `ubuntu-latest` (Windows

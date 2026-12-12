@@ -572,6 +572,13 @@ check_pgo_profile() {
   run_selftest scripts/ci/pgo-profile.py
 }
 
+# scripts/ci/omnija.py reads omni.ja in the optimized layout a PGO build
+# packages, which Python's zipfile cannot; check-package.py and nightly.yml
+# read omni.ja through it.
+check_omnija() {
+  run_selftest scripts/ci/omnija.py
+}
+
 # No private key material: no PEM private key, PKCS#12 bundle, NSS
 # database or oversized file in keys/ (docs/keys.md). The selftest first
 # proves each rule still refuses what it should.
@@ -693,7 +700,7 @@ check_unnumbered() {
   fi
 }
 
-# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_canvas_noise, check_net_guard, check_pgo_profile, check_patch_issues and check_feed do.
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_canvas_noise, check_net_guard, check_pgo_profile, check_omnija, check_patch_issues and check_feed do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -935,6 +942,7 @@ check_canvas_noise
 check_runtime_load
 check_net_guard
 check_pgo_profile
+check_omnija
 check_patch_issues
 check_feed
 check_sign_mars

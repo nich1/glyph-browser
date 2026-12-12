@@ -562,14 +562,13 @@ jobs:
           # The installed build's update version (patches/updater/030-update-version.patch
           # writes it into UpdateService.sys.mjs) and the MAR channels its
           # updater accepts (update-settings.ini, build/mozconfig).
-          installed="$(python -I - "$(cygpath -w "$install/omni.ja")" <<'EOF'
-          import re, sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as z:
-              names = [n for n in z.namelist() if n.endswith("/UpdateService.sys.mjs")]
-              text = z.read(names[0]).decode()
-          print(re.search(r'const GLYPH_UPDATE_VERSION = "([0-9.]+)";', text).group(1))
-          EOF
-          )"
+          # omni.ja of a PGO build has the optimized layout, which zipfile
+          # cannot read; scripts/ci/omnija.py reads it.
+          omni="$(cygpath -w "$install/omni.ja")"
+          service="$(python -I scripts/ci/omnija.py find "$omni" UpdateService.sys.mjs | head -n 1)"
+          installed="$(python -I scripts/ci/omnija.py read "$omni" "$service" \
+            | sed -n 's/.*const GLYPH_UPDATE_VERSION = "\([0-9.]*\)";.*/\1/p')"
+          [ -n "$installed" ] || { echo "No GLYPH_UPDATE_VERSION in $service of the installed omni.ja." >&2; exit 1; }
           accepted="$(tr -d '\r' < "$install/update-settings.ini" | sed -n 's/^ACCEPTED_MAR_CHANNEL_IDS=//p')"
           newer="$(tr -d '[:space:]' < "$temp/stage/mars/win64/update-version.txt")"
           echo "Installed nightly: update version $installed, accepts MAR channel $accepted. Offered: $STEM, update version $newer."
