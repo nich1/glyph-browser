@@ -2,12 +2,12 @@
 
 How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked against the pinned Firefox source, **Firefox 162.0**.
 
-- [`settings/glyph.cfg`](../settings/glyph.cfg) holds preferences (Firefox autoconfig). `defaultPref` sets a default the user can change. `lockPref` is used only where a decision says a feature is removed.
+- [`settings/glyph.cfg`](../settings/glyph.cfg) holds preferences (Firefox autoconfig). `defaultPref` sets a default the user can change. `lockPref` is used only where a decision says a feature is removed or off.
 - [`settings/policies.json`](../settings/policies.json) holds enterprise policies, for things a policy does better than a preference.
 
 Every location below is a `path:line` in the Firefox 162.0 source tree. "Upstream" is Firefox 162.0's own default on desktop. Measurements of a Glyph build name the version they were made on. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 89 preferences (30 `lockPref`, 59 `defaultPref`) and 13 top-level policies.
+Totals: 117 preferences (57 `lockPref`, 60 `defaultPref`) and 14 top-level policies.
 
 ## Summary by decision
 
@@ -32,6 +32,7 @@ Totals: 89 preferences (30 `lockPref`, 59 `defaultPref`) and 13 top-level polici
 | Privacy | Cookies: partitioned per site, clearing on exit off | Preferences (upstream defaults, pinned) | [Cookies](#privacy-cookies) |
 | Privacy | DNS: DoH, Quad9 preselected, system DNS fallback | Preferences; first-run choice needs a patch | [DNS](#privacy-dns) |
 | Privacy | Default search: DuckDuckGo | Policy | [Search](#privacy-default-search-and-background-connections-search-suggestions) |
+| Privacy | AI features: off, as LibreWolf does; Translations kept, as LibreWolf keeps it | Policy, preferences and a patch | [AI features](#privacy-ai-features) |
 | Background connections | Keep: update checks, CRLite, blocklists, extension updates, uBlock lists, captive portal | Upstream defaults, nothing removed | [Keep](#background-connections-keep) |
 | Background connections | On, with a first-run toggle: search suggestions | Preferences; toggle needs a patch | [Search](#privacy-default-search-and-background-connections-search-suggestions) |
 | Background connections | Only when needed: OpenH264 when a site first needs it, push once a site has a subscription, Widevine after DRM is on; no connection at startup until the feature has been used | A preference and two patches | [Only when needed](#background-connections-only-when-needed) |
@@ -261,6 +262,65 @@ The engine name matches Firefox's built-in search configuration, where DuckDuckG
 | `browser.urlbar.suggest.searches` | `defaultPref` true | true | `browser/app/profile/firefox.js:510` |
 
 The `SearchSuggestEnabled` policy is not used because it locks both prefs (`Policies.sys.mjs:3520`), and the decision wants a user toggle. The toggle is the first-run screens' last screen ([`ui/120-first-run-screens.patch`](../patches/ui/120-first-run-screens.patch)).
+
+## Privacy: AI features
+
+Every AI feature is off, as LibreWolf does (chosen 2026-12-11). LibreWolf 161.0.1-1 blocks every feature of Firefox's AI Controls except Translations, which its `AIControls` policy keeps available ([librewolf-audit.md](librewolf-audit.md), section 4) and whose model collections its Remote Settings allowlist lets download (`translations-models`, `translations-wasm` and their `-v2` versions, in `librewolf.services.settings.allowedCollections`, `settings/librewolf.cfg:1005` of that tag). Glyph does the same: Translations stays on, translating on the device with models from Remote Settings, as in Firefox. Everything else is blocked and locked.
+
+**The policy.** `AIControls` with `Default` blocked and locked, and `Translations` available and not locked. For each of its eight features Firefox sets the feature's AI Controls pref, and for some a feature pref, on the default branch, locked when the entry is (`browser/components/enterprisepolicies/Policies.sys.mjs:158-218`); `Default` also sets `browser.ai.control.default` (`:211-217`). Schema at `policies-schema.json:62`.
+
+| Feature (policy key) | AI Controls pref (upstream at `modules/libpref/init/all.js`) | Feature prefs the policy locks (upstream) |
+|---|---|---|
+| (`Default`) | `browser.ai.control.default` locked `"blocked"` (`"available"`, `:3625`) | |
+| Chatbot in the sidebar (`SidebarChatbot`) | `browser.ai.control.sidebarChatbot` locked `"blocked"` (`"default"`, `:3630`) | `browser.ml.chat.enabled` false (true, `browser/app/profile/firefox.js:2410`), `browser.ml.chat.page` false (true, `firefox.js:2414`) |
+| Translations (`Translations`) | `browser.ai.control.translations` `"available"`, not locked (`"default"`, `:3626`) | `browser.translations.enable` true, not locked (true, `firefox.js:2713`, over `all.js:3585`) |
+| PDF alt text (`PDFAltText`) | `browser.ai.control.pdfjsAltText` locked `"blocked"` (`:3627`) | `pdfjs.enableAltText` false (true on desktop, `toolkit/components/pdfjs/PdfJsOverridePrefs.js:38`, over `PdfJsDefaultPrefs.js:34`) |
+| Link preview key points (`LinkPreviewKeyPoints`) | `browser.ai.control.linkPreviewKeyPoints` locked `"blocked"` (`:3629`) | `browser.ml.linkPreview.enabled` false (true, `firefox.js:2434`) |
+| Smart tab groups (`SmartTabGroups`) | `browser.ai.control.smartTabGroups` locked `"blocked"` (`:3628`) | `browser.tabs.groups.smart.userEnabled` false (true, `firefox.js:1250`) |
+| Smart Window (`SmartWindow`) | `browser.ai.control.smartWindow` locked `"blocked"` (`:3631`) | none |
+| Speech recognition (`SpeechRecognition`) | `browser.ai.control.speechRecognition` locked `"blocked"` (`:3632`), read in C++ (`dom/media/webspeech/recognition/SpeechRecognition.cpp:514`) | none |
+| AI widgets (`CustomWidgets`) | `browser.ai.control.generatedWidgets` locked `"blocked"` (`:3633`) | none |
+
+**The preferences** (`settings/glyph.cfg`), for what the policy does not reach:
+
+| Preference | Glyph | Upstream | Verified at | Why |
+|---|---|---|---|---|
+| `browser.ml.enable` | `lockPref` false | true | `modules/libpref/init/all.js:3636` | The ML inference engine: `createEngine()` and `getMLEngineParent()` refuse to start it (`toolkit/components/ml/content/EngineProcess.sys.mjs:1227-1232`), so its WASM runtime (Remote Settings `ml-onnx-runtime`) and models (`browser.ml.modelHubRootUrl`, `https://model-hub.mozilla.org/`, `all.js:3640`) are not fetched. PDF alt text, link previews, smart tab groups, address form detection, Firefox Suggest's ML, semantic history and Smart Window all create their engines through it. Translations uses its own engine, not gated by it (`EngineProcess.sys.mjs:1220-1222`) |
+| `browser.ml.llama.hwInference` | `lockPref` false | true | `all.js:3648` | With it on, `createEngine()` sends llama.cpp pipelines to the hardware text generation engine without asking `browser.ml.enable` (`EngineProcess.sys.mjs:1399-1404`, `textgeneration/TextGenerationEngine.sys.mjs:258-263`) |
+| `extensions.ml.enabled` | `lockPref` false | true | `all.js:1768` | The trial ML API for extensions; Firefox's own global AI switch turns it off (`browser/components/preferences/config/aiFeatures.mjs:142`) |
+| `browser.ml.chat.menu` | `lockPref` false | true | `browser/app/profile/firefox.js:2413` | The context menu's chatbot entry, which can show without a provider while it is on (`browser/components/genai/GenAI.sys.mjs:1709-1712`) |
+| `browser.ml.pageAssist.enabled` | `lockPref` false | false | `firefox.js:2447` | The Page Assist sidebar tool (`browser/components/sidebar/browser-sidebar.js:215-217`) |
+| `sidebar.main.tools` | `defaultPref` `"opentabs,bookmarks,history,syncedtabs,passwords"` | `""`, which a new profile fills with Firefox's list, `aichat` included | `firefox.js:2363`; list at `browser/components/sidebar/SidebarManager.sys.mjs:29-30`, used when the pref is empty (`:278-280`) | The sidebar launcher's tools without the chatbot. The chatbot's context menu entries also need `aichat` in this list (`GenAI.sys.mjs:410`, `:1712`) |
+| `browser.smartwindow.enabled` | `lockPref` false | false | `firefox.js:2450` | Smart Window is allowed only while this is on (`browser/components/aiwindow/ui/modules/AIWindow.sys.mjs:1155-1157`) |
+| `browser.smartwindow.aitab.enabled` | `lockPref` false | Nightly only | `modules/libpref/init/StaticPrefList.yaml:2110` | about:smartpage, Smart Window's generated pages |
+| `browser.smartwindow.firstrun.singlePageWithAutoModel` | `lockPref` false | true | `firefox.js:2469` | Smart Window's first run picking a model automatically (`browser/components/aiwindow/models/Utils.sys.mjs:18`) |
+| `browser.smartwindow.autoTabGrouping.enabled` | `lockPref` false | true | `firefox.js:2480` | Smart Window's automatic tab grouping |
+| `browser.smartwindow.autoTabGrouping.preloadModels` | `lockPref` false | true | `firefox.js:2481` | Its model preloading |
+| `browser.smartwindow.smartformfill.enabled` | `lockPref` false | true | `firefox.js:2493` | Smart Window's form filling from open tabs |
+| `browser.smartwindow.agent.enabled` | `lockPref` false | true | `firefox.js:2520` | Smart Window's monitor agent |
+| `browser.smartwindow.agent.suggestions.enabled` | `lockPref` false | true | `firefox.js:2535` | Its generated task names and conditions (`browser/components/aiwindow/models/agents/MonitorSetup.sys.mjs:44`) |
+| `browser.smartwindow.searchTheWebFast` | `lockPref` false | true | `firefox.js:2544` | Smart Window's web search snippets from Exa, through Mozilla's endpoint (`firefox.js:2539`) |
+| `browser.smartwindow.searchTheWebAnswers` | `lockPref` false | false | `firefox.js:2549` | Its written answers from the same service |
+| `browser.smartwindow.location.enabled` | `lockPref` false | true | `firefox.js:2553` | Smart Window's approximate location from Merino |
+| `browser.pageextractor.googledocs.enabled` | `lockPref` false | true | `all.js:3668` | The page extractor's Google Docs reader, which fetches a document's plain view for AI features (`toolkit/components/pageextractor/GoogleDocsExtraction.sys.mjs:16-18`) |
+| `browser.pageextractor.youtube.enabled` | `lockPref` false | true | `all.js:3660` | Its YouTube reader (`toolkit/components/pageextractor/YouTubeExtraction.sys.mjs:25-27`) |
+| `browser.tabs.groups.smart.enabled` | `lockPref` false | true | `firefox.js:1221` | Smart tab groups, besides the user switch the policy locks |
+| `browser.widgets.generated.enabled` | `lockPref` false | false | `firefox.js:2575` | AI widgets; the policy's `CustomWidgets` sets only its AI Controls pref (`Policies.sys.mjs:188`). It also keeps the widgets sidebar tool from being added (`firefox.js:2576-2579`) |
+| `media.webspeech.recognition.enable` | `lockPref` false | true on desktop | `StaticPrefList.yaml:13773` | The Web Speech API's speech recognition, which runs on-device models; pages no longer see `SpeechRecognition` (`dom/webidl/SpeechRecognition.webidl:49`) |
+| `extensions.formautofill.useml` | `lockPref` false | true on Windows and macOS outside the release and ESR channels, false elsewhere | `all.js:4038-4047` | ML in address form detection. Glyph builds on the default channel, so upstream would be true on Windows and macOS |
+| `places.semanticHistory.featureGate` | `lockPref` false | false (Nightly true) | `firefox.js:800-804` | Semantic history search (embeddings of visited pages) |
+| `places.semanticHistory.smartwindow.featureGate` | `lockPref` false | false | `firefox.js:2474` | The same for Smart Window |
+| `browser.urlbar.quicksuggest.mlEnabled` | `lockPref` false | false | `firefox.js:681` | Firefox Suggest's ML backend |
+| `browser.urlbar.yelp.mlEnabled` | `lockPref` false | false | `firefox.js:851` | Yelp suggestions from that backend |
+| `browser.preferences.aiControls` | `lockPref` false | true | `firefox.js:1556` | Settings' AI Controls pane, removed with its category button (`browser/components/preferences/preferences.js:284-291`, `widgets/setting-pane/setting-pane.mjs:116-130`) |
+
+**The patch.** [`privacy/ml-remove-openai-backend.patch`](../patches/privacy/ml-remove-openai-backend.patch) is LibreWolf's `remove-openai.patch`, unchanged: the ML engine's OpenAI backend, which Smart Window's chat runs on, is no longer a backend or packaged.
+
+**UI entry points.** With the policy and these prefs, the chatbot sidebar tool and its View > Sidebar item are not shown (`browser-sidebar.js:79-82`, `:106-110`), the content area and tab context menus offer no chatbot (`GenAI.sys.mjs:1698-1729`) and no "Preview link", Settings has no AI Controls pane, and the app menu has no "New Smart Window" item (`browser/components/customizableui/content/panelUI.js:1252`).
+
+**Not covered.** `AIWindow.init` runs in every window at startup (`browser/components/aiwindow/ui/aiwindow.manifest:6`) and reads Smart Window's prompts (`AIWindow.sys.mjs:164`), which imports the packaged dump of the Remote Settings collection `ai-window-prompts` into the profile with no request. Because Firefox ships that dump, a Remote Settings poll that lists a change to the collection makes a client for it and syncs it, whether or not Smart Window ever read it (`services/settings/remote-settings.sys.mjs:188-217`, the client lookup a poll uses). No pref stops either; that needs a patch. Firefox Suggest's ML and semantic history are also off through their own decisions and region gates; the locks keep them off if those change. Models an earlier Glyph build downloaded stay in the profile until removed in about:addons.
+
+`tests/runtime/ai_off_check.py` checks all of this in the built browser: each pref and the policy in force, each AI Controls feature blocked except Translations, the ML engine refusing to start (also for a llama.cpp pipeline), no request to the model hub and no ML Remote Settings collection touched, and the entry points gone. CI runs it after the Linux build, under `scripts/ci/net_guard.py`, and in the Windows runtime test.
 
 ## Privacy: uBlock Origin, bundled, and Security: its malware and phishing lists
 
