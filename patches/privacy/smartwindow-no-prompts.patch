@@ -48,6 +48,11 @@ What this patch changes:
    even in a profile whose database an earlier build filled, and the startup
    bundle does not import it (:286-300).
 
+Left in place to keep the patch small: _remoteClient, the
+_setRemoteClientForTesting and _clearRemoteClientForTesting seams and
+modelPrefObserver's reset of _remoteClient now do nothing; only Firefox's
+own aiwindow xpcshell tests use the seams, and Glyph does not run them.
+
 Checked by tests/runtime/ai_off_check.py.
 ---
 diff --git a/browser/components/aiwindow/models/Utils.sys.mjs b/browser/components/aiwindow/models/Utils.sys.mjs

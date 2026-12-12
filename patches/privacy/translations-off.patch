@@ -40,9 +40,14 @@ numbers are Firefox 162.0's.
 
 3. Remote Settings skips all four collections (GLYPH_REMOVED_COLLECTIONS):
    no poll syncs them, even in a profile whose database an earlier build
-   filled, and the startup bundle does not import them (:286-300).
+   filled, and the startup bundle does not import them (:286-300). This
+   hunk's context includes the set's other entries, so the patch applies
+   after doh-no-remote-settings.patch and smartwindow-no-prompts.patch
+   (apply.sh applies patches in byte order of their paths).
 
-Language models an earlier build downloaded stay in the profile.
+Language models an earlier build downloaded stay in the profile, and
+Settings can no longer delete them: its delete path reads the models'
+collection, which now rejects.
 
 Checked by tests/runtime/ai_off_check.py.
 ---

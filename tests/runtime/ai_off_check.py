@@ -113,6 +113,19 @@ proxy, the dumps of main/ai-window-prompts, main/translations-models and
 main/translations-wasm are packaged, and the bundle reads and the poll
 syncs those three.
 
+Which assertions tell the changes apart (a reviewer's reading, 2026-12-12):
+the TranslationsParent guard is shown by "no request for
+main/translations-models-v2" (the chrome observer sees a request even when
+the proxy refuses it); the dump removals by the packaged-dump checks; the
+skip set by the bundle and poll logs. The single log-line check over the
+whole run also fails on an unpatched build, but from the bundle step, so it
+does not single out the guard. Two checks cannot fail in this run and prove
+nothing on their own: no local data for main/translations-models-v2 (without
+the guard the sync goes through the refusing proxy and fails, leaving the
+database empty anyway), and the poll not asking for
+main/translations-wasm-v2 (no build creates a client for it during the run,
+ships its dump or fills its database).
+
 Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
 start.
 """
