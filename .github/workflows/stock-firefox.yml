@@ -57,8 +57,10 @@ jobs:
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/shield-stock.txt"
-          python3 tests/runtime/shield_check.py --browser "$FIREFOX" > "$out" 2>&1
-          status=$?
+          # The step's shell runs with -e; the failure this step expects must
+          # not end it before the output is read.
+          status=0
+          python3 tests/runtime/shield_check.py --browser "$FIREFOX" > "$out" 2>&1 || status=$?
           cat "$out"
           {
             echo '### shield_check.py on stock Firefox'
