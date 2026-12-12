@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Runtime check: every AI feature is off, as docs/DECISIONS.md chose on 2026-12-11.
+"""Runtime check: every AI feature is off, as docs/DECISIONS.md chose on 2026-12-11,
+page translation too and Smart Window's prompts removed, chosen 2026-12-12.
 
     tests/runtime/ai_off_check.py --browser PATH [--wait S]
 
@@ -23,14 +24,14 @@ Line numbers are Firefox 162.0's. The check fails unless, in the built
 browser:
 
 1. Prefs and policy. The AIControls policy is active with Default blocked
-   and locked, Translations available and not locked; each pref the policy
+   and locked and no entry of its own for any feature; each pref the policy
    sets (browser/components/enterprisepolicies/Policies.sys.mjs:158-218) and
-   each AI pref settings/glyph.cfg locks has its value, locked (PREFS),
-   with no user value; Translations' own pref is on and not locked.
+   each AI and translations pref settings/glyph.cfg locks has its value,
+   locked (PREFS), with no user value.
 2. The features, as Firefox's AI Controls read them: the AIFeature of each of
    the eight features (browser/components/preferences/
-   OnDeviceModelManager.mjs:13-27, :138-161) says blocked, except
-   Translations, which is not blocked.
+   OnDeviceModelManager.mjs:13-27, :138-161) says blocked, Translations
+   included.
 3. The ML engine refuses to start. createEngine() rejects with
    "MLEngine is disabled" (toolkit/components/ml/content/
    EngineProcess.sys.mjs:1227-1232), for an ONNX pipeline and for a
@@ -52,9 +53,27 @@ browser:
    engine's collections (ML_COLLECTIONS: toolkit/components/ml/actors/
    MLEngineParent.sys.mjs:50-57, toolkit/components/ml/content/
    Utils.sys.mjs:62), where the WASM runtime and model options come from;
-   no request for Smart Window's prompts collection (REQUEST_ONLY); and no
-   "ml-model-download-progress" notification
+   and no "ml-model-download-progress" notification
    (toolkit/components/ml/ipc/HWInferenceParent.cpp:163).
+   The same for Smart Window's prompts (SW_COLLECTIONS) and the translations
+   collections (TRANSLATIONS_COLLECTIONS): no request, no log line, no local
+   data, from startup (AIWindow.init read the prompts at every start,
+   browser/components/aiwindow/ui/aiwindow.manifest:6, AIWindow.sys.mjs:164)
+   through Settings (whose general pane read the language models' collection
+   whatever the prefs, browser/components/preferences/main.js:254, :776) and
+   about:translations, which the check opens. None of their dumps is
+   packaged (Utils.hasLocalDump, services/settings/Utils.sys.mjs:415-427).
+   Then a Remote Settings startup bundle and a poll whose answers list them
+   (doh_remote_settings_check.py's BUNDLE and POLL: Remote Settings syncs in
+   a poll every listed collection with a registered client, a local
+   database or a packaged dump, services/settings/remote-settings.sys.mjs:
+   188-217, :533-539, and imports every collection a bundle carries,
+   :258-339) must not ask the local server for, log or import any of them,
+   while the control collection main/example (its dump shipped,
+   services/settings/dumps/main/moz.build:26) is read from the bundle and
+   synced by the poll, or the bundle and poll proved nothing. That is the
+   only way the check sees what a poll does: the proxy refuses the real
+   changes feed, so a real poll never lists anything here.
 5. The AI UI entry points are gone:
    - the sidebar: the chatbot, Page Assist and widgets tools are not
      visible (browser/components/sidebar/browser-sidebar.js:106-110), the
@@ -72,13 +91,27 @@ browser:
      app menu's "New Smart Window" item (browser/components/customizableui/
      content/panelUI.js:1252);
    - the page sees no SpeechRecognition interface (dom/webidl/
-     SpeechRecognition.webidl:49), on a secure (localhost) page.
+     SpeechRecognition.webidl:49), on a secure (localhost) page;
+   - translation: the page has no Translations actor (getActor throws "No
+     such JSWindowActor", dom/ipc/WindowGlobalActor.cpp:209-213, because it
+     is registered only while browser.translations.enable is true,
+     toolkit/modules/ActorManagerParent.sys.mjs:647, :925-945), and the
+     context menu has no "Translate selection" item (#context-translate-
+     selection, browser/base/content/nsContextMenu.sys.mjs:2792-2805).
 
 A build of main before the AI decision fails 1, 2, 3, 4 and 5: no policy,
 the prefs unlocked, the features available; createEngine asks Remote
 Settings for the ML runtime (logged, step 4) and builds the model hub
 address of the llama.cpp model before refusing it; the chatbot is in the
 sidebar and the context menu, and the AI Controls pane is in Settings.
+A build of main before the decisions of 2026-12-12 should fail 1, 2 and 5
+for Translations, and 4, from the code (no such build was run against this
+version of the check): main/ai-window-prompts is imported at startup (its
+log lines and local data), Settings creates a client for
+main/translations-models-v2 (logged) and syncs it through the refusing
+proxy, the dumps of main/ai-window-prompts, main/translations-models and
+main/translations-wasm are packaged, and the bundle reads and the poll
+syncs those three.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
 start.
@@ -89,7 +122,6 @@ import functools
 import http.server
 import importlib.util
 import json
-import re
 import socketserver
 import sys
 import tempfile
@@ -102,8 +134,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 
 # (pref, value, locked). The first block is what the AIControls policy sets
-# (Policies.sys.mjs:160-217) with "Default": blocked and locked and
-# "Translations": available, not locked; the rest is settings/glyph.cfg.
+# (Policies.sys.mjs:160-217) with "Default": blocked and locked for all eight
+# features; the rest is settings/glyph.cfg.
 PREFS = [
     ("browser.ai.control.default", "blocked", True),
     ("browser.ai.control.pdfjsAltText", "blocked", True),
@@ -118,9 +150,12 @@ PREFS = [
     ("pdfjs.enableAltText", False, True),
     ("browser.ml.linkPreview.enabled", False, True),
     ("browser.tabs.groups.smart.userEnabled", False, True),
-    ("browser.ai.control.translations", "available", False),
-    ("browser.translations.enable", True, False),
+    ("browser.ai.control.translations", "blocked", True),
+    ("browser.translations.enable", False, True),
     # settings/glyph.cfg
+    ("browser.translations.select.enable", False, True),
+    ("browser.translations.quickAction.enabled", False, True),
+    ("browser.translations.automaticallyPopup", False, True),
     ("browser.ml.enable", False, True),
     ("browser.ml.llama.hwInference", False, True),
     ("extensions.ml.enabled", False, True),
@@ -152,11 +187,10 @@ PREFS = [
 
 POLICY = {
     "Default": {"Value": "blocked", "Locked": True},
-    "Translations": {"Value": "available", "Locked": False},
 }
 
 # AIFeature modules (OnDeviceModelManager.mjs:13-27), and whether each must
-# be blocked.
+# be blocked (all must).
 FEATURES = [
     ("SidebarChatbot", "moz-src:///browser/components/genai/GenAI.sys.mjs", "GenAI", True),
     ("LinkPreviewKeyPoints", "moz-src:///browser/components/genai/LinkPreview.sys.mjs", "LinkPreview", True),
@@ -169,7 +203,7 @@ FEATURES = [
     ("CustomWidgets", "moz-src:///browser/components/widgets/GeneratedWidgetsFeature.sys.mjs",
      "GeneratedWidgetsFeature", True),
     ("Translations", "chrome://global/content/translations/TranslationsFeature.sys.mjs",
-     "TranslationsFeature", False),
+     "TranslationsFeature", True),
 ]
 
 # The ML engine's Remote Settings collections: none may be touched.
@@ -177,12 +211,21 @@ ML_COLLECTIONS = [
     "ml-onnx-runtime", "ml-inference-options", "ml-model-allow-deny-list",
     "ml-inference-words-block-list",
 ]
-# Smart Window's prompts: AIWindow.init, a browser-window-delayed-startup
-# listener in every window (browser/components/aiwindow/ui/aiwindow.manifest:6),
-# reads them at every start (AIWindow.sys.mjs:164), which imports the packaged
-# dump (services/settings/dumps/main/ai-window-prompts.json) with no request.
-# Prefs cannot stop that; only a request for them fails the check.
-REQUEST_ONLY = ["ai-window-prompts"]
+# Smart Window's prompts, removed by patches/privacy/smartwindow-no-prompts.patch.
+SW_COLLECTIONS = ["ai-window-prompts"]
+# The translations collections: the language models and the translation
+# engine (toolkit/components/translations/TranslationsUtils.mjs:39-49), and
+# the older names whose dumps Firefox 162 still ships
+# (services/settings/dumps/main/moz.build:34-35)
+# (patches/privacy/translations-off.patch).
+TRANSLATIONS_COLLECTIONS = ["translations-models-v2", "translations-wasm-v2",
+                            "translations-models", "translations-wasm"]
+WATCHED = ML_COLLECTIONS + SW_COLLECTIONS + TRANSLATIONS_COLLECTIONS
+# Packaged dumps that must be gone.
+NO_DUMP = SW_COLLECTIONS + ["translations-models", "translations-wasm"]
+# Remote Settings' bundle and poll must still read and sync this one, which
+# Firefox ships a dump of (services/settings/dumps/main/moz.build:26).
+CONTROL = "example"
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Glyph AI check</title></head>
@@ -372,6 +415,7 @@ const state = id => {
   return el ? (el.hidden || el.collapsed ? "hidden" : "shown") : "absent";
 };
 const out = { opened, askChat: state("context-ask-chat"), previewLink: state("context-previewlink"),
+              translateSelection: state("context-translate-selection"),
               linkItem: state("context-openlinkintab") };
 menu.hidePopup();
 const { GenAI } = ChromeUtils.importESModule("moz-src:///browser/components/genai/GenAI.sys.mjs");
@@ -388,6 +432,30 @@ return out;
 """)
 
 SPEECH = "return [typeof window.SpeechRecognition, typeof window.webkitSpeechRecognition, window.isSecureContext];"
+
+# The page's Translations actor, and Translations as Firefox reads it.
+TRANSLATIONS = """
+const wg = gBrowser.selectedBrowser.browsingContext.currentWindowGlobal;
+let actor = "registered";
+try {
+  wg.getActor("Translations");
+} catch (e) {
+  actor = e.name + ": " + e.message;
+}
+const { TranslationsParent } = ChromeUtils.importESModule("resource://gre/actors/TranslationsParent.sys.mjs");
+return { actor, enabled: TranslationsParent.AIFeature.isEnabled };
+"""
+
+OPEN_ABOUT_TRANSLATIONS = """
+const tab = gBrowser.addTrustedTab("about:translations");
+gBrowser.selectedTab = tab;
+return true;
+"""
+
+ABOUT_TRANSLATIONS_READY = """
+const b = gBrowser.selectedBrowser;
+return b.currentURI.spec == "about:translations" && !b.webProgress.isLoadingDocument;
+"""
 
 NETWORK = _async("""
 const { Database } = ChromeUtils.importESModule("resource://services-settings/Database.sys.mjs");
@@ -452,10 +520,11 @@ def start_prefs(net, port):
     return prefs
 
 
-def run_session(run, net, args, work, check):
+def run_session(run, net, rs, args, work, check):
     proxy = net.RefusingProxy()
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     server, page = serve(work)
+    local = rs.LocalServer()
     browser = run.Browser(args.browser, Path(work) / "profile")
     try:
         browser.start(prefs=start_prefs(net, proxy.server_address[1]))
@@ -476,7 +545,7 @@ def run_session(run, net, args, work, check):
                   p["exists"] and p["value"] == value and p["locked"] == locked and not p["user"], p)
         policy = script(READ_POLICY)
         check("the enterprise policies are active", policy["active"], policy)
-        check("the AIControls policy is Default blocked and locked, Translations available and not locked",
+        check("the AIControls policy is Default blocked and locked, with no entry of its own for any feature",
               policy["ai"] == POLICY, policy["ai"])
 
         # 2. The features as AI Controls read them.
@@ -486,7 +555,7 @@ def run_session(run, net, args, work, check):
             if blocked:
                 check(f"AI feature {key} is blocked", f.get("isBlocked") is True and f.get("isEnabled") is False, f)
             else:
-                check(f"{key} is not blocked (LibreWolf keeps it available)", f.get("isBlocked") is False, f)
+                check(f"{key} is not blocked", f.get("isBlocked") is False, f)
 
         # 5. UI entry points: sidebar and Smart Window.
         sb = script(SIDEBAR)
@@ -517,6 +586,12 @@ def run_session(run, net, args, work, check):
             check("the page runs in a secure context", speech[2] is True, speech)
             check("the page sees no SpeechRecognition interface",
                   speech[0] == "undefined" and speech[1] == "undefined", speech)
+            check("the context menu has no Translate selection item",
+                  cm["translateSelection"] in ("hidden", "absent"), cm)
+            tr = script(TRANSLATIONS)
+            check("the page has no Translations actor (No such JSWindowActor)",
+                  tr["actor"].startswith("NotFoundError") and "No such JSWindowActor" in tr["actor"], tr)
+            check("Translations is not enabled", tr["enabled"] is False, tr)
 
         # Settings.
         script(OPEN_SETTINGS)
@@ -527,6 +602,13 @@ def run_session(run, net, args, work, check):
         if st:
             check("Settings has no AI Controls category button", st["button"] in ("absent", "hidden"), st)
             check("Settings has no AI Controls pane", st["pane"] == "absent" and st["managerVisible"] is not True, st)
+
+        # about:translations, which asked for the language models as it
+        # loaded (toolkit/components/translations/content/
+        # about-translations.mjs:550).
+        script(OPEN_ABOUT_TRANSLATIONS)
+        check("about:translations loaded", wait_for(lambda: script(ABOUT_TRANSLATIONS_READY), 30))
+        time.sleep(3)
 
         # 3. The engine, last of the steps: on a build that allows it, it
         # starts downloading, which step 4 then sees.
@@ -545,12 +627,22 @@ def run_session(run, net, args, work, check):
               eng["openaiModule"])
         time.sleep(5)
 
+        # The Remote Settings startup bundle and a poll, with answers that
+        # list the removed collections and the control.
+        dumps = script(rs.DUMPS, NO_DUMP + [CONTROL])
+        bundle = script(rs.BUNDLE, SW_COLLECTIONS + TRANSLATIONS_COLLECTIONS + [CONTROL])
+        time.sleep(2)
+        bundle_log_size = len(browser.log_path.read_text(errors="replace"))
+        poll = script(rs.POLL, SW_COLLECTIONS + TRANSLATIONS_COLLECTIONS + [CONTROL], local.url)
+        time.sleep(3)
+
         # 4. No model download, from startup to here.
-        nw = script(NETWORK, ML_COLLECTIONS + REQUEST_ONLY)
+        nw = script(NETWORK, WATCHED)
     finally:
         browser.stop()
         proxy.shutdown()
         server.shutdown()
+        local.shutdown()
 
     hub = urlsplit(eng.get("modelHub") or "https://model-hub.mozilla.org/").hostname
     proxied = sorted({h for _, _, h, _ in proxy.seen if h})
@@ -558,21 +650,33 @@ def run_session(run, net, args, work, check):
     seen_hosts = {urlsplit(u).hostname or "" for u in nw["channels"]}
     check(f"no request to the model hub ({hub})", hub not in proxied and hub not in seen_hosts,
           [u for u in nw["channels"] if urlsplit(u).hostname == hub][:5] or proxied)
-    for c in ML_COLLECTIONS + REQUEST_ONLY:
-        asked = [u for u in nw["channels"] if f"/collections/{c}/" in u or u.endswith(f"/collections/{c}")]
+    for c in WATCHED:
+        asked = rs.channels_for(nw["channels"], c)
         check(f"no request for the Remote Settings collection main/{c}", not asked, asked[:3])
-    for c in ML_COLLECTIONS:
+    for c in WATCHED:
         check(f"the profile's Remote Settings database holds nothing for main/{c}", nw["db"][c] is None, nw["db"][c])
     log = browser.log_path.read_text(errors="replace")
-    for c in ML_COLLECTIONS + REQUEST_ONLY:
-        lines = [l.strip()[:200] for l in log.splitlines() if re.search(r"\bmain/" + re.escape(c) + r"\b(?!-)", l)]
+    for c in WATCHED:
+        lines = rs.names_in(log, c)
         print(f"[capture] Remote Settings log lines naming main/{c}: {len(lines)}")
         for l in lines[:5]:
             print(f"[capture]     {l}")
-        if c in ML_COLLECTIONS:
-            check(f"Remote Settings never touched main/{c} (no log line names it)", not lines, lines[:3])
-    for c in REQUEST_ONLY:
-        print(f"[capture] main/{c} in the profile's Remote Settings database: last_modified {nw['db'][c]}")
+        check(f"Remote Settings never touched main/{c} (no log line names it)", not lines, lines[:3])
+    for c in NO_DUMP:
+        check(f"the build ships no dump of main/{c}", dumps.get(c) is False, dumps)
+    check(f"Remote Settings still sees the control's dump (main/{CONTROL})", dumps.get(CONTROL) is True, dumps)
+    print(f"[capture] startup bundle: {bundle}")
+    bundle_log, poll_log = log[:bundle_log_size], log[bundle_log_size:]
+    control = [l for l in rs.names_in(bundle_log, CONTROL) if "bundled changeset" in l]
+    check(f"startup bundle: the control collection main/{CONTROL} was read from it",
+          control, rs.names_in(bundle_log, CONTROL)[-5:])
+    print(f"[capture] poll: {poll}; the local server was asked for: {local.paths}")
+    check(f"poll: the control collection main/{CONTROL} was synced "
+          "(its changeset asked of the local server, its sync logged)",
+          local.asked_for(CONTROL) and rs.names_in(poll_log, CONTROL), local.paths)
+    check("poll: the server was the local one for the poll only", poll.get("server") != local.url, poll)
+    for c in SW_COLLECTIONS + TRANSLATIONS_COLLECTIONS:
+        check(f"poll: the local server was not asked for main/{c}", not local.asked_for(c), local.paths)
     check("no model download progress was reported", not nw["progress"], nw["progress"][:3])
     net.judge_direct("whole run", nw["direct"], check)
 
@@ -585,10 +689,11 @@ def main(argv=None):
 
     run = _load("compat_run", ROOT / "tests" / "compat" / "run.py")
     net = _load("newtab_network_check", HERE / "newtab_network_check.py")
+    rs = _load("doh_remote_settings_check", HERE / "doh_remote_settings_check.py")
     check = Check()
     with tempfile.TemporaryDirectory(prefix="glyph-ai-off-") as work:
         try:
-            run_session(run, net, args, work, check)
+            run_session(run, net, rs, args, work, check)
         except run.BrowserDied as e:
             print(f"The browser did not start or stopped: {e}", file=sys.stderr)
             return 2

@@ -652,7 +652,7 @@ All 23 top-level entries of `settings/distribution/policies.json`. Each policy n
 
 | Policy | LibreWolf value | Verdict | Decision | Why |
 |---|---|---|---|---|
-| `AIControls` | Translations available; PDFAltText, SmartTabGroups, LinkPreviewKeyPoints, SidebarChatbot, SmartWindow, SpeechRecognition blocked | adapt | Privacy / AI features (chosen 2026-12-11) | Glyph uses `Default` blocked and locked, which also covers Firefox 162's `CustomWidgets`, with Translations available and not locked, as LibreWolf keeps it. |
+| `AIControls` | Translations available; PDFAltText, SmartTabGroups, LinkPreviewKeyPoints, SidebarChatbot, SmartWindow, SpeechRecognition blocked | adapt | Privacy / AI features (chosen 2026-12-11) | Glyph uses `Default` blocked and locked, which also covers Firefox 162's `CustomWidgets`, Translations included: page translation is off too (chosen 2026-12-12), where LibreWolf keeps it available. |
 | `AppUpdateURL` | `https://localhost` | adapt | Security / Updates | Points the updater at a dead URL. Glyph points it at its own feed, or leaves the URL to `updater.patch`. |
 | `ContentAnalysis` | disabled, all interception points off | take | none | Enterprise DLP; no effect without an agent. Keeps a third-party agent out of clipboard and uploads. |
 | `DisableAppUpdate` | `true` | skip | Security / Updates | Glyph has a built-in auto-updater. |
