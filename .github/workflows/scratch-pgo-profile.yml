@@ -41,8 +41,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Scratch: the instrumented build of run 48951117532, and this run's
-      # training files in place of that run's.
       - name: Download the instrumented build
         uses: actions/download-artifact@v7
         with:
@@ -72,11 +70,13 @@ jobs:
           ls "$tmp/pgo-run/glyph/glyph.exe" "$tmp/pgo-src/build/pgo/profileserver.py"
           python --version
 
-      # Outbound packets from glyph.exe to anything but 127.0.0.0/8 and ::1
-      # are blocked and logged. The probe first shows the rule and the log
-      # work: a copy of curl.exe under the same kind of rule must fail to
-      # reach 192.0.2.1 (an address for documentation, RFC 5737), and its
-      # dropped packet must be in the log.
+      # Outbound connections from glyph.exe to anything but 127.0.0.0/8 and
+      # ::1 are blocked, and Windows records each block in the Security log
+      # (event 5157, "The Windows Filtering Platform has blocked a
+      # connection", with the program and the address). The probe first
+      # shows the rule and the record work: the runner's curl.exe reaches
+      # github.com, a copy of it under the same kind of rule does not, and
+      # the copy's blocked connection is in the log.
       - name: Block the browser from the network
         id: firewall
         shell: pwsh
@@ -85,24 +85,30 @@ jobs:
           $exe = Join-Path $env:RUNNER_TEMP 'pgo-run\glyph\glyph.exe'
           $probeDir = Join-Path $env:RUNNER_TEMP 'probe'
           New-Item -ItemType Directory -Force $probeDir | Out-Null
+          $curl = "$env:SystemRoot\System32\curl.exe"
           $probe = Join-Path $probeDir 'curl.exe'
-          Copy-Item "$env:SystemRoot\System32\curl.exe" $probe
+          Copy-Item $curl $probe
           $remote = @('0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255',
                       '::', '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
-          $log = "$env:SystemRoot\System32\LogFiles\Firewall\pfirewall.log"
-          Set-NetFirewallProfile -All -Enabled True -DefaultOutboundAction Allow `
-            -LogBlocked True -LogMaxSizeKilobytes 32767 -LogFileName $log
+          auditpol /set /subcategory:"Filtering Platform Connection" /failure:enable
+          if ($LASTEXITCODE -ne 0) { throw 'auditpol could not turn on the record of blocked connections' }
+          Set-NetFirewallProfile -All -Enabled True -DefaultOutboundAction Allow
           foreach ($p in @($exe, $probe)) {
             New-NetFirewallRule -DisplayName "glyph-pgo-block $p" -Direction Outbound -Action Block `
               -Program $p -RemoteAddress $remote | Out-Null
           }
-          & $probe --silent --max-time 10 http://192.0.2.1/
-          if ($LASTEXITCODE -eq 0) { throw 'the probe reached 192.0.2.1: the firewall rule does not hold' }
-          Start-Sleep -Seconds 10
-          $drops = @(Get-Content $log -ErrorAction SilentlyContinue | Select-String -SimpleMatch ' 192.0.2.1 ' | Select-String -SimpleMatch 'DROP')
-          if ($drops.Count -eq 0) { throw 'the probe was blocked but the firewall log has no DROP line for it' }
-          $drops | ForEach-Object { "probe: $_" }
-          "LOG_LINES=$((Get-Content $log).Count)" >> $env:GITHUB_ENV
+          $since = (Get-Date).AddSeconds(-5)
+          & $curl --silent --max-time 30 --output NUL http://github.com/
+          if ($LASTEXITCODE -ne 0) { throw "curl.exe could not reach github.com (exit $LASTEXITCODE): nothing to test the rule against" }
+          & $probe --silent --max-time 30 --output NUL http://github.com/
+          if ($LASTEXITCODE -eq 0) { throw 'the probe under the rule reached github.com: the rule does not hold' }
+          Start-Sleep -Seconds 5
+          $blocked = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 5157; StartTime = $since } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -like '*\probe\curl.exe*' })
+          if ($blocked.Count -eq 0) { throw 'the probe was blocked but the Security log has no event 5157 for it' }
+          "probe: $($blocked.Count) blocked connection(s) recorded, the first:"
+          $blocked[0].Message
+          "PGO_FW_SINCE=$((Get-Date).ToUniversalTime().ToString('o'))" >> $env:GITHUB_ENV
 
       - name: "PGO 2/3: training run on local pages"
         run: |
@@ -114,19 +120,19 @@ jobs:
             --out "$(cygpath -w "$tmp/pgo-profile")"
           echo "## PGO training run (Windows x64): $(( ($(date +%s) - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
 
-      # Any packet the rule dropped during the run fails the job.
-      - name: Check the firewall log
+      # Any connection the rule blocked during the run fails the job.
+      - name: Check the record of blocked connections
         if: always() && steps.firewall.outcome == 'success'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Start-Sleep -Seconds 10
-          $log = "$env:SystemRoot\System32\LogFiles\Firewall\pfirewall.log"
-          $lines = @(Get-Content $log | Select-Object -Skip ([int]$env:LOG_LINES))
-          $drops = @($lines | Where-Object { $_ -match ' DROP ' -and $_ -match ' SEND' })
-          "$($lines.Count) new log line(s), $($drops.Count) outbound packet(s) dropped"
-          $drops | ForEach-Object { "dropped: $_" }
-          if ($drops.Count -gt 0) { throw 'the browser tried to reach beyond this machine during the training run' }
+          Start-Sleep -Seconds 5
+          $since = [datetime]::Parse($env:PGO_FW_SINCE).ToLocalTime()
+          $blocked = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 5157; StartTime = $since } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -like '*\pgo-run\glyph\glyph.exe*' })
+          "$($blocked.Count) connection(s) of glyph.exe blocked during the training run"
+          $blocked | ForEach-Object { $_.Message; '---' }
+          if ($blocked.Count -gt 0) { throw 'the browser tried to reach beyond this machine during the training run' }
 
       - name: Upload the profile
         uses: actions/upload-artifact@v7
