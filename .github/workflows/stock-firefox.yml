@@ -1,0 +1,85 @@
+# A runtime check that cannot fail proves nothing (the verify skill, "A test
+# fails on stock Firefox"). This runs Glyph's shield check against official
+# Firefox of the version in ./version, for Linux x64, downloaded from
+# archive.mozilla.org and checked against Mozilla's signed SHA512SUMS
+# (scripts/bench/fetch-firefox.sh, as bench.yml does for Windows), and
+# requires it to fail for the reason it should: no Glyph section in the trust
+# panel, while its harness checks pass (tests/runtime/shield.md).
+name: Runtime checks on stock Firefox (Linux x64)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/stock-firefox.yml
+      - scripts/bench/fetch-firefox.sh
+      - tests/compat/run.py
+      - tests/runtime/shield_check.py
+      - version
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/stock-firefox.yml
+      - scripts/bench/fetch-firefox.sh
+      - tests/compat/run.py
+      - tests/runtime/shield_check.py
+      - version
+  workflow_dispatch:
+
+concurrency:
+  group: stock-firefox-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  shield:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download and verify Firefox
+        id: firefox
+        run: |
+          set -euo pipefail
+          exe="$(bash scripts/bench/fetch-firefox.sh "$RUNNER_TEMP/firefox" linux-x86_64 | tail -n 1)"
+          "$exe" --version
+          echo "exe=$exe" >> "$GITHUB_OUTPUT"
+
+      # Exit 1 (a check failed), not 0 or 2 (the browser did not start); the
+      # failure is the missing section; no harness check fails.
+      - name: The shield check fails on stock Firefox, for the right reason
+        env:
+          FIREFOX: ${{ steps.firefox.outputs.exe }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/shield-stock.txt"
+          python3 tests/runtime/shield_check.py --browser "$FIREFOX" > "$out" 2>&1
+          status=$?
+          cat "$out"
+          {
+            echo '### shield_check.py on stock Firefox'
+            echo
+            echo "Exit status: $status"
+            echo
+            echo '```'
+            cat "$out"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          bad=0
+          if [ "$status" -ne 1 ]; then
+            echo "::error::Expected exit status 1 (a check failed), got $status."
+            bad=1
+          fi
+          if ! grep -qx 'FAIL: the trust panel has #glyph-shield-section' "$out"; then
+            echo "::error::The check did not fail on the missing Glyph section."
+            bad=1
+          fi
+          if grep -q '^FAIL: harness:' "$out" || [ "$(grep -c '^PASS: harness:' "$out")" -ne 3 ]; then
+            echo "::error::The harness checks did not all pass, so the failure may be the harness's."
+            bad=1
+          fi
+          exit "$bad"

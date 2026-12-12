@@ -318,11 +318,11 @@ reload, as Firefox's switch does. Turning Strict off keeps the list, so the
 exception returns when Strict is turned on again; it is listed in the
 Settings card (strict-switch PR 4).
 
-**One site, one answer.** The shield's icon reflects the strongest
-lowering: Firefox's `inactive` state when its switch is off (section 1.2),
-and a Glyph attribute (working name `glyph-rfp-exempt`) when
-only the RFP exception applies, with its own tooltip. "Stricter" gets a third
-attribute and icon.
+**One site, one answer.** Not planned: this design had the shield's icon
+reflect the strongest lowering, with Glyph attributes and icons for the RFP
+exception and for "Stricter". The owner chose on 2026-12-11 to leave the
+shield icon as it is, so it shows only Firefox's own states, such as
+`inactive` when Firefox's switch is off (section 1.2).
 
 ### 3.3 Private windows
 
@@ -453,6 +453,9 @@ glyph-shield-icon-rfp-exempt = Fingerprinting protection is off for this site.
 glyph-shield-icon-stricter = Stricter fingerprinting protection is on for this site.
 ```
 
+The two `glyph-shield-icon-*` strings are not planned (section 3.2): the
+owner chose on 2026-12-11 to leave the shield icon as it is.
+
 ## 7. Accessibility
 
 - **Keyboard.** The trust panel opens with Enter or Space on the trust icon
@@ -469,11 +472,11 @@ glyph-shield-icon-stricter = Stricter fingerprinting protection is on for this s
   so a screen reader user hears which site the switch affects.
 - **Announcements.** Switching reloads the page, as Firefox's switch does
   (`browser-trustPanel.js:1339-1351`); the trust panel has no post-reload
-  toast, and the icon's state and tooltip change after the reload.
-- **Icon state is not colour only.** Each Glyph state has its own icon shape
-  and a tooltip string (`glyph-shield-icon-*`), as Firefox's states have
-  (`#tooltipText`, `browser-trustPanel.js:1667-1703`). PR 3 and PR 4 check
-  what a screen reader announces for the icon in each state.
+  toast.
+- **Icon state.** Not planned: Glyph states for the icon, each with its own
+  shape and tooltip. The owner chose on 2026-12-11 to leave the shield icon
+  as it is; it keeps Firefox's own states and tooltips (`#tooltipText`,
+  `browser-trustPanel.js:1667-1703`).
 - **The uBlock Origin row** is a `subviewbutton-nav` with an arrow; its
   accessible name names the site ("uBlock Origin on {host}") and its
   accessible description (`aria-describedby`, the line under it) says it
@@ -548,9 +551,9 @@ own. Patches go in `patches/ui/` with the next free numbers; PR 2's is
 |---|---|---|
 | 1. `feat: hide Report broken site` (decision 4 (a)) | `"DisableFeedbackCommands": true`; the description lists each Firefox reader of `feedbackCommands` found at the pinned version and what it hides; a `docs/DEFAULTS.md` row. Done: `docs/DEFAULTS.md`, [Report broken site](DEFAULTS.md#report-broken-site-hidden); checked in the built browser by `scripts/checks/10-settings.py` | `settings/policies.json`, `docs/DEFAULTS.md` |
 | 2. `feat: shield section and uBlock Origin row` | The `#glyph-shield-section` box after the switch section; the uBlock Origin row calling `triggerAction` through `gUnifiedExtensions.browserActionFor`; hidden when uBlock Origin is disabled or missing; the new FTL file; the private-window rule (decision 5) | Done: `patches/ui/090-shield-section.patch`: `browser/components/controlcenter/content/trustPanel.inc.xhtml`, `browser/base/content/browser-trustPanel.js`, `browser/base/content/browser.xhtml` (FTL link), new `browser/locales/en-US/browser/glyph/shield.ftl`; `tests/runtime/shield_check.py` |
-| 3. `feat: per-site stricter fingerprinting protection` (decision 1) | `GlyphShield.sys.mjs`: keeps `glyph.shield.stricterSites`, merges it into `privacy.fingerprintingProtection.granularOverrides` as two entries per site (first party, and `thirdPartyDomain` `*`) without touching the user's own entries; hides the switch for pages without a base domain and while it cannot apply (section 3.1); the Stricter switch, shown in Standard and normal windows only; icon state. Done, except the icon state: `patches/ui/100-shield-stricter.patch`, checked by `tests/runtime/shield_check.py` | New patch: new `browser/components/protections/GlyphShield.sys.mjs`, `browser/components/protections/moz.build`, `browser/components/BrowserComponents.manifest`, plus `trustPanel.inc.xhtml` and `browser-trustPanel.js`, `shield.ftl`, and the trust icon's styles (`browser/themes/shared/identity-block/identity-block.css`) |
-| 4. `feat: Strict mode in the shield` | The Strict line with its Settings link, the "Resist fingerprinting on this site" switch writing `glyph.strict.exemptedDomains`, the icon attribute. This is PR 5 of `docs/strict-switch.md`, built on this layout. Done, except the icon attribute: `patches/ui/110-shield-strict.patch`, checked by `tests/runtime/shield_check.py`. Under Strict, Firefox's switch also gets a line saying what it does (decision 3). The switch is hidden in private windows, on pages that are not http or https, on pages without a base domain, and while either exception pref is locked | `trustPanel.inc.xhtml`, `browser-trustPanel.js` and `shield.ftl`, in their own patch; also `GlyphStrict.sys.mjs` (`canSetExempted`, `isExempted`, `setExempted`) and the Strict card's `subcategory` in `browser/components/preferences/config/privacy.mjs`, the Settings link's target |
-| 5. `test: shield runtime checks` | Extends `tests/runtime/shield_check.py` (PR 2), which already checks the section, the uBlock Origin row's accessible name with the host, uBlock Origin disabled and the private-window rule: each switch writes the expected permission or pref and clears it again; nothing is written from a private window; the switches' accessible names include the host; stock Firefox 161.0.1 fails it (no Glyph section) | `tests/runtime/shield.md`, `tests/runtime/shield_check.py` |
+| 3. `feat: per-site stricter fingerprinting protection` (decision 1) | `GlyphShield.sys.mjs`: keeps `glyph.shield.stricterSites`, merges it into `privacy.fingerprintingProtection.granularOverrides` as two entries per site (first party, and `thirdPartyDomain` `*`) without touching the user's own entries; hides the switch for pages without a base domain and while it cannot apply (section 3.1); the Stricter switch, shown in Standard and normal windows only; icon state. Done: `patches/ui/100-shield-stricter.patch`, checked by `tests/runtime/shield_check.py`. The icon state is not planned: the owner chose on 2026-12-11 to leave the shield icon as it is (section 3.2) | New patch: new `browser/components/protections/GlyphShield.sys.mjs`, `browser/components/protections/moz.build`, `browser/components/BrowserComponents.manifest`, plus `trustPanel.inc.xhtml` and `browser-trustPanel.js`, `shield.ftl`, and the trust icon's styles (`browser/themes/shared/identity-block/identity-block.css`) |
+| 4. `feat: Strict mode in the shield` | The Strict line with its Settings link, the "Resist fingerprinting on this site" switch writing `glyph.strict.exemptedDomains`, the icon attribute. This is PR 5 of `docs/strict-switch.md`, built on this layout. Done: `patches/ui/110-shield-strict.patch`, checked by `tests/runtime/shield_check.py`. The icon attribute is not planned: the owner chose on 2026-12-11 to leave the shield icon as it is (section 3.2). Under Strict, Firefox's switch also gets a line saying what it does (decision 3). The switch is hidden in private windows, on pages that are not http or https, on pages without a base domain, and while either exception pref is locked | `trustPanel.inc.xhtml`, `browser-trustPanel.js` and `shield.ftl`, in their own patch; also `GlyphStrict.sys.mjs` (`canSetExempted`, `isExempted`, `setExempted`) and the Strict card's `subcategory` in `browser/components/preferences/config/privacy.mjs`, the Settings link's target |
+| 5. `test: shield runtime checks` | Extends `tests/runtime/shield_check.py` (PR 2), which already checks the section, the uBlock Origin row's accessible name with the host, uBlock Origin disabled and the private-window rule: each switch writes the expected permission or pref and clears it again; nothing is written from a private window; the switches' accessible names include the host; stock Firefox 162.0 fails it (no Glyph section). Done: the Stricter switch, Strict's "Resist fingerprinting on this site" and Firefox's tracker switch under Strict each write and clear their pref or permission; a private window leaves the judged prefs and the test hosts' permissions as it found them; every switch's accessible name includes the host; the check starts without Marionette's recommended prefs and fails if the profile sets a pref it judges; `.github/workflows/stock-firefox.yml` runs it on official Firefox 162.0 and requires the missing-section failure ([tests/runtime/shield.md](../tests/runtime/shield.md)). Any address-bar icon state or attribute is not planned: the owner chose on 2026-12-11 to leave the shield icon as it is (section 3.2) | `tests/runtime/shield.md`, `tests/runtime/shield_check.py`, `.github/workflows/stock-firefox.yml`, `scripts/bench/fetch-firefox.sh` (a Linux download) |
 
 `docs/DEFAULTS.md`'s "Needs a patch" row for the shield is updated in PR 3,
 and the map's M3 status when PR 4 lands.

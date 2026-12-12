@@ -8,7 +8,13 @@ starts headless with a fresh profile, driven over Marionette by
 tests/compat/run.py's Browser. It loads a page from a local HTTP server on
 127.0.0.1 and opens the panel the address bar's shield opens in Firefox 162,
 the trust panel (gTrustPanelHandler.showPopup), as a script in the browser
-window's chrome context, then reads back what
+window's chrome context.
+
+First, the harness: the profile starts with only the prefs start_prefs()
+lists, none of them a pref this check judges (JUDGED_PREFIXES), and the
+browser starts with none of those set (Firefox's own "standard" tracking
+protection category aside), without Marionette's recommended prefs, and with
+no site on Firefox's tracker allow list. Then it reads back what
 patches/ui/090-shield-section.patch adds:
 
 - the section #glyph-shield-section is in the panel and shown, after the
@@ -16,7 +22,8 @@ patches/ui/090-shield-section.patch adds:
 - the uBlock Origin row is shown while the bundled uBlock Origin runs; its
   accessible name, read through nsIAccessibilityService, includes the host
   the panel shows, and its accessible description says it opens uBlock
-  Origin;
+  Origin; Firefox's own tracker switch's accessible name includes the host
+  too;
 - Tab reaches the row and Return on it closes the panel and opens uBlock
   Origin's own popup (keys through nsITextInputProcessor);
 - in a normal window there is no private-window note, and an element of
@@ -33,7 +40,13 @@ patches/ui/090-shield-section.patch adds:
 - with uBlock Origin's private-browsing permission removed, the row is
   hidden in the private window and the note still shows; with uBlock Origin
   disabled, the private window's section shows only the note;
-- no glyph.* pref was written while the private window was used.
+- in the private window, Firefox's tracker switch, whose accessible name
+  includes the host, writes a session permission (trackingprotection-pb)
+  for the private principal and nothing for the normal-window one;
+- no glyph.* pref was written while the private window was used; once it
+  is closed, no judged pref has changed, the test hosts have exactly the
+  permissions they had before (the private one is gone), and no site is on
+  Firefox's tracker allow list.
 
 What patches/ui/100-shield-stricter.patch adds, on a page of
 http://glyph-stricter.test with a frame from http://glyph-frame.test, a
@@ -49,8 +62,10 @@ third party (network.dns.localDomains maps both to this machine):
   Firefox gives the page and the third-party frame every fingerprinting
   protection target (WindowContext.overriddenFingerprintingSettings with
   HttpUserAgent; the frame's comes from the thirdPartyDomain "*" entry);
-- the switch shows on when the panel opens again; Glyph's entries come back
-  when Firefox's pref is edited by hand to drop them;
+- the switch shows on when the panel opens again, its accessible name still
+  with the host; glyph.shield.stricterWritten records Glyph's two entries,
+  and no permission is written for the site; Glyph's entries come back when
+  Firefox's pref is edited by hand to drop them;
 - turning it off clears glyph.shield.stricterSites and
   glyph.shield.stricterWritten, leaves only the test's own entry in Firefox's
   pref, reloads the tab, and the page and the frame have the default
@@ -92,13 +107,17 @@ http://glyph-stricter.test, with GlyphStrict turned on and off by the script:
   privacy.resistFingerprinting.exemptedDomains holds Firefox's default entry
   and both; the panel closes, the tab reloads and the page no longer
   resists fingerprinting; Settings' Strict card lists both sites;
-- the switch shows off; a click turns it on: only the site's entries go, the
-  page resists fingerprinting again, and Settings lists only the other site;
-- with Firefox's tracker switch turned off under Strict, the site is on
-  Firefox's allow list, the page still resists fingerprinting, and the line
-  under that switch says trackers aren't blocked and resisting
-  fingerprinting stays on; turned on again, the line is the "Blocks
-  trackers" one;
+- the switch shows off, its accessible name still with the host, and no
+  permission is written for the site; a click turns it on: only the site's
+  entries go, the page resists fingerprinting again, and Settings lists only
+  the other site;
+- Firefox's tracker switch under Strict: its accessible name includes the
+  host, on and off; turned off, it writes the trackingprotection permission
+  for the site, kept (EXPIRE_NEVER), and no judged pref; the page still
+  resists fingerprinting, and the line under that switch says trackers
+  aren't blocked and resisting fingerprinting stays on; turned on again, the
+  permission is gone, no judged pref has changed, and the line is the
+  "Blocks trackers" one;
 - Tab reaches the Settings button and Return opens
   about:preferences#privacy-glyphStrict in a new tab (Settings then rewrites
   the hash to #privacy), whose Strict card carries that subcategory and is
@@ -110,13 +129,18 @@ http://glyph-stricter.test, with GlyphStrict turned on and off by the script:
   the switch;
 - in a private window the Strict line shows, the switch is hidden, and a
   click on it writes no glyph.* pref and leaves Firefox's exempted domains
-  as they were.
+  as they were;
+- Strict turned off again, with Glyph's list cleared: neither
+  glyph.strict.exemptedDomains nor Firefox's exempted domains has a user
+  value left.
 
 uBlock Origin missing takes the same path as disabled (no WebExtensionPolicy)
 and is not run separately: Glyph's policy does not allow uninstalling it.
 
-Stock Firefox 161.0.1, or a Glyph build without patch 090, fails the first
-check: the trust panel has no #glyph-shield-section. A build without patch
+Stock Firefox 162.0, or a Glyph build without patch 090, fails "the trust
+panel has #glyph-shield-section" (and stock Firefox, with no uBlock Origin
+bundled, "the bundled uBlock Origin is running"), while the harness checks
+pass; tests/runtime/shield.md shows the run. A build without patch
 100 fails "stricter: the switch is shown", and one without patch 110 fails
 "strict on: the Strict line is shown".
 
@@ -132,6 +156,7 @@ import base64
 import functools
 import http.server
 import importlib.util
+import json
 import sys
 import tempfile
 import threading
@@ -150,6 +175,57 @@ UBO_ID = "uBlock0@raymondhill.net"
 STRICTER_HOST = "glyph-stricter.test"
 FRAME_HOST = "glyph-frame.test"
 LONG_TLD_HOST = "glyph-stricter.example"
+
+# What the shield's switches write, and what decides whether they are shown or
+# take effect: prefs whose name starts with one of these. The harness sets
+# none of them (start_prefs), and the browser must start with none set
+# (HARNESS_CHECKS), or the harness, not the build, would decide the result.
+# Each switch's writes are judged against them, and a private window must
+# leave every one as it found it.
+JUDGED_PREFIXES = [
+    "glyph.shield.",
+    "glyph.strict.",
+    "privacy.fingerprintingProtection",
+    "privacy.baselineFingerprintingProtection",
+    "privacy.resistFingerprinting",
+    "privacy.trackingprotection",
+    "browser.contentblocking.category",
+    "network.cookie.cookieBehavior",
+]
+# Firefox's own tracker switch writes these permissions: the first in a normal
+# window, the second, for the session only, in a private one
+# (toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs:52-62).
+TRACKER_PERMISSIONS = ["trackingprotection", "trackingprotection-pb"]
+
+
+def start_prefs():
+    """The profile's prefs at start, and nothing else.
+
+    remote.prefs.recommended false: Marionette's recommended prefs would set
+    privacy.trackingprotection.enabled and .pbmode.enabled false on the
+    default branch (remote/shared/RecommendedPreferences.sys.mjs:382-383,
+    applied at :519-575), which makes Firefox's ContentBlockingPrefs re-derive
+    the tracking protection category (browser/components/protections/
+    ContentBlockingPrefs.sys.mjs:384-397) and turns off tracking protection in
+    private windows: what this check judges. It also stops them turning off
+    distribution add-ons (:300); uBlock Origin is installed from the package's
+    distribution/ folder, which Firefox does unless
+    extensions.installDistroAddons is false (toolkit/mozapps/extensions/
+    internal/XPIProvider.sys.mjs:3371).
+    network.dns.localDomains resolves the three test hosts to this machine
+    (netwerk/dns/nsDNSService2.cpp); it decides no switch.
+    dom.security.https_first false: the test pages are http:// only; it
+    decides no switch.
+    """
+    prefs = {
+        "remote.prefs.recommended": False,
+        "network.dns.localDomains": f"{STRICTER_HOST},{FRAME_HOST},{LONG_TLD_HOST}",
+        "dom.security.https_first": False,
+    }
+    leaked = sorted(n for n in prefs if n.startswith(tuple(JUDGED_PREFIXES)))
+    if leaked:
+        raise SystemExit(f"the harness would set prefs this check judges: {leaked}")
+    return prefs
 
 
 def _load_run():
@@ -241,6 +317,62 @@ const OVR = "privacy.fingerprintingProtection.granularOverrides";
 const SITES = "glyph.shield.stricterSites";
 const WRITTEN = "glyph.shield.stricterWritten";
 const userValue = n => P.prefHasUserValue(n) ? P.getStringPref(n) : null;
+// Every pref this check judges that has a user value, as name=value.
+const JUDGED = @@JUDGED@@;
+const TRACKER_PERMISSIONS = @@TRACKER@@;
+function judgedPrefs() {
+  const names = new Set();
+  for (const prefix of JUDGED) {
+    for (const n of P.getChildList(prefix)) {
+      if (P.prefHasUserValue(n)) {
+        names.add(n);
+      }
+    }
+  }
+  return [...names].sort().map(n => {
+    switch (P.getPrefType(n)) {
+      case P.PREF_BOOL: return `${n}=${P.getBoolPref(n)}`;
+      case P.PREF_INT: return `${n}=${P.getIntPref(n)}`;
+      default: return `${n}=${P.getStringPref(n)}`;
+    }
+  }).join(";");
+}
+// Firefox's tracker switch: the permission it writes for a page's principal
+// (ContentBlockingAllowList.sys.mjs:52-62, :71-86).
+const allowPrincipal = (w = window) =>
+  w.gBrowser.selectedBrowser.browsingContext.currentWindowGlobal?.contentBlockingAllowListPrincipal;
+function permissionOf(prin, type) {
+  const perm = prin ? Services.perms.getPermissionObject(prin, type, true) : null;
+  return perm ? { capability: perm.capability, expireType: perm.expireType } : null;
+}
+// Every permission of a test host's principal, private ones included.
+function sitePermissions(hosts) {
+  return Services.perms.all.filter(p => {
+    try {
+      return hosts.includes(p.principal.host);
+    } catch (e) {
+      return false;
+    }
+  }).map(p => `${p.principal.origin}|${p.type}|${p.capability}|${p.expireType}`).sort().join(";");
+}
+"""
+
+# Before anything else: the browser starts with none of the prefs this check
+# judges set, Marionette's recommended prefs were not applied, and no site is
+# on Firefox's allow list. Firefox writes the tracking protection category
+# "standard" for every profile whose prefs match it (browser/components/
+# protections/ContentBlockingPrefs.sys.mjs:384-397, from init at :519-521);
+# that value, and only that one, is allowed.
+HARNESS_CHECKS = HEAD + """
+const set = judgedPrefs();
+check("harness: the profile starts with no judged pref set, except Firefox's \\"standard\\" category",
+      set == "" || set == "browser.contentblocking.category=standard", set);
+check("harness: Marionette's recommended prefs were not applied",
+      P.getBoolPref("remote.prefs.recommended.applied", false) === false);
+const trackerPerms = Services.perms.getAllByTypes(TRACKER_PERMISSIONS);
+check("harness: no site is on Firefox's tracker allow list",
+      trackerPerms.length == 0, trackerPerms.map(p => p.principal.origin).join(","));
+return results;
 """
 
 NORMAL_CHECKS = HEAD + """
@@ -269,6 +401,15 @@ check("the row's accessible name includes the host",
       acc.name);
 check("the row's accessible description says it opens uBlock Origin",
       /Opens uBlock Origin/.test(acc.description || ""), acc.description);
+// Firefox's tracker switch: Firefox names it with the host
+// (browser-trustPanel.js:871-879, browser.ftl:1759-1764).
+let etpAcc = {};
+await until(async () => {
+  etpAcc = await accessible($(window, "trustpanel-toggle").buttonEl);
+  return host && (etpAcc.name || "").includes(host);
+});
+check("Firefox's tracker switch's accessible name includes the host",
+      host && (etpAcc.name || "").includes(host) && /On for/.test(etpAcc.name || ""), etpAcc.name);
 check("normal window: no private-window note",
       !shown($(window, "glyph-shield-private-note")));
 
@@ -468,6 +609,14 @@ check("stricter: on: Firefox gives the third-party frame every target",
       await until(frameEveryTarget), frameContext()?.documentURI?.spec ?? "no frame");
 popup = await openPanel(window);
 check("stricter: on: the switch shows on", toggleShown() && toggle().pressed);
+acc = await accessible(toggle().buttonEl);
+check("stricter: on: the switch's accessible name still includes the host",
+      host && (acc.name || "").includes(host), acc.name);
+check("stricter: on: glyph.shield.stricterWritten records Glyph's two entries",
+      (() => { try { return same(JSON.parse(userValue(WRITTEN)), GLYPH); } catch (e) { return false; } })(),
+      userValue(WRITTEN));
+check("stricter: on: no permission is written for the site",
+      sitePermissions([SITE]) == "", sitePermissions([SITE]));
 await closePanel(window);
 
 // Firefox's pref edited by hand: Glyph's entries come back.
@@ -594,6 +743,11 @@ PRIVATE_CHECKS = HEAD + """
 const glyphUserPrefs = () => Services.prefs.getChildList("glyph.")
   .filter(n => Services.prefs.prefHasUserValue(n)).sort().join(",");
 const prefsBefore = glyphUserPrefs();
+// Everything a shield switch could write: the judged prefs, and the test
+// hosts' permissions.
+const HOSTS = ["127.0.0.1", Services.io.newURI(arguments[2]).host];
+const judgedBefore = judgedPrefs();
+const permsBefore = sitePermissions(HOSTS);
 // Resolves at the new window's browser-delayed-startup-finished
 // (browser/modules/BrowserWindowTracker.sys.mjs, promiseOpenWindow). Each
 // wait is bounded and recorded, so a stall names its step.
@@ -689,9 +843,56 @@ check("private: a click on the Stricter switch writes neither pref",
       `${userValue(SITES)} / ${userValue(OVR)}`);
 await closePanel(win);
 
+// Firefox's tracker switch, the one switch a private window offers: it
+// writes a permission for the private principal only, for the session
+// (ContentBlockingAllowList.sys.mjs:52-62; PermissionManager.cpp:2025-2033
+// makes any private principal's permission a session one, and :2157-2161
+// writes only lasting ones to disk).
+const privatePrincipal = allowPrincipal(win);
+const normalPrincipal = privatePrincipal ? Services.scriptSecurityManager
+  .principalWithOA(privatePrincipal, { ...privatePrincipal.originAttributes, privateBrowsingId: 0 }) : null;
+popup = await openPanel(win);
+const etpButton = $(win, "trustpanel-toggle")?.buttonEl;
+const host = $(win, "trustpanel-popup-host")?.getAttribute("value");
+let etpAcc = {};
+await until(async () => {
+  etpAcc = etpButton ? await accessible(etpButton) : {};
+  return host && (etpAcc.name || "").includes(host);
+});
+check("private: Firefox's tracker switch's accessible name includes the host",
+      host && (etpAcc.name || "").includes(host), etpAcc.name);
+const pbBefore = win.gBrowser.selectedBrowser.browsingContext.currentWindowContext;
+etpButton?.click();
+check("private: Firefox's switch writes a session permission for the private principal",
+      await until(() => {
+        const p = permissionOf(privatePrincipal, "trackingprotection-pb");
+        return p?.capability == Services.perms.ALLOW_ACTION &&
+          p?.expireType == Ci.nsIPermissionManager.EXPIRE_SESSION;
+      }),
+      JSON.stringify(permissionOf(privatePrincipal, "trackingprotection-pb")));
+check("private: Firefox's switch writes nothing for the normal-window principal",
+      !!normalPrincipal && permissionOf(normalPrincipal, "trackingprotection") === null &&
+        permissionOf(normalPrincipal, "trackingprotection-pb") === null,
+      JSON.stringify(permissionOf(normalPrincipal, "trackingprotection")));
+await until(() => {
+  const wc = win.gBrowser.selectedBrowser.browsingContext.currentWindowContext;
+  return wc && wc != pbBefore;
+}, 30000);
+await closePanel(win);
+
 check("private: no glyph.* pref was written",
       glyphUserPrefs() == prefsBefore, `before [${prefsBefore}], after [${glyphUserPrefs()}]`);
 await BrowserTestUtils_close(win);
+// The last private window gone, Firefox drops every private permission
+// (PermissionManager.cpp:3213-3216; ContentBlockingAllowList.sys.mjs:21-38).
+check("private: once the window is closed, no judged pref has changed",
+      judgedPrefs() == judgedBefore, `before [${judgedBefore}], after [${judgedPrefs()}]`);
+check("private: once the window is closed, the test hosts have no new permission",
+      await until(() => sitePermissions(HOSTS) == permsBefore, 30000),
+      `before [${permsBefore}], after [${sitePermissions(HOSTS)}]`);
+check("private: once the window is closed, no site is on Firefox's tracker allow list",
+      Services.perms.getAllByTypes(TRACKER_PERMISSIONS).length == 0,
+      Services.perms.getAllByTypes(TRACKER_PERMISSIONS).map(p => p.principal.origin).join(","));
 return results;
 
 async function BrowserTestUtils_close(w) {
@@ -851,6 +1052,11 @@ try {
         listed == ["other.test", SITE].sort().join(","), listed);
   popup = await openPanel(window);
   check("rfp off: the switch shows off", rfpShown() && rfp().pressed === false);
+  acc = await accessible(rfp().buttonEl);
+  check("rfp off: the switch's accessible name still includes the host",
+        host && (acc.name || "").includes(host), acc.name);
+  check("rfp off: no permission is written for the site",
+        sitePermissions([SITE]) == "", sitePermissions([SITE]));
 
   // On again, with the mouse.
   before = windowContext();
@@ -869,12 +1075,35 @@ try {
   // are not blocked, and the page still resists fingerprinting.
   const { ContentBlockingAllowList } = ChromeUtils.importESModule(
     "moz-src:///toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs");
+  const etp = () => $(window, "trustpanel-toggle");
+  async function etpName() {
+    let a = {};
+    await until(async () => {
+      a = await accessible(etp().buttonEl);
+      return host && (a.name || "").includes(host);
+    });
+    return a.name || "";
+  }
   popup = await openPanel(window);
+  let etpAcc = await etpName();
+  check("etp under Strict: Firefox's switch's accessible name includes the host, on",
+        host && etpAcc.includes(host) && /On for/.test(etpAcc), etpAcc);
+  check("etp under Strict: no tracker permission for the site yet",
+        permissionOf(allowPrincipal(), "trackingprotection") === null,
+        JSON.stringify(permissionOf(allowPrincipal(), "trackingprotection")));
+  const prefsBeforeEtp = judgedPrefs();
   before = windowContext();
-  $(window, "trustpanel-toggle")?.buttonEl?.click();
+  etp()?.buttonEl?.click();
   check("etp off under Strict: the site is on Firefox's allow list",
         await until(() => ContentBlockingAllowList.includes(gBrowser.selectedBrowser)));
+  const written = permissionOf(allowPrincipal(), "trackingprotection");
+  check("etp off under Strict: Firefox's switch writes the trackingprotection permission, kept",
+        written?.capability == Services.perms.ALLOW_ACTION &&
+          written?.expireType == Ci.nsIPermissionManager.EXPIRE_NEVER,
+        JSON.stringify(written));
   check("etp off under Strict: the tab reloaded", await reloaded(before));
+  check("etp off under Strict: Firefox's switch writes no judged pref",
+        judgedPrefs() == prefsBeforeEtp, `before [${prefsBeforeEtp}], after [${judgedPrefs()}]`);
   check("etp off under Strict: Firefox still resists fingerprinting on the page",
         await until(() => resists() === true), resists());
   popup = await openPanel(window);
@@ -884,11 +1113,19 @@ try {
           /Trackers aren.t blocked on this site[.] Resisting fingerprinting stays on[.]/
             .test(etpLine()?.textContent || ""),
         etpLine()?.textContent);
+  etpAcc = await etpName();
+  check("etp off under Strict: Firefox's switch's accessible name includes the host, off",
+        host && etpAcc.includes(host) && /Off for/.test(etpAcc), etpAcc);
   before = windowContext();
-  $(window, "trustpanel-toggle")?.buttonEl?.click();
+  etp()?.buttonEl?.click();
   check("etp on again: the site is off Firefox's allow list",
         await until(() => !ContentBlockingAllowList.includes(gBrowser.selectedBrowser)));
+  check("etp on again: the trackingprotection permission is cleared",
+        await until(() => Services.perms.getAllByTypes(TRACKER_PERMISSIONS).length == 0),
+        Services.perms.getAllByTypes(TRACKER_PERMISSIONS).map(p => p.principal.origin).join(","));
   check("etp on again: the tab reloaded", await reloaded(before));
+  check("etp on again: no judged pref changed",
+        judgedPrefs() == prefsBeforeEtp, `before [${prefsBeforeEtp}], after [${judgedPrefs()}]`);
   popup = await openPanel(window);
   await until(() => etpLine()?.textContent.includes("Blocks trackers"));
   check("etp on again: the line says the switch blocks trackers",
@@ -1017,6 +1254,13 @@ try {
   P.clearUserPref(GEX);
 }
 check("strict: turned off again", !GlyphStrict.enabled);
+// disable() gives each pref Strict owns, Firefox's exempted domains among
+// them, the value it had before (GlyphStrict._restore, saved.owned, in
+// patches/ui/040-strict-mode-module.patch); with Glyph's list cleared too,
+// no exception is left in either pref.
+check("strict off again: no exception is left in Glyph's or Firefox's pref",
+      await until(() => userValue(GEX) === null && userValue(EX) === null),
+      `${userValue(GEX)} / ${userValue(EX)}`);
 check("strict off again: the page loaded", await load(window, SITE_URL), gBrowser.currentURI.spec);
 popup = await openPanel(window);
 check("strict off again: the Strict line and the switch are hidden",
@@ -1041,7 +1285,10 @@ return true;
 
 
 def _async(body):
-    # ExecuteScript waits for the promise an async body returns.
+    # ExecuteScript waits for the promise an async body returns. The judged
+    # prefs and the tracker permissions are filled in from this file's lists.
+    body = body.replace("@@JUDGED@@", json.dumps(JUDGED_PREFIXES))
+    body = body.replace("@@TRACKER@@", json.dumps(TRACKER_PERMISSIONS))
     return "return (async () => {" + body + "})();"
 
 
@@ -1078,17 +1325,9 @@ def main(argv=None):
 
         browser = run.Browser(args.browser, Path(work) / "browser")
         try:
-            # Marionette's recommended prefs turn off distribution add-ons
-            # (remote/shared/RecommendedPreferences.sys.mjs); a user's profile
-            # installs them, as scripts/check-package.py's run does.
-            # network.dns.localDomains resolves the three test hosts to this
-            # machine (netwerk/dns/nsDNSService2.cpp); HTTPS-First is off so
-            # their http:// pages load as they are.
-            browser.start(prefs={
-                "extensions.installDistroAddons": True,
-                "network.dns.localDomains": f"{STRICTER_HOST},{FRAME_HOST},{LONG_TLD_HOST}",
-                "dom.security.https_first": False,
-            })
+            # Only the prefs start_prefs lists, and why each cannot change
+            # the answer.
+            browser.start(prefs=start_prefs())
         except run.BrowserDied as e:
             print(f"The browser did not start: {e}", file=sys.stderr)
             print(browser.log_tail(), file=sys.stderr)
@@ -1100,13 +1339,14 @@ def main(argv=None):
             # steps of up to 30 seconds; Marionette's default script timeout
             # is 30 seconds in all.
             browser.send("WebDriver:SetTimeouts", {"script": 240000})
+            script_args = [UBO_ID, url, site_url, long_url]
+            results += browser.script("chrome", _async(HARNESS_CHECKS), script_args)
             deadline = time.time() + 120
             running = browser.script("chrome", UBO_RUNNING, [UBO_ID])
             while not running and time.time() < deadline:
                 time.sleep(1)
                 running = browser.script("chrome", UBO_RUNNING, [UBO_ID])
             results.append(["the bundled uBlock Origin is running", running, ""])
-            script_args = [UBO_ID, url, site_url, long_url]
             normal = browser.script("chrome", _async(NORMAL_CHECKS), script_args)
             results += normal
             if all(ok for _, ok, _ in normal):
