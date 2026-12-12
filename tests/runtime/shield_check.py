@@ -359,14 +359,23 @@ function sitePermissions(hosts) {
 
 # Before anything else: the browser starts with none of the prefs this check
 # judges set, Marionette's recommended prefs were not applied, and no site is
-# on Firefox's allow list. Firefox writes the tracking protection category
-# "standard" for every profile whose prefs match it (browser/components/
-# protections/ContentBlockingPrefs.sys.mjs:384-397, from init at :519-521);
-# that value, and only that one, is allowed.
+# on Firefox's allow list. Firefox itself writes two judged prefs in a new
+# profile, and only these values of them are allowed: the tracking protection
+# category "standard", for a profile whose prefs match it (browser/components/
+# protections/ContentBlockingPrefs.sys.mjs:384-397, from init at :519-521),
+# and, once its exception list service starts, the one-time migration marker,
+# after which it writes nothing more while the category is "standard"
+# (netwerk/url-classifier/UrlClassifierExceptionListService.sys.mjs:219,
+# :264-285).
 HARNESS_CHECKS = HEAD + """
+const FIREFOX_OWN = [
+  "browser.contentblocking.category=standard",
+  "privacy.trackingprotection.allow_list.hasMigratedCategoryPrefs=true",
+];
 const set = judgedPrefs();
-check("harness: the profile starts with no judged pref set, except Firefox's \\"standard\\" category",
-      set == "" || set == "browser.contentblocking.category=standard", set);
+const unexpected = set.split(";").filter(e => e && !FIREFOX_OWN.includes(e));
+check("harness: the profile starts with no judged pref set, except what Firefox writes in a new profile",
+      unexpected.length == 0, set);
 check("harness: Marionette's recommended prefs were not applied",
       P.getBoolPref("remote.prefs.recommended.applied", false) === false);
 const trackerPerms = Services.perms.getAllByTypes(TRACKER_PERMISSIONS);

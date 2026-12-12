@@ -57,11 +57,18 @@ Judged prefs are those whose name starts with one of `JUDGED_PREFIXES`:
 `trackingprotection-pb` permissions. `start_prefs()` refuses to start a
 profile that sets any of them, and the first checks (`harness:`) fail if the
 browser starts with one set, if Marionette's recommended prefs were applied,
-or if a site is on the tracker allow list. The one value allowed at start is
-`browser.contentblocking.category` = `standard`, which Firefox writes for
-every profile whose prefs match Standard
-(`browser/components/protections/ContentBlockingPrefs.sys.mjs:384-397`, from
-`init` at `:519-521`).
+or if a site is on the tracker allow list. Two values are allowed at start,
+because Firefox writes them itself in a new profile:
+`browser.contentblocking.category` = `standard`, for every profile whose prefs
+match Standard (`browser/components/protections/ContentBlockingPrefs.sys.mjs:384-397`,
+from `init` at `:519-521`), and
+`privacy.trackingprotection.allow_list.hasMigratedCategoryPrefs` = true, a
+one-time marker its exception list service writes when it starts, after
+which it changes nothing more while the category is `standard`
+(`netwerk/url-classifier/UrlClassifierExceptionListService.sys.mjs:219`,
+`:264-285`). The Linux build's first run of this check had the marker set
+(Build (Linux x64) run 48951219897); the stock run did not, as the service
+had not started yet.
 
 What the harness sets, and why each cannot change the answer:
 
