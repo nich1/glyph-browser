@@ -235,7 +235,10 @@ server the script runs on 127.0.0.1.
   appear; DNS over HTTPS does, as a TCP connection.
 - **Video** (`video`): a local page plays the clip muted (no browser plays
   sound by itself without a user's gesture), looped, in a 960 by 540
-  element. From the `playing` event, the tree's CPU time is measured as for
+  element, started by the page's own `play()` call once it listens for
+  `playing` (with the `autoplay` attribute instead, run 49165146702 once saw
+  Firefox not report playback within 90 seconds; a refused `play()` is now
+  reported with its reason). From the `playing` event, the tree's CPU time is measured as for
   `idle` over 60 seconds, with the same split by kind of process in
   `results.json`. The page then reports `getVideoPlaybackQuality()`'s
   dropped frames over the same 60 seconds, a row of its own: a browser that

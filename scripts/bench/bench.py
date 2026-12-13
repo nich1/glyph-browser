@@ -343,11 +343,14 @@ addEventListener("load", () => {
 # Plays the clip muted (no browser autoplays sound without a user gesture),
 # looped, at a fixed size. Reports to t when playback starts, and to k
 # VIDEO_SECONDS later with the frame counts of getVideoPlaybackQuality.
+# play() is called after the listeners are attached, not the autoplay
+# attribute, so "playing" cannot fire before the script runs, and a refused
+# play() is reported with its reason.
 VIDEO_PAGE = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>video</title>
 <style>video { width: 960px; height: 540px; display: block; }</style>
 </head><body>
-<video src="/media/clip.webm" muted autoplay loop playsinline></video>
+<video src="/media/clip.webm" muted loop playsinline></video>
 <script>
 const q = new URLSearchParams(location.search);
 const v = document.querySelector("video");
@@ -361,6 +364,7 @@ v.addEventListener("playing", () => {
                       paused: v.paused, visibility: document.visibilityState});
   }, %VIDEO% * 1000);
 }, {once: true});
+v.play().catch(e => post(q.get("t"), {error: "play() refused: " + e.name + ": " + e.message}));
 </script></body></html>
 """
 
