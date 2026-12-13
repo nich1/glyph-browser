@@ -32,7 +32,12 @@ input, **idle**, is the seconds `tabs` idles before its idle reading and
 120, because five minutes in each of the two, per browser and round, add
 half an hour to a three-round run with three browsers. The section
 "Seconds per run" of a run's summary gives what each measurement costs, to
-choose rounds and metrics that fit the job's `timeout-minutes`.
+choose rounds and metrics that fit the job's `timeout-minutes`. All six
+with three browsers took 38 to 50 minutes a round on GitHub runners: two
+rounds fit in 150 minutes, three did not (run 49143942929 was stopped
+during its last MotionMark). `results.json` is written after every round,
+marked `"partial"`, so a run stopped by the limit keeps the rounds it
+finished in the `bench-results` artifact; its summary is not written.
 
 ### Diagnostic switches
 

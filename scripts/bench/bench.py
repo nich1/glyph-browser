@@ -1915,6 +1915,14 @@ def runner_info():
     return info
 
 
+def save_partial(path, data, bench, done):
+    """Write the samples so far to PATH, marked "partial": DONE."""
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    partial = {**data, "partial": done, "on_demand_detail": bench.__dict__.get("detail", [])}
+    out.write_text(json.dumps(partial, indent=2) + "\n", encoding="utf-8")
+
+
 def run(args):
     if os.name != "nt":
         sys.exit("bench.py run: Windows only")
@@ -2016,6 +2024,9 @@ def run(args):
                 for name in order:
                     for _ in range(args.startup_runs if metric == "warm-startup" else 1):
                         attempt(metric, name, fn)
+        # After every round, so a run stopped by the job's time limit keeps the
+        # rounds it finished (the workflow uploads bench-results/ either way).
+        save_partial(args.out, data, bench, f"{r + 1} of {args.rounds} rounds")
 
     data["window"] = {n: {k: b.get(k) for k in ("inner", "outer", "screen", "dpr", "visibility")}
                       for n, b in bench.observed.items()}
@@ -2309,6 +2320,13 @@ def selftest():
             ("glyph.exe", r'"C:\g\glyph.exe" -contentproc {abc} 3 "rdd"', "glyph.exe rdd"),
             ("glyph.exe", r'"C:\g\glyph.exe" -wait-for-browser -profile C:\p http://x/', "glyph.exe main")):
         expect(process_kind(exe, cmd) == want, f"process_kind({cmd!r}) = {process_kind(exe, cmd)!r}")
+    with tempfile.TemporaryDirectory() as t:
+        bench = type("B", (), {})()
+        bench.detail = [{"kind": "video"}]
+        save_partial(Path(t) / "r" / "results.json", {"samples": {"jetstream": {"Glyph": [1.5]}}}, bench, "1 of 3 rounds")
+        got = json.loads((Path(t) / "r" / "results.json").read_text(encoding="utf-8"))
+        expect(got == {"samples": {"jetstream": {"Glyph": [1.5]}}, "partial": "1 of 3 rounds",
+                       "on_demand_detail": [{"kind": "video"}]}, f"partial results: {got}")
     expect(used_since({"a": (1, 10), "b": (5, 3), "c": (2, 4)}, {"a": 15, "b": 7}, 3) == 12,
            "used_since: an old process counts from its first sighting, a new one from zero")
     data = {"browsers": {"Glyph": {}, "Firefox": {}}, "runner": {}, "settings": {}, "errors": [],
