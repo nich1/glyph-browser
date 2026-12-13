@@ -1,0 +1,121 @@
+Glyph: unhook the AI code that still ran at startup with every AI feature off.
+
+docs/DECISIONS.md (AI features) records the owner's choice of 2026-12-13:
+the remaining AI startup code is removed. Smart Window is locked off
+(browser.smartwindow.enabled false, settings/glyph.cfg; the AIControls
+policy blocks it), and the link preview and chatbot prefs are locked false.
+Line numbers are Firefox 162.0's.
+
+What still ran, and what depended on it:
+
+1. AIWindow.init, in every window (browser/components/aiwindow/ui/
+   aiwindow.manifest:6). Per window it set up the window's state (browser/
+   components/aiwindow/ui/modules/AIWindow.sys.mjs:116-129), the Smart
+   Window buttons (AIWindowToolbarButtons.updateWindow, which only hides
+   the ask button, already hidden in the markup, browser/base/content/
+   navigator-toolbox.inc.xhtml:509-511) and the smart actions toolbar
+   (SmartActionsToolbar.init, browser/components/aiwindow/ui/modules/
+   SmartActionsToolbar.sys.mjs:407-415, which with Smart Window off never
+   listens or draws: isActive and contextKey, :227-248). Once it added a
+   Places listener for chat history, the AuthProvider logout listener,
+   SmartWindowTelemetry.init (Glean metrics), the Nimbus smartWindow
+   listener and AIWindowToolbarButtons.init (:153-167), and called
+   lazy.getAllModelsData() (:164) to fill the model cache for Settings. With
+   that cache empty, Settings' Smart Window model rows read FALLBACK_MODELS
+   through getCachedModelsData (browser/components/aiwindow/models/
+   Utils.sys.mjs:714-716; browser/components/preferences/config/
+   aiFeatures.mjs:335-337), and the AI Controls pane they sit in is removed
+   anyway (browser.preferences.aiControls locked false). With Smart Window
+   blocked AIWindowToolbarButtons.init creates no button (updateRegistrations,
+   AIWindowToolbarButtons.sys.mjs:137-152) and only adds region, locale and
+   pref observers (:81-87). Nothing outside Smart Window reads this state:
+   AIWindow.chatStore, which init defines (:158), is read only by Smart
+   Window's own chat code (browser/components/aiwindow/models/
+   Chat.sys.mjs, ui/components/ai-window/ai-window.mjs), and
+   _markActiveStart and _consumeActiveDuration accept a window init did
+   not see (:893-906). Its other lines go with it: AIWindow.unloadWindow
+   (:881-891) and AIWindow.uninit (:197-215), which undo what init did;
+   uninit returned at once when init had not run (:198).
+
+2. AIWindow.onFirstWindowReady (aiwindow.manifest:1). It returns at its
+   first test unless Smart Window is the default window
+   (AIWindow.sys.mjs:338-345, shouldOpenAsSmartWindow and isDefaultWindow,
+   :312-328), which needs browser.smartwindow.enabled.
+
+3. MonitorAgent.init and FxaSignedInWatcher.init, at idle startup
+   (aiwindow.manifest:2-3), and MonitorAgent.uninit at quit (:5).
+   MonitorAgent.init returns at once while Smart Window is blocked
+   (browser/components/aiwindow/models/agents/MonitorAgent.sys.mjs:416-420);
+   its uninit only disposes monitors it loaded (:456-465), and
+   onBlockedStateChanged copes with none (:471-495). FxaSignedInWatcher.init
+   read the Mozilla account state from the profile; its only reader,
+   isFxaSignedIn, and Smart Window's sign-in code call init themselves
+   (browser/components/aiwindow/models/auth/FxaSignedInWatcher.sys.mjs:51-54,
+   :61-72; AuthImplSelector.sys.mjs:87).
+
+4. LinkPreview.init, in every window (browser/components/
+   BrowserComponents.manifest:73). It defined the link preview card's
+   elements in the window, registered a Nimbus listener and set Glean
+   metrics, and added its event listeners only while
+   browser.ml.linkPreview.enabled is true (browser/components/genai/
+   LinkPreview.sys.mjs:507-542). The context menu's "Preview link" item
+   reads that pref through the module's own getters
+   (shouldShowContextMenu, :307-319), and the window's unload still calls
+   LinkPreview.teardown directly (browser/base/content/browser-init.js:
+   1113-1115), which removes listeners only while the pref is true
+   (:550-562).
+
+5. GenAI.init, at idle startup (BrowserComponents.manifest:206), which only
+   loaded GenAI.sys.mjs early: the module runs init itself when it is first
+   imported (browser/components/genai/GenAI.sys.mjs:2654), so the context
+   menus, the selection shortcut panel's actor (browser/components/genai/
+   GenAIParent.sys.mjs) and Settings, which import it when they need it,
+   still get an initialized module.
+
+What this patch changes: aiwindow.manifest is emptied and the two lines of
+BrowserComponents.manifest go.
+
+Not unhooked, because they are not startup hooks: AIWindow.sys.mjs, which
+browser.js and others import whatever the manifest says, with its pref
+getters (:1239-1261); AIWindowToolbarButtons.sys.mjs, which
+AIWindow.updateImmersiveView loads on every location change to hide the ask
+button (browser/base/content/browser.js:2353, AIWindow.sys.mjs:1019-1024);
+and GenAI and LinkPreview when a context menu, the selection panel or the
+sidebar launcher's chatbot button first needs them (browser/components/
+sidebar/sidebar-main.mjs:768-776 reads the chatbot's provider before it
+checks whether the tool is shown).
+
+Checked by tests/runtime/ai_off_check.py.
+---
+diff --git a/browser/components/aiwindow/ui/aiwindow.manifest b/browser/components/aiwindow/ui/aiwindow.manifest
+index 82d0be9..e69de29 100644
+--- a/browser/components/aiwindow/ui/aiwindow.manifest
++++ b/browser/components/aiwindow/ui/aiwindow.manifest
+@@ -1,7 +0,0 @@
+-category browser-first-window-ready moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs AIWindow.onFirstWindowReady
+-category browser-idle-startup moz-src:///browser/components/aiwindow/models/agents/MonitorAgent.sys.mjs MonitorAgent.init
+-category browser-idle-startup moz-src:///browser/components/aiwindow/models/auth/FxaSignedInWatcher.sys.mjs FxaSignedInWatcher.init
+-category browser-quit-application-granted moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs AIWindow.uninit
+-category browser-quit-application-granted moz-src:///browser/components/aiwindow/models/agents/MonitorAgent.sys.mjs MonitorAgent.uninit
+-category browser-window-delayed-startup moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs AIWindow.init
+-category browser-window-unload moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs AIWindow.unloadWindow
+diff --git a/browser/components/BrowserComponents.manifest b/browser/components/BrowserComponents.manifest
+index 4c2820d..a079e77 100644
+--- a/browser/components/BrowserComponents.manifest
++++ b/browser/components/BrowserComponents.manifest
+@@ -70,7 +70,6 @@ category browser-window-load moz-src:///browser/components/customkeys/CustomKeys
+ 
+ category browser-window-delayed-startup moz-src:///browser/components/contentanalysis/content/ContentAnalysis.sys.mjs ContentAnalysis.initialize
+ category browser-window-delayed-startup resource:///modules/HomePage.sys.mjs HomePage.delayedStartup
+-category browser-window-delayed-startup moz-src:///browser/components/genai/LinkPreview.sys.mjs LinkPreview.init
+ category browser-window-delayed-startup moz-src:///browser/components/reportbrokensite/ReportBrokenSite.sys.mjs ReportBrokenSite.init
+ category browser-window-delayed-startup moz-src:///browser/components/search/SearchUIUtils.sys.mjs SearchUIUtils.init
+ category browser-window-delayed-startup moz-src:///browser/components/sharing/SharePageAction.sys.mjs SharePageAction.init
+@@ -203,7 +202,6 @@ category browser-idle-startup resource://gre/modules/Blocklist.sys.mjs Blocklist
+ category browser-idle-startup moz-src:///security/manager/ssl/RemoteSecuritySettings.sys.mjs RemoteSecuritySettings.init
+ category browser-idle-startup moz-src:///browser/components/tabbrowser/TabUnloader.sys.mjs TabUnloader.init
+ category browser-idle-startup moz-src:///browser/components/tabbrowser/TabGroupsToolbarButton.sys.mjs TabGroupsToolbarButton.init
+-category browser-idle-startup moz-src:///browser/components/genai/GenAI.sys.mjs GenAI.init
+ category browser-idle-startup moz-src:///browser/components/urlbar/QuickSuggest.sys.mjs QuickSuggest.init
+ category browser-idle-startup moz-src:///browser/components/urlbar/QuickActionsLoaderMessaging.sys.mjs QuickActionsLoaderMessaging.init
+ category browser-idle-startup moz-src:///browser/components/urlbar/UrlbarSearchTermsPersistence.sys.mjs UrlbarSearchTermsPersistence.init
