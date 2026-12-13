@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Benchmark Glyph against official Firefox and Google Chrome on Windows.
+"""Benchmark Glyph against official Firefox, LibreWolf and Google Chrome on
+Windows.
 
     bench.py run --browser NAME=PATH [--browser ...] --speedometer DIR
                  [--rounds N] [--out results.json] [--summary summary.md]
@@ -759,6 +760,9 @@ PROCINFO_PREFS = [
     "browser.newtab.preload",
     "privacy.fingerprintingProtection",
     "privacy.resistFingerprinting",
+    "browser.contentblocking.category",
+    "privacy.trackingprotection.enabled",
+    "datareporting.healthreport.uploadEnabled",
     "network.trr.mode",
     "extensions.installDistroAddons",
 ]
@@ -881,7 +885,32 @@ def procinfo(profile, timeout=60):
 # ---------------------------------------------------------------- variants
 
 UBO_ID = "uBlock0@raymondhill.net"
-MODS = ("no-ubo", "ubo", "ubo-default-lists", "no-policies", "no-cfg")
+MODS = ("no-ubo", "ubo", "ubo-default-lists", "no-policies", "no-cfg", "matched")
+
+# The `matched` change: one set of settings for every Firefox-family browser
+# (docs/BENCHMARKS.md, "Matched settings", gives the reason for each). It
+# implies `ubo`. Policies are merged into the browser's own policies.json.
+# The Preferences policy sets its two on the default branch and locks them
+# (Policies.sys.mjs:2959-2964, :3021-3022): a locked pref reads its default
+# (Preferences.cpp:1291), so this wins over LibreWolf's
+# pref("browser.contentblocking.category", "strict"), a user value its .cfg
+# writes after user.js is read (Preferences.cpp:5069, :5080;
+# nsReadConfig.cpp:80-81), and over ContentBlockingPrefs clearing the user
+# value of privacy.fingerprintingProtection when it applies the "standard"
+# category (ContentBlockingPrefs.sys.mjs:297, :448-450).
+MATCHED_POLICIES = {
+    "DisableTelemetry": True,
+    "FirefoxHome": {"SponsoredTopSites": False, "SponsoredStories": False, "Stories": False},
+    "Preferences": {
+        "browser.contentblocking.category": {"Value": "standard", "Status": "locked"},
+        "privacy.fingerprintingProtection": {"Value": False, "Status": "locked"},
+    },
+}
+# Not allowed in the Preferences policy (Policies.sys.mjs, Preferences,
+# allowedPrefixes), and set with defaultPref() or not at all by each browser,
+# so a user.js line decides them.
+MATCHED_PREFS = ("pref:privacy.resistFingerprinting=false", "pref:browser.topsites.contile.enabled=false")
+SETTINGS = ("own", "matched", "both")
 
 
 def parse_spec(spec, bases):
@@ -896,6 +925,8 @@ def parse_spec(spec, bases):
                          uses its own default lists
       no-policies        without distribution/policies.json
       no-cfg             without glyph.cfg and the file that loads it
+      matched            the matched settings (MATCHED_POLICIES, MATCHED_PREFS)
+                         and `ubo`
       pref:NAME=VALUE    a user preference in the profile's user.js
 
     Returns (name, base, mods)."""
@@ -931,15 +962,31 @@ def pref_line(mod):
     return f'user_pref("{name}", {literal});\n'
 
 
+def expand_settings(specs, settings, kinds):
+    """The browsers for a settings pass: SPECS as given ("own"), a "NAME
+    matched" copy of each Firefox-family one with the `matched` change
+    ("matched"; Chrome is left out), or both. KINDS maps a base browser to
+    "gecko" or "chromium"."""
+    if settings not in SETTINGS:
+        raise ValueError(f"settings {settings!r}: want one of {', '.join(SETTINGS)}")
+    matched = [(f"{n} matched", b, [*m, "matched"]) for n, b, m in specs
+               if kinds[b] == "gecko" and "matched" not in m]
+    return {"own": specs, "matched": matched, "both": specs + matched}[settings]
+
+
 def prepare_variant(name, exe, mods, glyph_exe, work):
     """A copy of EXE's folder changed by MODS; returns (exe, user.js lines).
     GLYPH_EXE is where the `ubo` change takes uBlock Origin from."""
+    if "matched" in mods:
+        mods = [*mods, *MATCHED_PREFS]
+        if "ubo" not in mods:
+            mods.insert(mods.index("matched"), "ubo")
     folder_mods = [m for m in mods if not m.startswith("pref:")]
     prefs = "".join(pref_line(m) for m in mods if m.startswith("pref:"))
     if not folder_mods:
         return exe, prefs
     if browser_kind(exe) != "gecko":
-        raise ValueError(f"{name}: {', '.join(folder_mods)} apply to Glyph and Firefox only")
+        raise ValueError(f"{name}: {', '.join(folder_mods)} apply to Firefox-family browsers only")
     src = Path(exe).parent
     dest = Path(work) / ("install-" + re.sub(r"[^A-Za-z0-9]+", "-", name))
     shutil.copytree(src, dest)
@@ -972,6 +1019,9 @@ def prepare_variant(name, exe, mods, glyph_exe, work):
         elif m == "no-cfg":
             (dest / "defaults" / "pref" / "glyph-autoconfig.js").unlink(missing_ok=True)
             (dest / "glyph.cfg").unlink(missing_ok=True)
+        elif m == "matched":
+            for key, value in MATCHED_POLICIES.items():
+                p[key] = {**p.get(key, {}), **value} if isinstance(value, dict) else value
     if p:
         dist.mkdir(exist_ok=True)
         policies_file.write_text(json.dumps(policies, indent=2), encoding="utf-8")
@@ -982,15 +1032,17 @@ def prepare_variant(name, exe, mods, glyph_exe, work):
 
 # ---------------------------------------------------------------- launching
 
-# Written into each new Firefox-family profile, Glyph's and Firefox's alike.
-# Both only stop official Firefox from opening its data-reporting notice tab
+# Written into each new Firefox-family profile, Glyph's, Firefox's and
+# LibreWolf's alike. Both only stop official Firefox from opening its data-reporting notice tab
 # or terms-of-use dialog on a new profile (TelemetryReportingPolicy.sys.mjs,
 # _shouldNotifyDataReportingPolicy and _shouldShowTOU), which would load a
 # page from the internet in the middle of a measurement. Glyph shows neither:
 # its glyph.cfg locks datareporting.policy.dataSubmissionEnabled off, which the
 # notice checks (TelemetryReportingPolicy.sys.mjs:866), and it is not built as
 # MOZILLA_OFFICIAL, so termsofuse.bypassNotification defaults to true
-# (firefox.js:1989-1993).
+# (firefox.js:1989-1993). LibreWolf's librewolf.cfg locks both to true (lines
+# 658 and 666 of the 161.0.1-1 Windows build's copy), so they change nothing
+# there.
 USER_JS = (
     'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);\n'
     'user_pref("termsofuse.bypassNotification", true);\n'
@@ -1226,6 +1278,10 @@ def run(args):
         specs = [parse_spec(s, bases) for s in (args.measure or ";".join(bases)).split(";") if s.strip()]
     except ValueError as e:
         sys.exit(f"--measure: {e}")
+    try:
+        specs = expand_settings(specs, args.settings, {b: browser_kind(e) for b, e in bases.items()})
+    except ValueError as e:
+        sys.exit(f"--settings: {e}")
     if len({n for n, _, _ in specs}) != len(specs):
         sys.exit("--measure: each browser needs its own name")
 
@@ -1247,7 +1303,7 @@ def run(args):
                      "startup runs per round": args.startup_runs,
                      "Speedometer iterations": args.iterations, "window": f"{WINDOW[0]}x{WINDOW[1]}",
                      "memory settle (s)": args.settle, "warm profile (s)": args.warm,
-                     "procinfo": args.procinfo},
+                     "procinfo": args.procinfo, "settings pass": args.settings},
         "browsers": {},
         "samples": {m: {n: [] for n in browsers} for m in metrics},
         "errors": [],
@@ -1409,6 +1465,7 @@ def selftest():
 
     bases = {"Glyph": "g", "Firefox": "f"}
     expect(parse_spec("Glyph", bases) == ("Glyph", "Glyph", []), "plain spec")
+    expect(parse_spec("L=Firefox+matched", bases) == ("L", "Firefox", ["matched"]), "matched is a change")
     expect(parse_spec("Firefox uBO=Firefox+ubo+pref:a.b=1", bases) == ("Firefox uBO", "Firefox", ["ubo", "pref:a.b=1"]),
            "variant spec")
     for bad in ("Chrome", "X=Chrome", "X=Glyph+nope", "X=Glyph+pref:a", 'X=Glyph+pref:a="b', "$x=Glyph"):
@@ -1486,6 +1543,60 @@ def selftest():
         try:
             prepare_variant("C", str(tmp / "chrome.exe"), ["no-ubo"], None, work)
             failures.append("a folder change accepted for Chrome")
+        except ValueError:
+            pass
+        try:
+            prepare_variant("C m", str(tmp / "chrome.exe"), ["matched"], None, work)
+            failures.append("matched accepted for Chrome")
+        except ValueError:
+            pass
+
+        # matched: a LibreWolf-like folder with its own policies.
+        lw = tmp / "lw" / "LibreWolf"
+        (lw / "distribution").mkdir(parents=True)
+        (lw / "librewolf.exe").write_text("")
+        (lw / "distribution" / "policies.json").write_text(json.dumps({"policies": {
+            "DisableTelemetry": True, "HttpsOnlyMode": "enabled",
+            "FirefoxHome": {"TopSites": False, "Stories": True},
+            "Preferences": {"browser.x": {"Value": 1, "Status": "default"}},
+            "ExtensionSettings": {UBO_ID: {"install_url": "https://addons.mozilla.org/u.xpi",
+                                           "installation_mode": "normal_installed"}}}}))
+        exe, prefs = prepare_variant("L m", str(lw / "librewolf.exe"), ["matched"], str(g / "glyph.exe"), work)
+        d = Path(exe).parent
+        pol = json.loads((d / "distribution" / "policies.json").read_text())["policies"]
+        expect((d / "distribution" / "extensions" / f"{UBO_ID}.xpi").read_text() == "xpi",
+               "matched brings Glyph's uBlock Origin")
+        expect(pol["ExtensionSettings"][UBO_ID] == {"installation_mode": "normal_installed"}
+               and pol["3rdparty"]["Extensions"][UBO_ID] == {"toOverwrite": {"filterLists": ["a"]}},
+               f"matched: Glyph's uBlock Origin policies, no download from AMO: {pol}")
+        expect(pol["FirefoxHome"] == {"TopSites": False, "Stories": False, "SponsoredTopSites": False,
+                                      "SponsoredStories": False}, f"matched FirefoxHome, merged: {pol['FirefoxHome']}")
+        expect(pol["Preferences"] == {"browser.x": {"Value": 1, "Status": "default"},
+                                      **MATCHED_POLICIES["Preferences"]}, f"matched Preferences: {pol['Preferences']}")
+        expect(pol["Preferences"]["browser.contentblocking.category"] == {"Value": "standard", "Status": "locked"}
+               and pol["Preferences"]["privacy.fingerprintingProtection"] == {"Value": False, "Status": "locked"},
+               "matched locks the category and Fingerprinting Protection")
+        expect(pol["DisableTelemetry"] is True and pol["HttpsOnlyMode"] == "enabled", "matched keeps the others")
+        expect(prefs == 'user_pref("privacy.resistFingerprinting", false);\n'
+                        'user_pref("browser.topsites.contile.enabled", false);\n', f"matched prefs: {prefs!r}")
+        exe, _ = prepare_variant("F m", str(f / "firefox.exe"), ["matched"], str(g / "glyph.exe"), work)
+        pol = json.loads((Path(exe).parent / "distribution" / "policies.json").read_text())["policies"]
+        expect(pol["DisableTelemetry"] is True and pol["FirefoxHome"] == MATCHED_POLICIES["FirefoxHome"]
+               and UBO_ID in pol["ExtensionSettings"], f"matched on a folder without policies: {pol}")
+
+        kinds = {"Glyph": "gecko", "Firefox": "gecko", "Chrome": "chromium"}
+        specs = [("Glyph", "Glyph", []), ("Chrome", "Chrome", []), ("F p", "Firefox", ["pref:a=1"])]
+        expect(expand_settings(specs, "own", kinds) == specs, "own settings: as given")
+        got = expand_settings(specs, "matched", kinds)
+        expect(got == [("Glyph matched", "Glyph", ["matched"]), ("F p matched", "Firefox", ["pref:a=1", "matched"])],
+               f"matched settings, without Chrome: {got}")
+        got = expand_settings(specs, "both", kinds)
+        expect(got[:3] == specs and [n for n, _, _ in got[3:]] == ["Glyph matched", "F p matched"], f"both: {got}")
+        expect(expand_settings([("M", "Glyph", ["matched"])], "both", kinds) == [("M", "Glyph", ["matched"])],
+               "a browser already matched is not matched twice")
+        try:
+            expand_settings(specs, "mine", kinds)
+            failures.append("expand_settings accepted 'mine'")
         except ValueError:
             pass
 
@@ -1592,13 +1703,16 @@ def main():
     r.add_argument("--measure", default="",
                    help="the browsers to measure, separated by ';': names given with --browser, or "
                         "NAME=BASE+CHANGE+... (see parse_spec). Default: every --browser")
+    r.add_argument("--settings", default="own", choices=SETTINGS,
+                   help="own: each browser as --measure gives it; matched: a copy of each Firefox-family "
+                        "browser with the `matched` change instead; both: the two")
     r.add_argument("--metrics", default=",".join(METRICS), help="comma-separated: " + ", ".join(METRICS))
     r.add_argument("--settle", type=int, default=MEMORY_SETTLE, choices=range(0, 601), metavar="0-600",
                    help="seconds the browser idles after the memory page loads, before the readings")
     r.add_argument("--warm", type=int, default=0, choices=range(0, 601), metavar="0-600",
                    help="memory on a profile used once before: started, left SECONDS, closed. 0: a new profile")
     r.add_argument("--procinfo", action="store_true",
-                   help="Glyph and Firefox: start with Marionette and record each process's type and "
+                   help="Firefox-family browsers: start with Marionette and record each process's type and "
                         "about:memory totals (adds Marionette to the measured browser)")
     r.add_argument("--out", default="bench-results/results.json")
     r.add_argument("--summary", help="append the Markdown summary to this file ($GITHUB_STEP_SUMMARY)")

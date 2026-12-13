@@ -7,7 +7,7 @@
 
 Glyph's update-signing keys live only in a GitHub Actions secret and the
 owner's Vaultwarden (docs/keys.md). The repository holds public material
-only: Mozilla's public key (keys/*.asc) and Glyph's update certificates
+only: public OpenPGP keys (keys/*.asc: Mozilla's, LibreWolf's) and Glyph's update certificates
 (keys/update/*.der). A file fails when it looks like any of:
 
 - a PEM or OpenSSH private key ("-----BEGIN ... PRIVATE KEY-----"), a PGP

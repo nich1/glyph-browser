@@ -13,7 +13,8 @@
 # The Windows installer is a 7-Zip self-extractor; its core/ folder is the
 # browser that the installer would copy to Program Files. Nothing is
 # installed. The Linux archive's firefox/ folder is the browser.
-# Prints the path of the browser executable on its last line.
+# Prints the path of the browser executable on its last line, and writes
+# <dest>/download.json: the downloaded file's name, size and address.
 # Needs curl, gpg and sha512sum, and 7z for Windows or tar and xz for Linux
 # (all on GitHub's runners).
 set -euo pipefail
@@ -67,6 +68,9 @@ if [[ "$(grep -c . <<<"$sums")" != 1 || ! "$sums" =~ ^[0-9a-f]{128}$ ]]; then
   exit 1
 fi
 echo "$sums  $pkg" | sha512sum --check --strict -
+# For the size report (scripts/bench/size.py): the file as Mozilla names it.
+printf '{"file": "%s", "bytes": %s, "url": "%s"}\n' "${name##*/}" "$(wc -c < "$pkg" | tr -d ' ')" \
+  "$base/${name// /%20}" > download.json
 
 rm -rf extract firefox
 if [[ "$platform" == linux-x86_64 ]]; then

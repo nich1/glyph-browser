@@ -520,6 +520,19 @@ check_bench() {
   run_selftest scripts/bench/bench.py
 }
 
+# scripts/bench/size.py, the benchmark's size report, still sums folders,
+# reads omni.ja by directory, finds the differences from Firefox and merges
+# into results.json.
+check_bench_size() {
+  run_selftest scripts/bench/size.py
+}
+
+# scripts/bench/fetch-librewolf.sh, which downloads LibreWolf for the
+# benchmark, still refuses a file that does not match the pinned SHA-256,
+# the release's published .sha256sum, or a signature by the pinned key. Its
+# selftest uses throwaway keys.
+check_fetch_librewolf() { run_bash_selftest scripts/bench/fetch-librewolf.sh; }
+
 # tests/runtime/canvas_noise_check.py, run against each build, still decodes
 # the PNGs it reads back and fails on each kind of wrong readback: no noise,
 # unstable or shared noise, noise over the bound, an exit that leaves noise,
@@ -703,7 +716,7 @@ check_unnumbered() {
   fi
 }
 
-# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_canvas_noise, check_net_guard, check_pgo_profile, check_omnija, check_patch_issues and check_feed do.
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_bench_size, check_canvas_noise, check_net_guard, check_pgo_profile, check_omnija, check_patch_issues and check_feed do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -941,6 +954,8 @@ check_winicon
 check_check_package
 check_fetch_extensions
 check_bench
+check_bench_size
+check_fetch_librewolf
 check_canvas_noise
 check_runtime_load
 check_net_guard
