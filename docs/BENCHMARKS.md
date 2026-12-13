@@ -21,17 +21,24 @@ numbers.
   rounds and the diagnostic switches below.
 
 The automatic runs measure cold startup, memory and Speedometer. The
-measurements under "On demand" below run only when a manual run's
+measurements under "On demand" below (`jetstream`, `motionmark`,
+`warm-startup`, `tabs`, `idle`, `video`) run only when a manual run's
 **metrics** input names them, so the run after each build stays as long as
-it was. A manual run may take up to 330 minutes, the automatic ones 150.
+it was. They use the switches below too: **warm** applies to `idle`, and
+sets the first launch's seconds for `warm-startup`; **settle** is the wait
+before each `tabs` reading and before `idle` starts measuring. One more
+input, **idle**, is the seconds `tabs` idles before its idle reading and
+`idle` measures: `bench.py` defaults to 300 (five minutes), the workflow to
+120, because five minutes in each of the two, per browser and round, add
+half an hour to a three-round run with three browsers. The section
+"Seconds per run" of a run's summary gives what each measurement costs, to
+choose rounds and metrics that fit the job's `timeout-minutes`.
 
 ### Diagnostic switches
 
 Run by hand, the workflow also takes (all passed to `bench.py run`):
 
-- **metrics**: which of `startup`, `memory`, `speedometer` to run, and of
-  the on-demand `jetstream`, `motionmark`, `warm-startup`, `tabs`, `idle`,
-  `video`;
+- **metrics**: which of `startup`, `memory`, `speedometer` to run;
 - **measure**: the browsers, separated by `;`. Besides `Glyph`, `Firefox`
   and `Chrome`, a browser can be a copy of Glyph or Firefox with changes,
   written `NAME=BASE+CHANGE+...`: `no-ubo` (no bundled uBlock Origin and no
@@ -43,12 +50,7 @@ Run by hand, the workflow also takes (all passed to `bench.py run`):
 - **settle**: seconds of idle before the memory readings (15 by default);
 - **warm**: memory on a profile that has run once: the browser starts on
   it, idles that many seconds, and is closed by its window's close button
-  before the measured launch. It applies to `idle` too, and sets the first
-  launch's seconds for `warm-startup`;
-- **idle**: seconds for `tabs` to idle before its idle reading and for
-  `idle` to measure. `bench.py` defaults to 300 (five minutes); the workflow
-  to 120, because five minutes in each of the two, per browser and round,
-  is half an hour of a three-round run with three browsers;
+  before the measured launch;
 - **procinfo**: Glyph and Firefox start with Marionette (without its
   automation preferences: `remote.prefs.recommended` false), and after the
   readings the benchmark records each process's type from
@@ -294,9 +296,9 @@ its settings). Chrome is there as an outside reference.
   speed and CPU model vary between runs; the CPU is in the summary. Compare
   runs on the same CPU model when it matters.
 - The runners have no GPU. Browsers fall back to software rendering, so
-  MotionMark there measures each browser's software rendering, not what it
-  does on a desktop's GPU, and the video is decoded in software.
-  Speedometer's score is lower than on a desktop for all three browsers.
+  MotionMark, run on demand, measures software drawing (that is, it measures
+  the fallback, not the browser). Speedometer's score is lower than on a
+  desktop for all three browsers.
 - "Cold" startup is cold for the profile, not for the disk: Windows keeps
   the executables in its file cache after the warm-up start, and the runner
   cannot empty that cache.

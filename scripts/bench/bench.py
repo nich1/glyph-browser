@@ -80,6 +80,10 @@ METRICS = {
     "startup": ("Cold startup to page load", "ms", False),
     "memory": ("Private working set, whole process tree", "MB", False),
     "speedometer": ("Speedometer 3.1 score", "score", True),
+}
+
+# Rows of the on-demand measurements, which only an explicit --metrics runs.
+ON_DEMAND_ROWS = {
     "jetstream": ("JetStream 2.2 score", "score", True),
     "motionmark": ("MotionMark 1.3.3 score", "score", True),
     "warm-startup": ("Warm startup to page load", "ms", False),
@@ -95,6 +99,7 @@ METRICS = {
     "video-cpu": ("1080p VP9 video: CPU time over 60 s", "ms", False),
     "video-dropped": ("1080p VP9 video: dropped frames over 60 s", "count", False),
 }
+ROWS = {**METRICS, **ON_DEMAND_ROWS}
 
 # A metric chosen with --metrics records the rows listed here, or else the
 # one row of its own name.
@@ -103,8 +108,7 @@ GROUPS = {
     "idle": ["idle-cpu", "idle-switches", "idle-tcp", "idle-udp"],
     "video": ["video-cpu", "video-dropped"],
 }
-SELECTABLE = [m for m in METRICS if not any(m in rows for rows in GROUPS.values())] + list(GROUPS)
-DEFAULT_METRICS = "startup,memory,speedometer"
+SELECTABLE = [m for m in ROWS if not any(m in rows for rows in GROUPS.values())] + list(GROUPS)
 
 # Windows' MIME registry can map .js to text/plain, which browsers refuse
 # for module scripts, so the types that matter are fixed here.
@@ -583,7 +587,7 @@ def markdown_summary(data):
     names = list(data["browsers"])
     out.append("| Metric | Browser | Median | Min | Max | Spread | Runs |")
     out.append("|---|---|---:|---:|---:|---:|---:|")
-    for metric, (label, unit, _) in METRICS.items():
+    for metric, (label, unit, _) in ROWS.items():
         if metric not in data["summary"]:
             continue
         for name in names:
@@ -598,7 +602,7 @@ def markdown_summary(data):
                "else. Spread is (max - min) / median. See docs/BENCHMARKS.md.")
     if "Glyph" in names and "Firefox" in names:
         out.append("")
-        for metric, (label, unit, _) in METRICS.items():
+        for metric, (label, unit, _) in ROWS.items():
             g = data["summary"].get(metric, {}).get("Glyph", {}).get("median")
             f = data["summary"].get(metric, {}).get("Firefox", {}).get("median")
             if g and f:
@@ -2244,9 +2248,9 @@ def selftest():
             server.server_close()
 
     # ------------------------------------------------ on-demand measurements
-    expect(DEFAULT_METRICS == "startup,memory,speedometer", "the default metric set is unchanged")
+    expect(",".join(METRICS) == "startup,memory,speedometer", "the default metric set (--metrics) is unchanged")
     expect("tabs" in SELECTABLE and "tabs-1" not in SELECTABLE and "jetstream" in SELECTABLE
-           and all(r in METRICS for rows in GROUPS.values() for r in rows), f"selectable: {SELECTABLE}")
+           and all(r in ON_DEMAND_ROWS for rows in GROUPS.values() for r in rows), f"selectable: {SELECTABLE}")
     expect(used_since({"a": (1, 10), "b": (5, 3), "c": (2, 4)}, {"a": 15, "b": 7}, 3) == 12,
            "used_since: an old process counts from its first sighting, a new one from zero")
     data = {"browsers": {"Glyph": {}, "Firefox": {}}, "runner": {}, "settings": {}, "errors": [],
@@ -2432,7 +2436,7 @@ def main():
     r.add_argument("--measure", default="",
                    help="the browsers to measure, separated by ';': names given with --browser, or "
                         "NAME=BASE+CHANGE+... (see parse_spec). Default: every --browser")
-    r.add_argument("--metrics", default=DEFAULT_METRICS, help="comma-separated: " + ", ".join(SELECTABLE))
+    r.add_argument("--metrics", default=",".join(METRICS), help="comma-separated: " + ", ".join(METRICS))
     r.add_argument("--settle", type=int, default=MEMORY_SETTLE, choices=range(0, 601), metavar="0-600",
                    help="seconds the browser idles after the memory page loads, before the readings")
     r.add_argument("--warm", type=int, default=0, choices=range(0, 601), metavar="0-600",
@@ -2440,9 +2444,11 @@ def main():
     r.add_argument("--procinfo", action="store_true",
                    help="Glyph and Firefox: start with Marionette and record each process's type and "
                         "about:memory totals (adds Marionette to the measured browser)")
+    # On demand, --metrics also takes the measurements below (ON_DEMAND_ROWS, GROUPS).
     r.add_argument("--idle", type=int, default=IDLE_SECONDS, choices=range(10, 1801), metavar="10-1800",
                    help="tabs: seconds idle before the idle reading; idle: seconds measured")
-    r.add_argument("--jetstream", help="JetStream checkout (scripts/bench/fetch-benchmark.sh jetstream)")
+    r.add_argument("--jetstream", help="JetStream checkout (scripts/bench/fetch-benchmark.sh jetstream); "
+                   "--metrics also takes " + ", ".join(m for m in SELECTABLE if m not in METRICS))
     r.add_argument("--motionmark", help="MotionMark checkout (scripts/bench/fetch-benchmark.sh motionmark)")
     r.add_argument("--video", help="folder with clip.webm (scripts/bench/fetch-benchmark.sh video)")
     r.add_argument("--out", default="bench-results/results.json")
