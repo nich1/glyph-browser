@@ -77,19 +77,23 @@ def omni(path):
     {first two path parts: stored}} for one omni.ja, or None if absent."""
     if not path.is_file():
         return None
+    # A build with profile-guided optimisation packages omni.ja in a layout
+    # Python's zipfile cannot read; scripts/ci/omnija.py reads both.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+    import omnija
+
     dirs, groups = {}, {}
-    with zipfile.ZipFile(path) as z:
-        for info in z.infolist():
-            if info.is_dir():
-                continue
-            parts = info.filename.split("/")
-            top = parts[0] if len(parts) > 1 else "(files at the top)"
-            d = dirs.setdefault(top, {"files": 0, "stored": 0, "unpacked": 0})
-            d["files"] += 1
-            d["stored"] += info.compress_size
-            d["unpacked"] += info.file_size
-            group = "/".join(parts[:2]) if len(parts) > 2 else (parts[0] + "/" if len(parts) > 1 else info.filename)
-            groups[group] = groups.get(group, 0) + info.compress_size
+    for name, (stored, unpacked) in omnija.sizes(path.read_bytes()).items():
+        if name.endswith("/"):
+            continue
+        parts = name.split("/")
+        top = parts[0] if len(parts) > 1 else "(files at the top)"
+        d = dirs.setdefault(top, {"files": 0, "stored": 0, "unpacked": 0})
+        d["files"] += 1
+        d["stored"] += stored
+        d["unpacked"] += unpacked
+        group = "/".join(parts[:2]) if len(parts) > 2 else (parts[0] + "/" if len(parts) > 1 else name)
+        groups[group] = groups.get(group, 0) + stored
     return {"bytes": path.stat().st_size, "dirs": dirs, "groups": groups}
 
 
@@ -266,6 +270,10 @@ def selftest():
         (gl / "glyph.cfg").write_bytes(b"g" * 5)
         omni_file(gl / "omni.ja", {"chrome/global/a.js": "a" * 50, "modules/c.mjs": "c" * 20,
                                    "top.manifest": "m"}, stored=True)
+        # Glyph's in the layout of a build with profile-guided optimisation.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+        import omnija
+        (gl / "omni.ja").write_bytes(omnija._optimized((gl / "omni.ja").read_bytes()))
         dl = tmp / "download.json"
         dl.write_text(json.dumps({"file": "Firefox Setup 1.0.exe", "bytes": 1234, "url": "u"}))
         pkg = tmp / "glyph-1.0.en-US.win64.zip"
@@ -283,6 +291,8 @@ def selftest():
         bo = f["omni"]["browser/omni.ja"]["dirs"]["chrome"]
         expect(bo["unpacked"] == 40 and bo["stored"] < 40, f"stored is the compressed size: {bo}")
         expect(g["omni"]["browser/omni.ja"] is None, "an absent omni.ja")
+        expect(g["omni"]["omni.ja"]["dirs"].get("modules") == {"files": 1, "stored": 20, "unpacked": 20},
+               f"an optimized omni.ja: {g['omni']['omni.ja']}")
         expect(f["folder_bytes"] == 10 + 100 + 7 + (ff / "omni.ja").stat().st_size + (ff / "browser" / "omni.ja").stat().st_size,
                f"folder bytes: {f['folder_bytes']}")
         expect(f["folder_files"] == 5, f"folder files: {f['folder_files']}")

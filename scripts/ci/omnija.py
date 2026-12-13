@@ -15,7 +15,7 @@ zipfile expects the central directory just before its end record and fails
 on it with "Bad magic number for central directory". This reader follows
 the end record's offsets, which are absolute in both layouts, so it reads a
 plain zip and an optimized jar alike. Stored and deflated entries only, as
-the packager writes. Other scripts import read() and names().
+the packager writes. Other scripts import read(), names() and sizes().
 """
 
 import struct
@@ -56,6 +56,14 @@ def names(data):
     """The names in the jar, in central directory order."""
     try:
         return list(_entries(data))
+    except (struct.error, UnicodeDecodeError) as e:
+        raise JarError(f"not a readable jar: {e}") from e
+
+
+def sizes(data):
+    """{name: (stored bytes, unpacked bytes)} for every entry in the jar."""
+    try:
+        return {name: (e[1], e[2]) for name, e in _entries(data).items()}
     except (struct.error, UnicodeDecodeError) as e:
         raise JarError(f"not a readable jar: {e}") from e
 
@@ -149,6 +157,10 @@ def selftest():
         check(f"{label}: reads a stored file",
               safe_read(data, "modules/UpdateService.sys.mjs") == b'const GLYPH_UPDATE_VERSION = "162.0.0.1";')
         check(f"{label}: a missing file is None", read(data, "nope.js") is None)
+        check(f"{label}: sizes, stored and unpacked",
+              sizes(data) == {"defaults/pref/glyph-autoconfig.js": (zipfile.ZipFile(io.BytesIO(plain)).getinfo(
+                  "defaults/pref/glyph-autoconfig.js").compress_size, len(pref)),
+                  "modules/UpdateService.sys.mjs": (41, 41)})
         check(f"{label}: names in order",
               names(data) == ["defaults/pref/glyph-autoconfig.js", "modules/UpdateService.sys.mjs"])
     try:

@@ -261,7 +261,9 @@ What the matched pass cannot match:
 - **xul.dll**, the engine library, for the Firefox-family browsers;
 - **omni.ja** (the platform's files) and **browser/omni.ja** (the
   browser's), each with its size and, per top-level directory inside it, the
-  file count and the bytes as stored in the archive and unpacked.
+  file count and the bytes as stored in the archive and unpacked. A build
+  with profile-guided optimisation writes omni.ja in a layout Python's
+  `zipfile` cannot read; `scripts/ci/omnija.py` reads both.
 
 For Glyph and LibreWolf it then lists the largest differences from Firefox:
 top-level entries of the install folder, and directories two levels deep in
@@ -354,7 +356,10 @@ Mozilla's in other ways, among them thin LTO for C++ only and no
   coarsens the clock to 16.667 ms (`nsRFPService.cpp:538`, `:553-561`).
   Speedometer measures each step with that clock, so LibreWolf's own-defaults
   Speedometer score is measured with a coarser ruler than the others'; use
-  the matched pass to compare Speedometer. Resist Fingerprinting also sizes
+  the matched pass to compare Speedometer. On a fast machine that clock can
+  measure a whole suite as 0 ms, and Speedometer then stops with "Got
+  invalid 0-time total for suite" (seen on a desktop Ryzen 9 9900X, not on
+  the runners). Resist Fingerprinting also sizes
   new windows itself (LibreWolf sets `privacy.window.maxInnerWidth` and
   `maxInnerHeight`), so its window may differ from the requested 1024 by
   768: the summary gives the size each page saw.
