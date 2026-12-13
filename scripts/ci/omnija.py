@@ -54,11 +54,21 @@ def _entries(data):
 
 def names(data):
     """The names in the jar, in central directory order."""
-    return list(_entries(data))
+    try:
+        return list(_entries(data))
+    except (struct.error, UnicodeDecodeError) as e:
+        raise JarError(f"not a readable jar: {e}") from e
 
 
 def read(data, name):
     """The bytes of NAME in the jar DATA, or None when it has no such file."""
+    try:
+        return _read(data, name)
+    except (struct.error, zlib.error, UnicodeDecodeError) as e:
+        raise JarError(f"{name}: not readable: {e}") from e
+
+
+def _read(data, name):
     entry = _entries(data).get(name)
     if entry is None:
         return None
@@ -118,15 +128,26 @@ def selftest():
     buf = io.BytesIO()
     pref = b'pref("general.config.filename", "glyph.cfg");\n' * 40
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("defaults/pref/glyph-autoconfig.js", pref, zipfile.ZIP_DEFLATED)
+        # An extra field (ID 0xcafe, 4 bytes) in the local header, so a
+        # reader that skips only the name lands on the wrong bytes.
+        info = zipfile.ZipInfo("defaults/pref/glyph-autoconfig.js")
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.extra = struct.pack("<HH", 0xCAFE, 4) + b"glyp"
+        z.writestr(info, pref)
         z.writestr("modules/UpdateService.sys.mjs", b'const GLYPH_UPDATE_VERSION = "162.0.0.1";', zipfile.ZIP_STORED)
     plain = buf.getvalue()
     opt = _optimized(plain)
 
+    def safe_read(data, name):
+        try:
+            return read(data, name)
+        except JarError as e:
+            return e
+
     for label, data in (("plain zip", plain), ("optimized jar", opt)):
-        check(f"{label}: reads a deflated file", read(data, "defaults/pref/glyph-autoconfig.js") == pref)
+        check(f"{label}: reads a deflated file", safe_read(data, "defaults/pref/glyph-autoconfig.js") == pref)
         check(f"{label}: reads a stored file",
-              read(data, "modules/UpdateService.sys.mjs") == b'const GLYPH_UPDATE_VERSION = "162.0.0.1";')
+              safe_read(data, "modules/UpdateService.sys.mjs") == b'const GLYPH_UPDATE_VERSION = "162.0.0.1";')
         check(f"{label}: a missing file is None", read(data, "nope.js") is None)
         check(f"{label}: names in order",
               names(data) == ["defaults/pref/glyph-autoconfig.js", "modules/UpdateService.sys.mjs"])
@@ -148,6 +169,8 @@ def selftest():
     check("find: part of a file name matches nothing", rc == 1)
     check("the optimized sample starts with its central directory at offset 4",
           opt[4:8] == CDIR_SIG and EOCD.unpack_from(opt, opt.rfind(EOCD_SIG))[6] == 4)
+    local = plain.find(b"PK\x03\x04")
+    check("the sample's first local header has an extra field", struct.unpack_from("<H", plain, local + 28)[0] == 8)
     for label, bad in (("not a jar", b"hello"), ("truncated", opt[: len(opt) // 2])):
         try:
             read(bad, "modules/UpdateService.sys.mjs")
@@ -155,6 +178,22 @@ def selftest():
         except JarError:
             raised = True
         check(f"{label}: raises JarError", raised)
+    # Cut anywhere, the jar gives the file whole or raises JarError: never
+    # struct.error, zlib.error or wrong bytes.
+    wrong = []
+    for jar in (plain, opt):
+        for cut in range(len(jar)):
+            for want in ("defaults/pref/glyph-autoconfig.js", "modules/UpdateService.sys.mjs"):
+                try:
+                    got = read(jar[:cut], want)
+                except JarError:
+                    continue
+                except Exception as e:  # noqa: BLE001, reported below
+                    wrong.append(f"cut {cut}, {want}: {type(e).__name__}")
+                    continue
+                if got is not None and got != safe_read(jar, want):
+                    wrong.append(f"cut {cut}, {want}: wrong bytes")
+    check("a cut jar raises JarError or gives the right bytes" + (f" ({wrong[:3]})" if wrong else ""), not wrong)
     print("omnija.py selftest: " + ("all passed" if ok else "FAILED"))
     return 0 if ok else 1
 
