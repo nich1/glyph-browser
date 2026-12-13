@@ -5,13 +5,16 @@
 #
 # Once a day it takes the latest successful scheduled Build (Windows x64) run
 # of main, the one built with profile-guided optimisation at 00:17 UTC
-# (build-windows.yml, docs/BUILDING.md), and only if the Windows runtime test
-# (test-windows.yml) passed for that same build, with the scheduled Linux
-# build and the macOS push build of the same commit when they succeeded.
-# Without such a build of a newer commit there is no nightly that day: a
-# nightly is never a build without profile-guided optimisation. When main has not changed since the last nightly, it does
-# nothing. The nightly tag moves with each release; versioned releases are
-# never touched.
+# (build-windows.yml, docs/BUILDING.md; docs/DECISIONS.md, Channels), and
+# only if the Windows runtime test (test-windows.yml) passed for that same
+# build, with the scheduled Linux build and the macOS push build of the same
+# commit when they succeeded. A nightly is never a build without
+# profile-guided optimisation: without such a build of a newer commit there
+# is no nightly that day. When main has not changed, the scheduled builds
+# skip themselves and this does nothing; when main changed but the day's
+# scheduled build failed or is missing, the pick says so with a warning.
+# The nightly tag moves with each release; versioned releases are never
+# touched.
 #
 #   pick ─► stage ─► sign ─► feed-files ─► feed-empty ─► publish ─► feed
 #                   [nightly env,          [feed env,               [feed env,
@@ -102,15 +105,12 @@ jobs:
           }
           # The nightly's builds are the scheduled ones, built with
           # profile-guided optimisation. The dry run tests this pipeline, not
-          # the build, so before main has a scheduled build it takes a push
-          # build instead.
+          # the build, and needs a build newer than the published nightly,
+          # which is usually the newest scheduled one: it takes main's push
+          # builds.
           event=schedule
-          read -r run sha < <(newest schedule) || true
-          if [ "$EVENT" = pull_request ] && [ -z "${run:-}" ]; then
-            echo "::notice::No scheduled build of main yet; the dry run takes a push build."
-            event=push
-            read -r run sha < <(newest push) || true
-          fi
+          [ "$EVENT" != pull_request ] || event=push
+          read -r run sha < <(newest "$event") || true
           if ! [[ "${run:-}" =~ ^[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "No successful $event Build (Windows x64) run on main." >&2
             exit 1
@@ -122,7 +122,7 @@ jobs:
             --status success --limit 100 --json displayTitle \
             --jq "[.[] | select(.displayTitle == \"Windows runtime test of build $run\")] | length")"
           if [ "$tested" = "0" ]; then
-            echo "::notice::Build run $run ($sha) has no passing Windows runtime test yet; no nightly today."
+            echo "::warning::Build run $run ($sha) has no passing Windows runtime test; no nightly today."
             [ "$EVENT" != pull_request ] || { echo "The dry run needs a tested build of main." >&2; exit 1; }
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -136,7 +136,21 @@ jobs:
               exit 1
             fi
           elif [ "$prev" = "$sha" ] && [ "$FORCE" != "true" ]; then
-            echo "::notice::The nightly is already $sha; nothing new on main."
+            # Nothing newer succeeded. Normal when the latest scheduled build
+            # skipped itself (cancelled, main unchanged) or built the same
+            # commit again; otherwise main changed and that day's build failed,
+            # is still running or never started, and there is no nightly.
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
+              --branch main --event schedule --limit 1 \
+              --json databaseId,headSha,status,conclusion \
+              --jq '.[0] // empty | "\(.databaseId) \(.headSha) \(.status) \(.conclusion)"' > latest.txt || true
+            read -r lrun lsha lstatus lconclusion < latest.txt || true
+            if [ "${lsha:-}" = "$prev" ] && [ "${lstatus:-}" = completed ] \
+                && { [ "$lconclusion" = success ] || [ "$lconclusion" = cancelled ]; }; then
+              echo "::notice::The nightly is already $sha; nothing new on main."
+            else
+              echo "::warning::No nightly today: the nightly is $prev, and the latest scheduled Windows build (${lrun:-none}, of ${lsha:-nothing}) is ${lstatus:-missing}${lconclusion:+, $lconclusion}."
+            fi
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
