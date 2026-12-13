@@ -154,9 +154,12 @@ settings). Chrome is there as an outside reference.
 
 ## PGO before and after
 
-Measured on 2026-12-12 for pull request #126: the same commit's Windows
-build without PGO (a pull-request build, run 48951123732) and with it (run
-49007288125), each benchmarked twice with five rounds against Firefox 162.0
+Measured on 2026-12-12 for pull request #126: a Windows build without PGO
+(a pull-request build of 2149a08, run 48951123732) and one with it (of
+0b80396, run 49007288125). Between the two commits the files that go into
+the browser (`build/`, `patches/`, `settings/`, `branding/`, `extensions/`,
+`version` and `scripts/apply*`) differ only in two comment lines of
+`build/mozconfig`; the rest of the difference is CI. Each was benchmarked twice with five rounds against Firefox 162.0
 (Chrome not measured). GitHub gave every PGO run a different CPU model from
 its non-PGO pair, so the absolute numbers don't compare; Glyph's median as
 a share of Firefox's in the same run does.

@@ -411,12 +411,16 @@ workflow also feeds the `nightly` update channel:
    Pull-request builds use the nightly channel too; nothing publishes them.
    Each build job also makes its unsigned MAR with `--mar-channel-id glyph-nightly`.
 2. `nightly.yml` picks the Windows build run as today, and the Linux and
-   macOS build runs **of the same commit**, if they succeeded. Since pull
-   request #126 the Windows and Linux runs it picks are the scheduled ones
-   (00:17 UTC), built with profile-guided optimisation
-   (docs/BUILDING.md, "Profile-guided optimisation"); macOS is still its push
-   build. Without a scheduled Windows build of a newer commit that passed
-   the Windows runtime test, there is no nightly that day.
+   macOS build runs **of the same commit**, if they succeeded. The Windows
+   and Linux runs it picks are the scheduled ones, built with profile-guided
+   optimisation (docs/DECISIONS.md, Channels, chosen 2026-12-13;
+   docs/BUILDING.md, "Profile-guided optimisation"); macOS is still its push
+   build. The scheduled builds run once a day at 00:17 UTC and skip
+   themselves (the run cancels itself) when main has not changed since the
+   last successful one, and the pick then does nothing. Without a scheduled
+   Windows build of a newer commit that passed the Windows runtime test there
+   is no nightly that day; when main did change, the pick says so with a
+   warning. A merge after 00:17 UTC reaches the next day's nightly.
 3. A `sign` job in environment `nightly` (no approval, `main` only) signs
    those MARs with the same key; nightly MARs are stamped `glyph-nightly`,
    so a release install refuses them (error 22, spikes/updater.md, section
@@ -458,8 +462,8 @@ installer on a Windows runner and lets it check the feed `feed-files` wrote,
 served from 127.0.0.1 (`tests/runtime/update_check.py --feed`): it must ask
 for `update/nightly/WINNT_x86_64-msvc-x64/update.xml`, choose the newer
 build and download its MAR, and must not choose its own update version. The
-dry run needs a tested build of main newer than the nightly: a scheduled
-one, or a push build while `main` has no scheduled build yet.
+dry run tests this pipeline, not the build, so it takes main's newest
+tested push build, which needs to be newer than the nightly.
 
 ## 3. What M5 needs from it
 

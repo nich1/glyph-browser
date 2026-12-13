@@ -190,8 +190,9 @@ selftest`, run by `scripts/check.sh`, tries each refusal.
 
 `.github/workflows/build-linux.yml` runs on `ubuntu-24.04` with a 350-minute
 timeout, on pull requests, on pushes to `main`, by hand
-(`workflow_dispatch`), and every day at 00:17 UTC on `main` for the nightly,
-with profile-guided optimisation (see "Profile-guided optimisation" below). A
+(`workflow_dispatch`), and once a day at 00:17 UTC on `main` for the
+nightly, with profile-guided optimisation, unless `main` has not changed
+(see "Profile-guided optimisation" below). A
 newer push to a pull request cancels its older run; runs on `main` always
 finish.
 
@@ -306,8 +307,13 @@ too. macOS does not: it gets no updates yet (`docs/DECISIONS.md`, Releases).
 **Which builds.** `GLYPH_PGO_BUILD` is true in `build-linux.yml` and
 `build-windows.yml` for:
 
-- the scheduled run, every day at 00:17 UTC on `main`. `nightly.yml`
-  publishes only these at 09:00 (`docs/release.md`, section 2);
+- the scheduled run, once a day at 00:17 UTC on `main`, which is the
+  nightly's build (`docs/DECISIONS.md`, Channels). Its first job,
+  `changed`, compares `main` with the commit of the workflow's last
+  successful scheduled build; when they are the same it cancels the run, so
+  nothing is built and `test-windows.yml`, `compat.yml` and `bench.yml`,
+  which start only after a successful run, don't start. `nightly.yml`
+  publishes only these builds, at 09:00 (`docs/release.md`, section 2);
 - release builds: `release.yml` calls both with `pgo: true`;
 - a run by hand with `pgo` ticked:
   `gh workflow run build-linux.yml --ref <branch> -f pgo=true`. It publishes
@@ -384,16 +390,28 @@ runner:
 - on Linux the run is under `scripts/ci/net_guard.py run --allow-dns-file
   tests/runtime/startup_dns.txt`: a packet beyond the machine, or a name
   lookup the file does not list, fails the step;
-- on Windows, `net_guard.py` has no version (issue #115). A Windows Firewall
-  rule blocks the instrumented `glyph.exe` from every address but
-  `127.0.0.0/8` and `::1`, and Windows records each connection it blocks in
-  the Security log (event 5157, turned on with `auditpol`). The job first
-  shows both work: the runner's `curl.exe` reaches `github.com`, a copy of
-  it under the same kind of rule does not, and the copy's blocked
-  connection is in the log. It fails if the log records any blocked
-  connection of `glyph.exe` during the run. Name lookups go through
-  Windows' DNS Client service, not `glyph.exe`, so unlike `net_guard.py`
-  this sees connections, not lookups.
+- on Windows, `net_guard.py` has no version (issue #115), and the job
+  guards connections and name lookups apart:
+  - connections: a Windows Firewall rule blocks the instrumented
+    `glyph.exe` from every address but `127.0.0.0/8` and `::1`, and Windows
+    records each connection it blocks in the Security log (event 5157,
+    turned on with `auditpol`);
+  - name lookups: Windows' DNS Client service (`svchost.exe`) sends them
+    for `glyph.exe`, so that rule does not cover them. For the run, a second
+    rule blocks port 53 beyond the machine for every program, so no lookup
+    leaves it. The DNS Client's own log (event 3006, logged in the process
+    that asks) and the Security log's record of process creation (event
+    4688) give the names `glyph.exe` asked for;
+  - the job first shows each part works, with a copy of `curl.exe` as the
+    probe: the runner's own `curl.exe` reaches `github.com`, the copy under
+    the same kind of rule does not and its blocked connection is recorded,
+    its lookup of a made-up name is in the DNS log under its process id,
+    and with port 53 blocked a new name does not resolve;
+  - it fails if `glyph.exe` had a connection blocked, or looked up a name
+    `tests/runtime/startup_dns.txt` does not list, as `net_guard.py`
+    checks on Linux. "Restore the network" removes the rules afterwards;
+    the audit settings stay on the runner, which GitHub discards after
+    the job.
 
 **Caches.** A Linux PGO build restores `main`'s compiler cache but never
 saves one: its C++ objects are instrumented or shaped by that night's
@@ -411,7 +429,7 @@ the run ids are in its description):
 | Linux build job | 29-37 min with `main`'s compiler cache; 62-103 min of build without it | 129-202 min over four runs (146 for the one that passed every step): instrumented build and package 61-97, training 2-3, optimised build 61-97 |
 | Windows build | one job, 73-122 min | three jobs in a row: instrumented 87 min (135 in an earlier run), training 5 (of which the run 4), optimised 140; 234 min from start to finish |
 | Disk (Linux) | | the instrumented object directory is deleted before the optimised build; 115 GB free after "Free disk space" |
-| Artifacts | | profile about 100 MB merged on Linux, 275 MB of raw profiles on Windows; instrumented Windows build and training files kept 3 days |
+| Artifacts | | profile about 100 MB merged on Linux; on Windows 114 raw profiles, about 2.2 GB, uploaded as a 275 MB artifact; instrumented Windows build and training files kept 3 days |
 
 The scheduled builds start at 00:17 UTC so that the slower of the two,
 Windows, and `test-windows.yml` after it, finish before `nightly.yml` runs
