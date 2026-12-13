@@ -1,10 +1,14 @@
-# Benchmarks Glyph against official Firefox of the same version and Google
-# Chrome on a Windows runner: cold startup, memory and Speedometer 3.1
-# (scripts/bench/bench.py; method and caveats in docs/BENCHMARKS.md). Glyph
+# Benchmarks Glyph against official Firefox of the same version, LibreWolf
+# and Google Chrome on a Windows runner: cold startup, memory and
+# Speedometer 3.1 (scripts/bench/bench.py), and each browser's size
+# (scripts/bench/size.py); method and caveats in docs/BENCHMARKS.md. Glyph
 # is the latest successful Windows build of main, as shipped. Firefox is
 # downloaded from archive.mozilla.org and checked against Mozilla's signed
-# SHA512SUMS; Chrome is the runner's own. Results go to the job summary and
-# the bench-results artifact. Informational: nothing gates on the numbers.
+# SHA512SUMS; LibreWolf, measured only when run by hand, from
+# dl.librewolf.net, checked against a pinned SHA-256 and LibreWolf's
+# signature (scripts/bench/fetch-librewolf.sh); Chrome is the runner's own.
+# Results go to the job summary and the bench-results artifact.
+# Informational: nothing gates on the numbers.
 name: Benchmark (Windows)
 
 on:
@@ -37,9 +41,15 @@ on:
         required: false
         default: "startup,memory,speedometer"
       measure:
-        description: "Browsers to measure, separated by ';': Glyph, Firefox, Chrome, or NAME=BASE+CHANGE+... (changes: no-ubo, ubo, ubo-default-lists, no-policies, no-cfg, pref:NAME=VALUE; scripts/bench/bench.py, parse_spec)."
+        description: "Browsers to measure, separated by ';': Glyph, Firefox, LibreWolf, Chrome, or NAME=BASE+CHANGE+... (changes: no-ubo, ubo, ubo-default-lists, no-policies, no-cfg, matched, pref:NAME=VALUE; scripts/bench/bench.py, parse_spec). LibreWolf is downloaded only when named here."
         required: false
-        default: "Glyph;Firefox;Chrome"
+        default: "Glyph;Firefox;LibreWolf;Chrome"
+      settings:
+        description: "own: each browser on its own defaults; matched: each Firefox-family browser with the matched settings (docs/BENCHMARKS.md), no Chrome; both: the two passes."
+        type: choice
+        options: [both, own, matched]
+        required: false
+        default: both
       settle:
         description: "Memory: seconds of idle after the page loads, before the readings. 0 to 600."
         required: false
@@ -49,7 +59,7 @@ on:
         required: false
         default: "0"
       procinfo:
-        description: "Memory: record each Glyph and Firefox process's type and about:memory totals, through Marionette."
+        description: "Memory: record each Firefox-family process's type and about:memory totals, through Marionette."
         type: boolean
         required: false
         default: false
@@ -77,7 +87,10 @@ jobs:
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.event != 'pull_request')
     runs-on: windows-2025
-    timeout-minutes: 150
+    # A manual run gets room for both settings passes of four browsers
+    # (seven in all) at three rounds; an automatic run (three browsers, one
+    # pass) keeps the old limit.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 330 || 150 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -166,6 +179,7 @@ jobs:
           {
             echo "exe=$(cygpath -w "$browser/glyph/glyph.exe")"
             echo "package=$(basename "${pkgs[0]}")"
+            echo "zip=$(cygpath -w "${pkgs[0]}")"
           } >> "$GITHUB_OUTPUT"
 
       - name: Download and verify Firefox
@@ -173,6 +187,17 @@ jobs:
         run: |
           set -euo pipefail
           exe="$(bash scripts/bench/fetch-firefox.sh "$(cygpath -u "$RUNNER_TEMP")/firefox" | tail -n 1)"
+          echo "exe=$(cygpath -w "$exe")" >> "$GITHUB_OUTPUT"
+
+      # Only when a manual run names it: the automatic runs stay Glyph,
+      # Firefox and Chrome.
+      - name: Download and verify LibreWolf
+        id: librewolf
+        if: contains(inputs.measure, 'LibreWolf')
+        run: |
+          set -euo pipefail
+          dir="$(cygpath -u "$RUNNER_TEMP")/librewolf"
+          exe="$(bash scripts/bench/fetch-librewolf.sh "$dir" | tail -n 1)"
           echo "exe=$(cygpath -w "$exe")" >> "$GITHUB_OUTPUT"
 
       - name: Download Speedometer
@@ -200,11 +225,13 @@ jobs:
         env:
           GLYPH: ${{ steps.unpack.outputs.exe }}
           FIREFOX: ${{ steps.firefox.outputs.exe }}
+          LIBREWOLF: ${{ steps.librewolf.outputs.exe }}
           CHROME: ${{ steps.chrome.outputs.exe }}
           SPEEDOMETER: ${{ steps.speedometer.outputs.dir }}
           ROUNDS: ${{ inputs.rounds || '3' }}
           METRICS: ${{ inputs.metrics || 'startup,memory,speedometer' }}
           MEASURE: ${{ inputs.measure || 'Glyph;Firefox;Chrome' }}
+          SETTINGS: ${{ inputs.settings || 'own' }}
           SETTLE: ${{ inputs.settle || '15' }}
           WARM: ${{ inputs.warm || '0' }}
           PROCINFO: ${{ inputs.procinfo && 'yes' || '' }}
@@ -221,11 +248,35 @@ jobs:
           # bench.py checks the other inputs.
           extra=()
           if [ -n "$PROCINFO" ]; then extra+=(--procinfo); fi
+          if [ -n "$LIBREWOLF" ]; then extra+=(--browser "LibreWolf=$LIBREWOLF"); fi
           python -I scripts/bench/bench.py run \
             --browser "Glyph=$GLYPH" --browser "Firefox=$FIREFOX" --browser "Chrome=$CHROME" \
-            --measure "$MEASURE" --metrics "$METRICS" --settle "$SETTLE" --warm "$WARM" \
+            --measure "$MEASURE" --settings "$SETTINGS" --metrics "$METRICS" --settle "$SETTLE" --warm "$WARM" \
             --speedometer "$SPEEDOMETER" --rounds "$ROUNDS" ${extra[@]+"${extra[@]}"} \
             --out bench-results/results.json --summary "$GITHUB_STEP_SUMMARY" --source "$SOURCE"
+
+      # After the benchmark, which writes results.json: the report is added
+      # to it as "size". Also when the benchmark failed, as long as the
+      # browsers were unpacked.
+      - name: Size report
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' && steps.firefox.outcome == 'success' }}
+        env:
+          GLYPH: ${{ steps.unpack.outputs.exe }}
+          GLYPH_ZIP: ${{ steps.unpack.outputs.zip }}
+          FIREFOX: ${{ steps.firefox.outputs.exe }}
+          LIBREWOLF: ${{ steps.librewolf.outputs.exe }}
+          CHROME: ${{ steps.chrome.outputs.exe }}
+        run: |
+          set -euo pipefail
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          args=(--browser "Glyph=$GLYPH" --download "Glyph=$GLYPH_ZIP"
+                --browser "Firefox=$FIREFOX" --download "Firefox=$(cygpath -w "$tmp/firefox/download.json")")
+          if [ -n "$LIBREWOLF" ]; then
+            args+=(--browser "LibreWolf=$LIBREWOLF" --download "LibreWolf=$(cygpath -w "$tmp/librewolf/download.json")")
+          fi
+          if [ -n "$CHROME" ]; then args+=(--browser "Chrome=$CHROME"); fi
+          python -I scripts/bench/size.py report "${args[@]}" \
+            --merge-into bench-results/results.json --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload results
         if: always()

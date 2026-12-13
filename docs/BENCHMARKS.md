@@ -1,14 +1,16 @@
 # Benchmarks
 
-How fast Glyph is next to official Firefox of the same version and Google
-Chrome, measured the same way on every Windows build of main. The first use
-is to know where Glyph stands; the second is to see how much of any gap with
-Firefox comes from how Glyph is built. Mozilla's release builds use
-profile-guided optimisation (PGO) and link-time optimisation (LTO). Every
-Glyph build uses thin LTO; the nightly and release builds also use PGO,
-and pull-request and push builds don't (`docs/BUILDING.md`, "Profile-guided
-optimisation"). For that, repeatability across runs matters more than the
-absolute numbers.
+How fast and how big Glyph is next to official Firefox of the same version
+(the control), LibreWolf (the competitor) and Google Chrome, measured the same
+way on Windows. The first use is to know where Glyph stands; the second is to
+see how much of any gap with Firefox comes from how Glyph is built. Mozilla's
+release builds use profile-guided optimisation (PGO) and link-time
+optimisation (LTO). Every Glyph build uses thin LTO; the nightly and release
+builds also use PGO, and pull-request and push builds don't
+(`docs/BUILDING.md`, "Profile-guided optimisation"). For that,
+repeatability across runs matters more than the absolute numbers. Only
+performance and size are measured: no privacy or compatibility scores
+(owner's decision of 2026-12-13).
 
 ## Where it runs
 
@@ -21,28 +23,40 @@ absolute numbers.
   (`push` or `schedule`);
 - on a pull request that changes the benchmark itself (the workflow or
   `scripts/bench/`), against main's latest Windows build;
-- by hand (Actions, "Benchmark (Windows)", Run workflow), optionally with
-  the run id of another Windows build of this repository, a number of
-  rounds and the diagnostic switches below.
+- by hand (Actions, "Benchmark (Windows)", Run workflow, or
+  `gh workflow run bench.yml`), optionally with the run id of another Windows
+  build of this repository, a number of rounds and the switches below.
+
+The two automatic runs measure Glyph, Firefox and Chrome on their own
+defaults, as before. The full suite, which adds LibreWolf and the
+matched-settings pass, runs by hand: those are the manual run's defaults
+(owner's decision of 2026-12-13). Every run, automatic or not, ends with the
+size report.
 
 ### Diagnostic switches
 
 Run by hand, the workflow also takes (all passed to `bench.py run`):
 
 - **metrics**: which of `startup`, `memory`, `speedometer` to run;
-- **measure**: the browsers, separated by `;`. Besides `Glyph`, `Firefox`
-  and `Chrome`, a browser can be a copy of Glyph or Firefox with changes,
-  written `NAME=BASE+CHANGE+...`: `no-ubo` (no bundled uBlock Origin and no
-  policies for it), `ubo` (Glyph's uBlock Origin file and Glyph's policies
-  for it), `ubo-default-lists` (no filter-list policy: uBlock Origin's own
-  defaults), `no-policies`, `no-cfg` (no `glyph.cfg`), and
-  `pref:NAME=VALUE` (a line in the profile's `user.js`). For example
-  `Firefox uBO=Firefox+ubo`;
+- **measure**: the browsers, separated by `;`, by default
+  `Glyph;Firefox;LibreWolf;Chrome`. LibreWolf is downloaded only when this
+  names it. A browser can also be a copy of Glyph, Firefox or LibreWolf with
+  changes, written `NAME=BASE+CHANGE+...`: `no-ubo` (no bundled uBlock Origin
+  and no policies for it), `ubo` (Glyph's uBlock Origin file and Glyph's
+  policies for it), `ubo-default-lists` (no filter-list policy: uBlock
+  Origin's own defaults), `no-policies`, `no-cfg` (no `glyph.cfg`),
+  `matched` (the matched settings below) and `pref:NAME=VALUE` (a line in
+  the profile's `user.js`). For example `Firefox uBO=Firefox+ubo`;
+- **settings**: `own` measures the browsers as **measure** gives them, each
+  on its own defaults; `matched` measures a copy of each Firefox-family
+  browser with the `matched` change instead, named `<browser> matched`, and
+  leaves Chrome out; `both` (the default) does the two in one run, so the two
+  passes share the runner and interleave;
 - **settle**: seconds of idle before the memory readings (15 by default);
 - **warm**: memory on a profile that has run once: the browser starts on
   it, idles that many seconds, and is closed by its window's close button
   before the measured launch;
-- **procinfo**: Glyph and Firefox start with Marionette (without its
+- **procinfo**: Glyph, Firefox and LibreWolf start with Marionette (without its
   automation preferences: `remote.prefs.recommended` false), and after the
   readings the benchmark records each process's type from
   `ChromeUtils.requestProcInfo`, about:memory's reports of every process,
@@ -51,11 +65,17 @@ Run by hand, the workflow also takes (all passed to `bench.py run`):
   measured, so compare totals from runs without it.
 
 `docs/perf/memory.md` used these to explain Glyph's memory against Firefox.
+With **procinfo**, the preferences recorded include the ones the matched pass
+sets, so a run can show that it took effect in each browser.
 
 Results are in the run's job summary and in its `bench-results` artifact
 (`results.json`: every sample, the browsers' versions, the runner, the
-errors). Nothing fails on the numbers: the job fails only when a measurement
-produced no result at all for some browser.
+errors, and the size report under `size`). Nothing fails on the numbers: the job fails only when a measurement
+produced no result at all for some browser. One exception, `MAY_FAIL` in
+`bench.py`: LibreWolf's own-defaults Speedometer may give no result when
+every error of it is Speedometer's "0-time total" (see Noise and limits). A
+hang or any other error still fails the job, and the summary names the
+allowed one under "Allowed to give no result".
 
 ## What is compared
 
@@ -63,7 +83,21 @@ produced no result at all for some browser.
 |---|---|
 | Glyph | The `glyph-windows-x64` artifact of the build, unpacked. As shipped: its `glyph.cfg`, `policies.json` and bundled uBlock Origin all apply |
 | Firefox | Official Firefox at the version in `version`, win64 en-US, from archive.mozilla.org. `scripts/bench/fetch-firefox.sh` checks `SHA512SUMS` against its signature with the key in `keys/` (as `scripts/fetch.sh` does for the source) and the installer against `SHA512SUMS`, then unpacks the installer's `core/` folder without installing |
+| LibreWolf | LibreWolf's Windows x64 portable zip at the release pinned in `scripts/bench/fetch-librewolf.sh` (161.0.1-1), from dl.librewolf.net, the host LibreWolf's release pages link to. The zip must match the SHA-256 pinned in the script, the `.sha256sum` LibreWolf publishes beside it, and the `.sig` beside it: a detached OpenPGP signature checked with `keys/librewolf-maintainers.asc`, whose primary key must be `662E 3CDD 6FE3 2900 2D0C A5BB 4033 9DD8 2B12 EF16` ("LibreWolf Maintainers", the fingerprint in LibreWolf's FAQ; LibreWolf signs with an ed25519 subkey of it). Only the zip's `LibreWolf/` folder, the browser, is used, not its portable launcher. As shipped: its `librewolf.cfg` and `policies.json` apply |
 | Chrome | The Google Chrome preinstalled on the runner image; its version is in the summary |
+
+The versions table of the summary and `results.json` give each browser's
+version and build id from its `application.ini`.
+
+**LibreWolf lags Firefox.** The owner chose LibreWolf's current Windows
+release, which on 2026-12-13 was 161.0.1-1, the one librewolf.net's Windows
+download page links, while the control is Firefox 162.0. LibreWolf had
+already published a 162.0-1 build on its release host (codeberg.org's
+librewolf/bsys6 releases, 2026-12-07) that the Windows page did not yet
+offer. Until the pin moves to 162, LibreWolf runs an older engine than Glyph
+and Firefox: a small gap between LibreWolf and the other two may be a change
+between Firefox 161 and 162, not LibreWolf's settings or build. Rerun when
+the pin moves (owner's decision of 2026-12-13).
 
 Speedometer 3.1 comes from WebKit's repository at a pinned commit
 (`scripts/bench/fetch-speedometer.sh`) and is served from 127.0.0.1 by the
@@ -118,8 +152,11 @@ Fairness:
   starts stays the parent of the whole browser
   (`browser/app/winlauncher/LauncherProcessWin.cpp`, `ProcessCmdLine`) and
   memory covers every process;
-- Chrome gets `--no-first-run` and `--no-default-browser-check`; Firefox and
-  Glyph get a `user.js` with
+- LibreWolf is started like Firefox and Glyph: `librewolf.exe` is Firefox's
+  launcher under LibreWolf's name, so it gets the same `-wait-for-browser`,
+  `-profile`, `-width`, `-height`, `-left` and `-top`;
+- Chrome gets `--no-first-run` and `--no-default-browser-check`; Firefox,
+  LibreWolf and Glyph get a `user.js` with
   `datareporting.policy.dataSubmissionPolicyBypassNotification` and
   `termsofuse.bypassNotification` set to true, which stop official Firefox
   opening its data-reporting notice tab or terms-of-use dialog on a new
@@ -129,13 +166,127 @@ Fairness:
   `datareporting.policy.dataSubmissionEnabled` to false, which the notice
   checks (`TelemetryReportingPolicy.sys.mjs:866`), and Glyph is not built as
   `MOZILLA_OFFICIAL`, so `termsofuse.bypassNotification` already defaults to
-  true (`browser/app/profile/firefox.js:1989-1993`). No other setting
-  of any browser is changed.
+  true (`browser/app/profile/firefox.js:1989-1993`). LibreWolf shows neither
+  either: its `librewolf.cfg` locks both preferences to true (lines 658 and
+  666 of the copy in the 161.0.1-1 Windows build), so the same `user.js`
+  changes nothing there, and LibreWolf needs nothing more for a fair start:
+  its `policies.json` already sets `SkipOnboarding` and `SkipTermsOfUse`, and
+  the URL on the command line replaces its start page as it does Firefox's.
+  No other setting of any browser is changed in the own-defaults pass.
 
 A URL on the command line takes the place of the first-run welcome page in
-Firefox and Glyph: `openBrowserWindow` in `BrowserContentHandler.sys.mjs`
+Firefox, LibreWolf and Glyph: `openBrowserWindow` in `BrowserContentHandler.sys.mjs`
 asks for the default start pages (`getFirstWindowArgs`) only when it is given
 no URL.
+
+## Settings passes
+
+The owner asked for two passes (2026-12-13): each browser on its own
+defaults, and the Firefox-family browsers with their settings matched.
+
+**Own defaults** is each browser as a user gets it. Glyph, Firefox and
+LibreWolf differ in settings as much as in builds, so this pass alone cannot
+say which a gap comes from.
+
+**Matched** (the `matched` change, `MATCHED_POLICIES` and `MATCHED_PREFS` in
+`scripts/bench/bench.py`) gives Glyph, Firefox and LibreWolf one shared value
+for each setting that differs between their defaults and plausibly costs
+time, and leaves every other setting at the browser's own default. The values
+are Firefox's defaults, the control's, except for telemetry and new-tab
+content, which are off in two of the three, and uBlock Origin, which two of
+the three ship. Chrome is not part of this pass.
+
+The list was drawn from Glyph's `settings/glyph.cfg` and
+`settings/policies.json`, LibreWolf's `librewolf.cfg` and
+`distribution/policies.json` in its 161.0.1-1 Windows build, and Firefox
+162.0's own defaults:
+
+| Setting | Glyph | Firefox | LibreWolf | Matched | Set by | Why it can matter |
+|---|---|---|---|---|---|---|
+| Telemetry and data reporting upload | off (locked prefs, `DisableTelemetry`) | on | off (locked prefs, `DisableTelemetry`) | off: the `DisableTelemetry` policy, which locks `datareporting.healthreport.uploadEnabled`, `datareporting.policy.dataSubmissionEnabled`, `datareporting.usage.uploadEnabled` and `toolkit.telemetry.archive.enabled` off (`Policies.sys.mjs:1457-1478`) | policy | Firefox records telemetry and may send it while it runs |
+| Sponsored and recommended new-tab content | off (`FirefoxHome` policy) | on | off (`FirefoxHome` policy) | `FirefoxHome` with `SponsoredTopSites`, `SponsoredStories` and `Stories` false (`Policies.sys.mjs:2059-2099`), merged into each browser's own `FirefoxHome`; `browser.topsites.contile.enabled` false (`firefox.js:1983`) | policy, `user.js` | Firefox can preload a new tab page in the background (`browser.newtab.preload`, `NewTabPagePreloading.sys.mjs`), and these decide what it fetches and draws. The benchmark never opens a new tab itself |
+| Tracking protection level | standard | standard | strict (`pref("browser.contentblocking.category", "strict")`) | standard: `browser.contentblocking.category` set to `standard` and locked through the `Preferences` policy (`Policies.sys.mjs:2959-2964`, `:3021-3022`). LibreWolf's `.cfg` writes `strict` as a user value after `user.js` is read (`Preferences.cpp:5069`, `:5080`; `nsReadConfig.cpp:80-81`), so only a locked default wins: a locked preference reads its default (`Preferences.cpp:1291`) | policy | Strict blocks more trackers and partitions more; each check costs a little on every request |
+| Content blocker | uBlock Origin, bundled, Glyph's filter lists | none | uBlock Origin, installed from addons.mozilla.org on the first start of each profile, LibreWolf's lists | uBlock Origin in all three: Glyph's file, Glyph's policies for it and its filter lists (the `ubo` change) | `distribution/` | An extension and its filter lists cost startup and memory. For LibreWolf this also stops each new profile from downloading uBlock Origin during a measurement |
+| Resist Fingerprinting | off | off | on (`defaultPref`) | off: `privacy.resistFingerprinting` false (`StaticPrefList.yaml:18781`) | `user.js` | It coarsens the clock pages read to 16.667 ms (`nsRFPService.cpp:538`, `:553-561`; 1 ms otherwise, `StaticPrefList.yaml:18856-18858`), which Speedometer times itself with, and resizes new windows |
+| Fingerprinting Protection | on in all windows (`defaultPref`), with Glyph's canvas noise on every readback | private windows only | not set (Firefox's default) | off: `privacy.fingerprintingProtection` false (`StaticPrefList.yaml:18797`) and locked, through the `Preferences` policy | policy | Canvas readback noise and the other protections cost time on the pages that use them |
+
+Two of these need a locked default rather than a `user.js` line. When
+Firefox applies the standard category at startup it clears the user values of
+the preferences that category leaves at their defaults,
+`privacy.fingerprintingProtection` among them
+(`ContentBlockingPrefs.sys.mjs:297`, `:448-450`), so a user value of false
+would leave Glyph's default of true in force. `privacy.resistFingerprinting`
+is not one the `Preferences` policy may set (its `allowedPrefixes`), and no
+browser locks it, so a `user.js` line decides it. Each browser's own
+policies are kept, with the matched ones merged in. A run with
+**procinfo** records `browser.contentblocking.category`,
+`privacy.trackingprotection.enabled`, `privacy.fingerprintingProtection`,
+`privacy.resistFingerprinting` and `datareporting.healthreport.uploadEnabled`
+as each browser saw them, and its active add-ons, in `results.json`.
+
+What the matched pass cannot match:
+
+- **Telemetry compiled out.** Glyph is built with `MOZ_TELEMETRY_REPORTING`
+  empty (`build/mozconfig`) and patches telemetry recording off
+  (`patches/privacy/telemetry-recording-off.patch`,
+  `telemetry-glean-upload-off.patch`); LibreWolf's build does the same (its
+  `assets/mozconfig.new` at tag 161.0.1-1, and the patch Glyph's is taken
+  from). Official Firefox keeps recording telemetry in memory with uploads
+  off: no setting removes that code.
+- **Builds.** Each browser is its own build: Mozilla's official build with
+  profile-guided optimisation, Glyph's (`build/mozconfig`), and LibreWolf's,
+  which adds `--enable-hardening`, `--enable-stl-hardening` and
+  `-ftrivial-auto-var-init=zero` (its `assets/mozconfig.new`), and any code
+  a browser removes or patches.
+- **The engine version** while LibreWolf's pin is 161 (above).
+- **Other settings left as each ships**, because they do not reach what the
+  benchmark measures or are not about privacy versus speed: LibreWolf's
+  disk cache off (the benchmark's server sends every file with
+  `Cache-Control: no-store`, so no browser caches them), its clearing on
+  shutdown (every launch is a new profile), its HTTPS-Only Mode (127.0.0.1
+  is always exempt, `nsHTTPSOnlyUtils.cpp:896-899`), DNS over HTTPS (Glyph
+  on, the others off; the benchmark's pages use an IP address), and Safe
+  Browsing (on in Firefox only, where it downloads its lists in the
+  background; left as Firefox ships it because it is a security default,
+  which is open for the owner to change).
+
+## Size
+
+`scripts/bench/size.py`, run after the benchmark, reports for each browser:
+
+- the **download**: the file the run downloaded. For Glyph, the build's
+  package zip; for Firefox, `Firefox Setup <version>.exe`; for LibreWolf, the
+  portable zip, which also holds its portable launcher and updater. Chrome
+  has none: the runner's copy is preinstalled and its installer is not
+  available. The downloads are packed differently (Glyph's zip, Firefox's
+  LZMA-compressed installer, LibreWolf's zip with its launcher), so the
+  Download column is not a measure of the browser and does not compare
+  across browsers; the folder does;
+- the **folder**: every file under the executable's folder, the browser as
+  it would sit on disk. Chrome's is `chrome.exe`'s folder with only the
+  newest version folder, the one that runs;
+- **xul.dll**, the engine library, for the Firefox-family browsers;
+- **omni.ja** (the platform's files) and **browser/omni.ja** (the
+  browser's), each with its size and, per top-level directory inside it, the
+  file count and the bytes as stored in the archive and unpacked. A build
+  with profile-guided optimisation writes omni.ja in a layout Python's
+  `zipfile` cannot read; `scripts/ci/omnija.py` reads both.
+
+For Glyph and LibreWolf it then lists the largest differences from Firefox:
+top-level entries of the install folder and of its `browser/` folder, and
+directories two levels deep in each omni.ja (as stored). The omni.ja files
+and `browser/` appear only through what is inside them, so no row counts
+twice, and the main executable is one row (`(main executable)`) whatever
+its name, so `glyph.exe` against `firefox.exe` is a difference in size, not
+a removal and an addition. A part Glyph removes (the AI and translation code
+patched out, say) shows there only if it was files of its own; code removed
+from inside `xul.dll` shows only as a smaller `xul.dll`, and a feature turned
+off by a setting shrinks nothing. Builds differ in more than removals, so
+read a difference as a lead to check, not a cause: LibreWolf ships every
+language in its omni.ja files, for one, and Glyph ships English only.
+
+The numbers are in the summary (MB of 2^20 bytes) and in `results.json`
+under `size`, in bytes.
 
 ## Reading the results
 
@@ -145,12 +296,18 @@ medians. Treat a difference smaller than the spreads of the two browsers as
 no difference. A second run of the same build is the best guide to the
 noise; the "Run workflow" button makes one.
 
+Compare a matched browser with the other matched ones, and an own-defaults
+browser with the other own-defaults ones: a matched copy runs a profile and
+policies that are not what any user gets.
+
 For Glyph against Firefox, the summary also gives Glyph's median as a share
 of Firefox's. The two run the same engine at the same version, so a gap
 there comes from how they are built (a push build of Glyph has thin LTO and
 no PGO; the nightly has thin LTO and PGO; Mozilla's release builds use
 both, with their own LTO settings) or from what Glyph turns on or off (uBlock Origin, its
-settings). Chrome is there as an outside reference.
+settings). LibreWolf is the competitor: next to Firefox it shows what
+another privacy fork of the same engine costs, on its own defaults and with
+settings matched. Chrome is there as an outside reference.
 
 ## PGO before and after
 
@@ -195,14 +352,38 @@ Mozilla's in other ways, among them thin LTO for C++ only and no
 - The runners have no GPU. Browsers fall back to software rendering, so
   there are no graphics benchmarks (MotionMark and the like would measure
   the fallback, not the browser). Speedometer's score is lower than on a
-  desktop for all three browsers.
+  desktop for every browser.
 - "Cold" startup is cold for the profile, not for the disk: Windows keeps
   the executables in its file cache after the warm-up start, and the runner
   cannot empty that cache.
 - Firefox and Chrome are measured as they ship, with their own background
   work on a new profile (Chrome's component updates, Firefox's update check
   and remote settings) and network access. Glyph does what it ships to do,
-  including uBlock Origin's filter list loading.
+  including uBlock Origin's filter list loading. On its own defaults,
+  LibreWolf installs uBlock Origin from addons.mozilla.org on every new
+  profile (its `ExtensionSettings` policy has an `install_url`), so each of
+  its launches downloads the extension.
+- On its own defaults LibreWolf runs with Resist Fingerprinting, which
+  coarsens the clock to 16.667 ms (`nsRFPService.cpp:538`, `:553-561`).
+  Speedometer measures each step with that clock, so LibreWolf's own-defaults
+  Speedometer score is measured with a coarser ruler than the others'; use
+  the matched pass to compare Speedometer. That clock can also measure a
+  whole suite as 0 ms, and Speedometer then stops with "Got invalid 0-time
+  total for suite": two of three rounds in run 49152081928, three of three
+  in 49164474268, and on a desktop Ryzen 9 9900X. So LibreWolf's
+  own-defaults Speedometer, unchanged, is the one run allowed to give no
+  result without failing the job, and only when every error of it is that
+  one (`MAY_FAIL` in `bench.py`); its errors are still listed in the
+  summary.
+- Now and then a launch of any browser gives no report (in run 49152081928:
+  Glyph, Firefox and both LibreWolf passes, a few launches out of hundreds,
+  one Speedometer run that never finished). The browser's window is open
+  with few processes and the page never reports; the cause was not found.
+  More than one round leaves room for it: the job fails only when a browser
+  has no result at all for a metric. Resist Fingerprinting also sizes
+  new windows itself (LibreWolf sets `privacy.window.maxInnerWidth` and
+  `maxInnerHeight`), so its window may differ from the requested 1024 by
+  768: the summary gives the size each page saw.
 - Every launch is a browser's first start on a new profile, so first-start
   work counts in every sample. For Glyph that includes installing and
   starting the bundled uBlock Origin and loading its filter lists, which a
