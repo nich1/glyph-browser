@@ -261,8 +261,11 @@ driver.reportScoreToRunBenchmarkRunner = async function () {
 
 # Loaded by MotionMark's index.html after its own deferred scripts, before
 # its load event creates benchmarkController (resources/runner/motionmark.js).
-# Once the frame rate is known, it starts the run as the "Run Benchmark"
-# button does (index.html, onclick: benchmarkController.startBenchmark()).
+# MotionMark measures the display's frame rate over 300 animation frames and
+# targets the nearest common rate (determineFrameRate); the hook passes on 60
+# instead, so every browser runs at the same target, and reports the rate
+# measured. Then it starts the run as the "Run Benchmark" button does
+# (index.html, onclick: benchmarkController.startBenchmark()).
 # At the end the runner calls the client's didFinishLastIteration
 # (resources/runner/benchmark-runner.js, runMultipleIterations), whose
 # showResults shows scoreCalculator.score (motionmark.js, showResults): the
@@ -270,16 +273,18 @@ driver.reportScoreToRunBenchmarkRunner = async function () {
 MOTIONMARK_HOOK = """(() => {
 const token = sessionStorage.getItem("benchToken");
 const send = (body) => fetch("%RESULT%" + token, {method: "POST", body: JSON.stringify({kind: "motionmark", ...body})});
+let measured;
 const ready = BenchmarkController.prototype.frameRateDeterminationComplete;
 BenchmarkController.prototype.frameRateDeterminationComplete = function (frameRate) {
-  ready.call(this, frameRate);
+  measured = frameRate;
+  ready.call(this, 60);
   setTimeout(() => this.startBenchmark(), 0);
 };
 const finish = BenchmarkRunnerClient.prototype.didFinishLastIteration;
 BenchmarkRunnerClient.prototype.didFinishLastIteration = function () {
   const result = finish.call(this);
   const c = this.scoreCalculator;
-  send({score: c.score, low: c.scoreLowerBound, high: c.scoreUpperBound, fps: c.targetFrameRate,
+  send({score: c.score, low: c.scoreLowerBound, high: c.scoreUpperBound, fps: c.targetFrameRate, measured,
         stage: document.body.className, inner: [innerWidth, innerHeight],
         visibility: document.visibilityState, ua: navigator.userAgent});
   return result;
@@ -1075,6 +1080,21 @@ def parse_socket_table(buf, udp, v6):
 TCP_LISTEN = 2  # MIB_TCP_STATE_LISTEN
 
 
+def process_kind(exe, cmdline):
+    """A process's part in its browser, from its command line: Chrome's
+    --type (and --utility-sub-type's last part), or for Firefox and Glyph a
+    child's last argument after -contentproc (tab, gpu, rdd, socket, utility,
+    ...). The process started without them is "main"."""
+    args = cmdline.split()
+    m = re.search(r"--type=(\S+)", cmdline)
+    if m:
+        sub = re.search(r"--utility-sub-type=(\S+)", cmdline)
+        return f"{exe} {m[1]}" + (f" {sub[1].rsplit('.', 1)[-1]}" if sub else "")
+    if "-contentproc" in args:
+        return f"{exe} {args[-1].strip(chr(34))}"
+    return f"{exe} main"
+
+
 def off_machine(address):
     """True unless ADDRESS is a loopback or unspecified one (IPv4-mapped
     IPv6 included)."""
@@ -1118,13 +1138,16 @@ class Activity:
         self.ntdll.NtQuerySystemInformation.argtypes = [wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG,
                                                          ctypes.POINTER(wintypes.ULONG)]
         self.ntdll.NtQuerySystemInformation.restype = ctypes.c_long
+        self.ntdll.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, wintypes.ULONG, ctypes.c_void_p,
+                                                          wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
+        self.ntdll.NtQueryInformationProcess.restype = ctypes.c_long
         self.ip = ctypes.WinDLL("iphlpapi")
         for f in (self.ip.GetExtendedTcpTable, self.ip.GetExtendedUdpTable):
             f.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL, wintypes.ULONG,
                           ctypes.c_int, wintypes.ULONG]
             f.restype = wintypes.DWORD
         self.start = win.now()
-        self.procs, self.cpu = {}, {}  # pid: (handle, created, first cpu); pid: last cpu
+        self.procs, self.cpu, self.names = {}, {}, {}  # pid: (handle, created, first cpu); pid: last cpu; pid: exe
         self.threads, self.switches = {}, {}
         self.tcp, self.udp, self.unreadable, self.failed = set(), set(), set(), set()
 
@@ -1134,6 +1157,22 @@ class Activity:
             return None
         f = self.win._filetime
         return f(t[0]), f(t[2]) + f(t[3])  # creation, kernel + user (100 ns)
+
+    def _command_line(self, handle):
+        """The process's command line (ProcessCommandLineInformation, which
+        needs only PROCESS_QUERY_LIMITED_INFORMATION), or "" if unreadable."""
+        ctypes = self.ctypes
+
+        class UNICODE_STRING(ctypes.Structure):
+            _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort),
+                        ("Buffer", ctypes.c_void_p)]
+
+        buf = ctypes.create_string_buffer(1 << 16)
+        got = self.wintypes.ULONG()
+        if self.ntdll.NtQueryInformationProcess(handle, 60, buf, len(buf), ctypes.byref(got)) != 0:
+            return ""
+        us = UNICODE_STRING.from_buffer(buf)
+        return ctypes.wstring_at(us.Buffer, us.Length // 2) if us.Buffer else ""
 
     def _system_processes(self):
         """NtQuerySystemInformation(SystemProcessInformation)'s buffer."""
@@ -1177,6 +1216,8 @@ class Activity:
                     self.failed.add(pid)
                     continue
                 self.procs[pid] = (handle, times[0], times[1])
+                self.names[pid] = process_kind(self.win.processes().get(pid, (0, "?"))[1],
+                                               self._command_line(handle))
         for pid, (handle, _, _) in self.procs.items():
             times = self._times(handle)
             if times:
@@ -1199,9 +1240,14 @@ class Activity:
             self.sample()
 
     def result(self):
-        """{cpu ms, context switches, TCP connections, UDP endpoints}."""
+        """{cpu ms, context switches, TCP connections, UDP endpoints, and
+        cpu ms by executable name}."""
         first = {pid: (created, cpu) for pid, (_, created, cpu) in self.procs.items()}
-        return {"cpu_ms": used_since(first, self.cpu, self.start) / 10_000,
+        by_exe = {}
+        for pid in first:
+            ms = used_since({pid: first[pid]}, self.cpu, self.start) / 10_000
+            by_exe[self.names[pid]] = round(by_exe.get(self.names[pid], 0) + ms)
+        return {"cpu_ms": used_since(first, self.cpu, self.start) / 10_000, "by_exe": by_exe,
                 "switches": used_since(self.threads, self.switches, self.start),
                 "tcp": len(self.tcp), "udp": len(self.udp)}
 
@@ -1366,6 +1412,7 @@ class OnDemand:
             if meter.unreadable:
                 raise RuntimeError(f"could not read {len(meter.unreadable)} processes")
             r = meter.result()
+            self.note({"browser": name, "kind": "idle", "cpu_ms_by_exe": r["by_exe"], "processes": len(meter.procs)})
             return {"idle-cpu": r["cpu_ms"], "idle-switches": r["switches"], "idle-tcp": r["tcp"],
                     "idle-udp": r["udp"]}
         finally:
@@ -1387,14 +1434,15 @@ class OnDemand:
             meter.watch(VIDEO_SECONDS)
             if meter.unreadable:
                 raise RuntimeError(f"could not read {len(meter.unreadable)} processes")
-            cpu = meter.result()["cpu_ms"]
+            r = meter.result()
+            cpu = r["cpu_ms"]
             end = self.results.wait(key, 30, self._alive(proc, since))
             if end is None:
                 raise RuntimeError("no frame counts within 30 s of the end")
             q = end[1]
             if q.get("paused") or not q.get("total") or q.get("visibility") != "visible":
                 raise RuntimeError(f"playback stopped or was hidden: {q}")
-            self.note({"browser": name, "kind": "video", **q})
+            self.note({"browser": name, "kind": "video", "cpu_ms_by_exe": r["by_exe"], **q})
             return {"video-cpu": cpu, "video-dropped": q["dropped"]}
         finally:
             if meter:
@@ -2251,6 +2299,16 @@ def selftest():
     expect(",".join(METRICS) == "startup,memory,speedometer", "the default metric set (--metrics) is unchanged")
     expect("tabs" in SELECTABLE and "tabs-1" not in SELECTABLE and "jetstream" in SELECTABLE
            and all(r in ON_DEMAND_ROWS for rows in GROUPS.values() for r in rows), f"selectable: {SELECTABLE}")
+    for exe, cmd, want in (
+            ("chrome.exe", r'"C:\c\chrome.exe" --user-data-dir=C:\p --no-first-run http://x/', "chrome.exe main"),
+            ("chrome.exe", r'"C:\c\chrome.exe" --type=renderer --lang=en', "chrome.exe renderer"),
+            ("chrome.exe", r'chrome.exe --type=utility --utility-sub-type=media.mojom.MediaFoundationService --x',
+             "chrome.exe utility MediaFoundationService"),
+            ("firefox.exe", r'"C:\f\firefox.exe" -contentproc -isForBrowser -prefsHandle 1 {abc} 7 tab',
+             "firefox.exe tab"),
+            ("glyph.exe", r'"C:\g\glyph.exe" -contentproc {abc} 3 "rdd"', "glyph.exe rdd"),
+            ("glyph.exe", r'"C:\g\glyph.exe" -wait-for-browser -profile C:\p http://x/', "glyph.exe main")):
+        expect(process_kind(exe, cmd) == want, f"process_kind({cmd!r}) = {process_kind(exe, cmd)!r}")
     expect(used_since({"a": (1, 10), "b": (5, 3), "c": (2, 4)}, {"a": 15, "b": 7}, 3) == 12,
            "used_since: an old process counts from its first sighting, a new one from zero")
     data = {"browsers": {"Glyph": {}, "Firefox": {}}, "runner": {}, "settings": {}, "errors": [],
@@ -2412,6 +2470,11 @@ def selftest():
         print(f"  (Activity on this machine: {r})")
         expect(r["switches"] > 0 and r["tcp"] == 0 and not meter.unreadable, f"Activity: {r}")
         expect(seen_row, "Activity: the grandchild's loopback connection is in the TCP table")
+        own = win.k32.OpenProcess(0x1000, False, os.getpid())
+        try:
+            expect("selftest" in meter._command_line(own), f"command line: {meter._command_line(own)!r}")
+        finally:
+            win.k32.CloseHandle(own)
 
     if failures:
         for f in failures:

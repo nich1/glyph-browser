@@ -137,7 +137,13 @@ server the script runs on 127.0.0.1.
   adds to its `index.html` starts it as the "Run Benchmark" button does
   (`benchmarkController.startBenchmark()`, the button's `onclick`), once
   MotionMark has measured the display's frame rate
-  (`frameRateDeterminationComplete`, `resources/runner/motionmark.js`). At
+  (`frameRateDeterminationComplete`, `resources/runner/motionmark.js`).
+  MotionMark targets the common rate nearest the one it measures over 300
+  animation frames (`determineFrameRate`), and a score at another target is
+  not comparable: in run 49138429385 it measured 45 for Glyph and 60 for
+  Firefox and Chrome. So the script passes 60 on for every browser, and
+  records the rate measured (`results.json`, `on_demand_detail`,
+  `measured`). At
   the end the runner calls `didFinishLastIteration`
   (`resources/runner/benchmark-runner.js`, `runMultipleIterations`), whose
   `showResults` shows `scoreCalculator.score` (`motionmark.js`); the script
@@ -213,6 +219,11 @@ server the script runs on 127.0.0.1.
     a non-loopback address. UDP keeps no remote end, so these count
     sockets, not destinations.
 
+  `results.json` (`on_demand_detail`) also has the CPU time per kind of
+  process (Chrome's `--type`, the last argument of a Firefox or Glyph
+  child process, "main" for the process started without one), read from
+  each process's command line.
+
   This measures background work, not privacy: the summary gives counts,
   not where connections went. DNS lookups the browser hands to Windows are
   made by Windows' DNS client service, not a browser process, and do not
@@ -220,7 +231,8 @@ server the script runs on 127.0.0.1.
 - **Video** (`video`): a local page plays the clip muted (no browser plays
   sound by itself without a user's gesture), looped, in a 960 by 540
   element. From the `playing` event, the tree's CPU time is measured as for
-  `idle` over 60 seconds. The page then reports `getVideoPlaybackQuality()`'s
+  `idle` over 60 seconds, with the same split by kind of process in
+  `results.json`. The page then reports `getVideoPlaybackQuality()`'s
   dropped frames over the same 60 seconds, a row of its own: a browser that
   drops frames does less work. The measurement fails if the video is not
   1920 by 1080, stops, or the page was hidden. The codec is VP9 in WebM,
