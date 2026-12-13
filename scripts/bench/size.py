@@ -124,6 +124,8 @@ def measure(exe, download=None):
     out["folder_bytes"] = sum(out["entries"].values())
     out["folder_files"] = sum(tree_bytes(p)[1] if p.is_dir() else 1 for p in entries)
     if out["kind"] == "gecko":
+        sub = folder / "browser"
+        out["browser_entries"] = {p.name: entry_bytes(p) for p in sub.iterdir()} if sub.is_dir() else {}
         xul = folder / "xul.dll"
         out["xul_dll"] = xul.stat().st_size if xul.is_file() else None
         out["omni"] = {name: omni(folder / name) for name in OMNI}
@@ -142,12 +144,27 @@ def signed(n):
     return f"{n / 1024:+.0f} KB"
 
 
+MAIN_EXE = "(main executable)"
+
+
+def folder_rows(b):
+    """{path: bytes} for the install folder, without the containers broken
+    down elsewhere: omni.ja (its groups) and browser/ (its entries, but
+    browser/omni.ja, by groups). The main executable is one row whatever
+    its name, so glyph.exe against firefox.exe is a size difference, not a
+    removal and an addition."""
+    exe = PureWindowsPath(b["exe"]).name
+    rows = {(MAIN_EXE if k == exe else k): v for k, v in b["entries"].items() if k not in ("omni.ja", "browser")}
+    rows.update({f"browser/{k}": v for k, v in b.get("browser_entries", {}).items() if k != "omni.ja"})
+    return rows
+
+
 def differences(base, other):
     """[(where, path, base bytes, other bytes)] with the largest absolute
     differences first: install folder entries, then omni.ja groups."""
     rows = []
-    keys = set(base["entries"]) | set(other["entries"])
-    rows += [("folder", k, base["entries"].get(k, 0), other["entries"].get(k, 0)) for k in keys]
+    bf, of = folder_rows(base), folder_rows(other)
+    rows += [("folder", k, bf.get(k, 0), of.get(k, 0)) for k in set(bf) | set(of)]
     for name in OMNI:
         b = (base.get("omni") or {}).get(name) or {"groups": {}}
         o = (other.get("omni") or {}).get(name) or {"groups": {}}
@@ -265,7 +282,8 @@ def selftest():
         omni_file(ff / "browser" / "omni.ja", {"chrome/browser/x.js": "x" * 40})
         gl = tmp / "gl" / "glyph"
         (gl / "browser").mkdir(parents=True)
-        (gl / "glyph.exe").write_bytes(b"e" * 10)
+        (gl / "glyph.exe").write_bytes(b"e" * 12)
+        (gl / "browser" / "features").write_bytes(b"f" * 4)
         (gl / "xul.dll").write_bytes(b"x" * 90)
         (gl / "glyph.cfg").write_bytes(b"g" * 5)
         omni_file(gl / "omni.ja", {"chrome/global/a.js": "a" * 50, "modules/c.mjs": "c" * 20,
@@ -302,6 +320,11 @@ def selftest():
         expect(sizes == sorted(sizes, reverse=True), f"largest difference first: {rows}")
         expect(("folder", "crashreporter.exe", 7, 0) in rows and ("folder", "glyph.cfg", 0, 5) in rows,
                f"files only in one browser: {rows}")
+        expect(not any(r[0] == "folder" and r[1] in ("omni.ja", "browser", "browser/omni.ja") for r in rows),
+               f"containers broken down elsewhere are left out: {rows}")
+        expect(("folder", "browser/features", 0, 4) in rows, f"browser/'s other entries are rows: {rows}")
+        expect(("folder", MAIN_EXE, 10, 12) in rows and not any(r[1] in ("firefox.exe", "glyph.exe") for r in rows),
+               f"the main executable is one row: {rows}")
         expect(all(r[2] != r[3] for r in rows) and not any(r[1] == "modules/" for r in rows),
                "equal entries are left out")
 

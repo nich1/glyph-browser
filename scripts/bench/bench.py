@@ -911,20 +911,35 @@ MATCHED_POLICIES = {
 # so a user.js line decides them.
 MATCHED_PREFS = ("pref:privacy.resistFingerprinting=false", "pref:browser.topsites.contile.enabled=false")
 SETTINGS = ("own", "matched", "both")
-# Runs that may give no result without failing the job. On its own defaults
-# LibreWolf has Resist Fingerprinting on, whose clock is 16.667 ms
+# Runs that may give no result without failing the job: (metric, base
+# browser) -> (text every error of the run must contain, reason). Only a
+# browser measured as its base with no changes is covered. On its own
+# defaults LibreWolf has Resist Fingerprinting on, whose clock is 16.667 ms
 # (nsRFPService.cpp:538, :553-561): Speedometer can then measure a suite as
-# 0 ms and stop ("Got invalid 0-time total"). Its attempts and errors are
-# still in the summary.
-MAY_FAIL = {("speedometer", "LibreWolf"): "Resist Fingerprinting's clock (docs/BENCHMARKS.md)"}
+# 0 ms and stop with "Got invalid 0-time total". A hang or any other error
+# still fails the job.
+MAY_FAIL = {("speedometer", "LibreWolf"): (
+    "0-time total", "LibreWolf's own defaults turn on Resist Fingerprinting, whose 16.667 ms clock "
+    "makes Speedometer measure a suite as 0 ms and stop (docs/BENCHMARKS.md, Noise and limits)")}
 
 
-def missing_results(samples):
+def missing_results(samples, errors, specs):
     """(failing, allowed): "metric browser" with no result at all, split by
-    MAY_FAIL."""
-    empty = [(m, n) for m, per in samples.items() for n, v in per.items() if not v]
-    return ([f"{m} {n}" for m, n in empty if (m, n) not in MAY_FAIL],
-            [f"{m} {n}: {MAY_FAIL[(m, n)]}" for m, n in empty if (m, n) in MAY_FAIL])
+    MAY_FAIL. ERRORS are run()'s "metric browser: message" lines; SPECS maps
+    each browser to (base, changes)."""
+    failing, allowed = [], []
+    for m, per in samples.items():
+        for n, v in per.items():
+            if v:
+                continue
+            base, mods = specs.get(n, (n, []))
+            rule = MAY_FAIL.get((m, base))
+            own = [e for e in errors if e.startswith(f"{m} {n}: ")]
+            if rule and not mods and own and all(rule[0] in e for e in own):
+                allowed.append(f"{m} {n}: {rule[1]}")
+            else:
+                failing.append(f"{m} {n}")
+    return failing, allowed
 
 
 def parse_spec(spec, bases):
@@ -1370,6 +1385,8 @@ def run(args):
     bench.server.shutdown()
     shutil.rmtree(work, ignore_errors=True)
 
+    missing, allowed = missing_results(data["samples"], data["errors"], {n: (b, m) for n, b, m in specs})
+    data["allowed_no_result"] = allowed
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -1378,13 +1395,12 @@ def run(args):
         summary += "\nWindow as each page saw it (inner, outer, screen):\n\n"
         for n, w in data["window"].items():
             summary += f"- {n}: {w.get('inner')}, {w.get('outer')}, {w.get('screen')}\n"
+    if allowed:
+        summary += "\nAllowed to give no result:\n\n" + "".join(f"- {a}\n" for a in allowed)
     print(summary)
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as f:
             f.write(summary)
-    missing, allowed = missing_results(data["samples"])
-    if allowed:
-        print("No result, allowed: " + "; ".join(allowed), file=sys.stderr)
     if missing:
         print("No result at all for: " + ", ".join(missing), file=sys.stderr)
         return 1
@@ -1608,11 +1624,28 @@ def selftest():
                f"matched settings, without Chrome: {got}")
         got = expand_settings(specs, "both", kinds)
         expect(got[:3] == specs and [n for n, _, _ in got[3:]] == ["Glyph matched", "F p matched"], f"both: {got}")
-        expect(missing_results({"speedometer": {"LibreWolf": [], "LibreWolf matched": [], "Glyph": [1.0]},
-                                "memory": {"LibreWolf": []}})
-               == (["speedometer LibreWolf matched", "memory LibreWolf"],
-                   ["speedometer LibreWolf: " + MAY_FAIL[("speedometer", "LibreWolf")]]),
-               "only LibreWolf's own-defaults Speedometer may give no result")
+        zero = "speedometer LibreWolf: Speedometer failed: Error: Got invalid 0-time total for suite X: 0"
+        specs_lw = {"LibreWolf": ("LibreWolf", []), "LibreWolf matched": ("LibreWolf", ["matched"]),
+                    "LW rfp": ("LibreWolf", ["pref:a=b"]), "Glyph": ("Glyph", [])}
+        reason = MAY_FAIL[("speedometer", "LibreWolf")][1]
+        expect(missing_results({"speedometer": {"LibreWolf": [], "Glyph": [1.0]}}, [zero, zero], specs_lw)
+               == ([], ["speedometer LibreWolf: " + reason]),
+               "LibreWolf's own-defaults Speedometer may fail with the 0-time error")
+        hang = "speedometer LibreWolf: no result within 2400 s (exit code None)"
+        expect(missing_results({"speedometer": {"LibreWolf": []}}, [zero, hang], specs_lw)
+               == (["speedometer LibreWolf"], []), "a hang among the errors still fails the job")
+        expect(missing_results({"speedometer": {"LibreWolf": [], "LibreWolf matched": [1.0]}},
+                               [zero, hang.replace("LibreWolf:", "LibreWolf matched:")], specs_lw)
+               == ([], ["speedometer LibreWolf: " + reason]), "another browser's errors don't count")
+        expect(missing_results({"speedometer": {"LibreWolf": []}}, [], specs_lw)
+               == (["speedometer LibreWolf"], []), "no error recorded still fails the job")
+        expect(missing_results({"speedometer": {"LW rfp": [], "LibreWolf matched": []}},
+                               [zero.replace("LibreWolf:", "LW rfp:"),
+                                zero.replace("LibreWolf:", "LibreWolf matched:")], specs_lw)
+               == (["speedometer LW rfp", "speedometer LibreWolf matched"], []),
+               "a changed copy of LibreWolf is not covered")
+        expect(missing_results({"memory": {"LibreWolf": []}}, [zero.replace("speedometer", "memory")], specs_lw)
+               == (["memory LibreWolf"], []), "only Speedometer is covered")
         expect(expand_settings([("M", "Glyph", ["matched"])], "both", kinds) == [("M", "Glyph", ["matched"])],
                "a browser already matched is not matched twice")
         try:

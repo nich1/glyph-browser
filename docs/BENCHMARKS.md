@@ -71,7 +71,11 @@ sets, so a run can show that it took effect in each browser.
 Results are in the run's job summary and in its `bench-results` artifact
 (`results.json`: every sample, the browsers' versions, the runner, the
 errors, and the size report under `size`). Nothing fails on the numbers: the job fails only when a measurement
-produced no result at all for some browser.
+produced no result at all for some browser. One exception, `MAY_FAIL` in
+`bench.py`: LibreWolf's own-defaults Speedometer may give no result when
+every error of it is Speedometer's "0-time total" (see Noise and limits). A
+hang or any other error still fails the job, and the summary names the
+allowed one under "Allowed to give no result".
 
 ## What is compared
 
@@ -254,7 +258,10 @@ What the matched pass cannot match:
   package zip; for Firefox, `Firefox Setup <version>.exe`; for LibreWolf, the
   portable zip, which also holds its portable launcher and updater. Chrome
   has none: the runner's copy is preinstalled and its installer is not
-  available;
+  available. The downloads are packed differently (Glyph's zip, Firefox's
+  LZMA-compressed installer, LibreWolf's zip with its launcher), so the
+  Download column is not a measure of the browser and does not compare
+  across browsers; the folder does;
 - the **folder**: every file under the executable's folder, the browser as
   it would sit on disk. Chrome's is `chrome.exe`'s folder with only the
   newest version folder, the one that runs;
@@ -266,8 +273,12 @@ What the matched pass cannot match:
   `zipfile` cannot read; `scripts/ci/omnija.py` reads both.
 
 For Glyph and LibreWolf it then lists the largest differences from Firefox:
-top-level entries of the install folder, and directories two levels deep in
-each omni.ja (as stored). A part Glyph removes (the AI and translation code
+top-level entries of the install folder and of its `browser/` folder, and
+directories two levels deep in each omni.ja (as stored). The omni.ja files
+and `browser/` appear only through what is inside them, so no row counts
+twice, and the main executable is one row (`(main executable)`) whatever
+its name, so `glyph.exe` against `firefox.exe` is a difference in size, not
+a removal and an addition. A part Glyph removes (the AI and translation code
 patched out, say) shows there only if it was files of its own; code removed
 from inside `xul.dll` shows only as a smaller `xul.dll`, and a feature turned
 off by a setting shrinks nothing. Builds differ in more than removals, so
@@ -358,10 +369,12 @@ Mozilla's in other ways, among them thin LTO for C++ only and no
   Speedometer score is measured with a coarser ruler than the others'; use
   the matched pass to compare Speedometer. That clock can also measure a
   whole suite as 0 ms, and Speedometer then stops with "Got invalid 0-time
-  total for suite": two of three rounds in run 49152081928, and on a
-  desktop Ryzen 9 9900X. So LibreWolf's own-defaults Speedometer is the one
-  run allowed to give no result without failing the job (`MAY_FAIL` in
-  `bench.py`); its errors are still listed in the summary.
+  total for suite": two of three rounds in run 49152081928, three of three
+  in 49164474268, and on a desktop Ryzen 9 9900X. So LibreWolf's
+  own-defaults Speedometer, unchanged, is the one run allowed to give no
+  result without failing the job, and only when every error of it is that
+  one (`MAY_FAIL` in `bench.py`); its errors are still listed in the
+  summary.
 - Now and then a launch of any browser gives no report (in run 49152081928:
   Glyph, Firefox and both LibreWolf passes, a few launches out of hundreds,
   one Speedometer run that never finished). The browser's window is open
