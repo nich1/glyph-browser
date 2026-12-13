@@ -61,7 +61,6 @@ core.LOCKPREF. Exits 1 on any failure.
 import argparse
 import configparser
 import importlib.util
-import io
 import json
 import os
 import re
@@ -72,7 +71,6 @@ import sys
 import tarfile
 import tempfile
 import time
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -135,11 +133,14 @@ def read_omni(pkg, rel):
     data = pkg.read("omni.ja")
     if data is None:
         return None
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        try:
-            return z.read(rel)
-        except KeyError:
-            return None
+    # A build with profile-guided optimisation packages omni.ja in the
+    # optimized layout, which zipfile cannot read: scripts/ci/omnija.py
+    # reads both. Imported here, so that a copy of this file with no
+    # omni.ja to read (selftest) needs nothing else.
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "ci"))
+    import omnija
+
+    return omnija.read(data, rel)
 
 
 # The modules every run needs. Without them a package with none of Glyph's

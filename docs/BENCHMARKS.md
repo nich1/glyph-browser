@@ -2,18 +2,23 @@
 
 How fast Glyph is next to official Firefox of the same version and Google
 Chrome, measured the same way on every Windows build of main. The first use
-is to know where Glyph stands; the second is to see whether building with
-profile-guided optimisation and link-time optimisation (which Mozilla's
-release builds use and `build/mozconfig` does not) closes any gap with
-Firefox. For that, repeatability across runs matters more than the absolute
-numbers.
+is to know where Glyph stands; the second is to see how much of any gap with
+Firefox comes from how Glyph is built. Mozilla's release builds use
+profile-guided optimisation (PGO) and link-time optimisation (LTO). Every
+Glyph build uses thin LTO; the nightly and release builds also use PGO,
+and pull-request and push builds don't (`docs/BUILDING.md`, "Profile-guided
+optimisation"). For that, repeatability across runs matters more than the
+absolute numbers.
 
 ## Where it runs
 
 `.github/workflows/bench.yml` runs `scripts/bench/bench.py` on a
 `windows-2025` GitHub runner:
 
-- after each successful "Build (Windows x64)" run of main;
+- after each successful "Build (Windows x64)" run of main: the push builds,
+  without PGO, and the scheduled nightly build, with PGO. The run's
+  summary names the build run; `gh run view <id> --json event` says which
+  (`push` or `schedule`);
 - on a pull request that changes the benchmark itself (the workflow or
   `scripts/bench/`), against main's latest Windows build;
 - by hand (Actions, "Benchmark (Windows)", Run workflow), optionally with
@@ -142,9 +147,45 @@ noise; the "Run workflow" button makes one.
 
 For Glyph against Firefox, the summary also gives Glyph's median as a share
 of Firefox's. The two run the same engine at the same version, so a gap
-there comes from how they are built (Glyph's build has no profile-guided or
-link-time optimisation) or from what Glyph turns on or off (uBlock Origin,
-its settings). Chrome is there as an outside reference.
+there comes from how they are built (a push build of Glyph has thin LTO and
+no PGO; the nightly has thin LTO and PGO; Mozilla's release builds use
+both, with their own LTO settings) or from what Glyph turns on or off (uBlock Origin, its
+settings). Chrome is there as an outside reference.
+
+## PGO before and after
+
+Measured on 2026-12-12 for pull request #126: a Windows build without PGO
+(a pull-request build of 2149a08, run 48951123732) and one with it (of
+0b80396, run 49007288125). Between the two commits the files that go into
+the browser (`build/`, `patches/`, `settings/`, `branding/`, `extensions/`,
+`version` and `scripts/apply*`) differ only in two comment lines of
+`build/mozconfig`; the rest of the difference is CI. Each was benchmarked twice with five rounds against Firefox 162.0
+(Chrome not measured). GitHub gave every PGO run a different CPU model from
+its non-PGO pair, so the absolute numbers don't compare; Glyph's median as
+a share of Firefox's in the same run does.
+
+| Glyph / Firefox, median | Without PGO | With PGO |
+|---|---|---|
+| Speedometer 3.1 (higher is better) | 0.680, 0.673 | 0.852, 0.815 |
+| Cold startup (lower is better) | 1.297, 1.273 | 1.173, 1.244 |
+| Memory (lower is better) | 2.00, 2.24 | 2.38, 2.17 |
+
+| Run | Build | CPU | Speedometer, Glyph / Firefox | Startup ms | Memory MB |
+|---|---|---|---|---|---|
+| 48964820482 | without PGO | Intel Xeon Platinum 8573C | 10.1 / 14.9 | 2463 / 1899 | 958 / 478 |
+| 49036798849 | without PGO | Intel Xeon 6973P-C | 11.6 / 17.2 | 2216 / 1741 | 1094 / 489 |
+| 49031377170 | with PGO | AMD EPYC 9V74 | 16.5 / 19.4 | 1744 / 1486 | 1150 / 484 |
+| 49036801049 | with PGO | AMD EPYC 9V74 | 14.5 / 17.8 | 1923 / 1546 | 1052 / 485 |
+
+PGO closes about half of Glyph's Speedometer gap with Firefox: from about
+two thirds of Firefox's score to about five sixths, in both pairs. Startup
+moves a little in Glyph's favour, by less than the spread between the two
+runs of each build. Memory doesn't change: the two kinds of build overlap,
+and Glyph's spread here (up to 29%) is larger than any difference
+(`docs/perf/memory.md` explains what makes up Glyph's number). The rest of
+the Speedometer gap was not traced; Glyph's builds still differ from
+Mozilla's in other ways, among them thin LTO for C++ only and no
+`MOZILLA_OFFICIAL` (`build/mozconfig`).
 
 ## Noise and limits
 

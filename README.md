@@ -20,8 +20,8 @@ beta: expect rough edges.
   take a Linux build from CI ([docs/BUILDING.md](docs/BUILDING.md), "Getting a
   build without building").
 - **Testers:** nightly pre-releases are starting, under the `nightly` tag:
-  each is the newest build of `main` that passed the Windows test. They are
-  for testing, not daily use.
+  each is the newest nightly build of `main` that passed the Windows test,
+  built with profile-guided optimisation. They are for testing, not daily use.
 - **Updates:** Glyph does not update itself yet. Install each new release
   over the old one; a built-in updater is planned.
 
