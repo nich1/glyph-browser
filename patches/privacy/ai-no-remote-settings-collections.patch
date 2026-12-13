@@ -1,0 +1,75 @@
+Glyph: never import or sync the remaining AI Remote Settings collections.
+
+docs/DECISIONS.md (AI features) records the owner's choice of 2026-12-13:
+the remaining AI data collections are removed. Line numbers are Firefox
+162.0's.
+
+The seven collections:
+- Smart Window's telemetry prompts and triggers, "ai-window-telemetry-prompts"
+  and "ai-window-telemetry-triggers" (browser/components/aiwindow/models/
+  TelemetryUtils.sys.mjs:57-58), and the heading font of about:smartpage,
+  "ai-window-aitab" (browser/components/aiwindow/ui/modules/
+  AITabHeadingFont.sys.mjs:11);
+- the ML engine's runtime, inference options and model allow and deny list,
+  "ml-onnx-runtime", "ml-inference-options" and "ml-model-allow-deny-list"
+  (toolkit/components/ml/actors/MLEngineParent.sys.mjs:50, :56-57), and its
+  words block list, "ml-inference-words-block-list" (toolkit/components/ml/
+  content/Utils.sys.mjs:62).
+
+Firefox ships no dump of any of them (services/settings/dumps/main/moz.build
+lists none), and every reader is off in Glyph: Smart Window is locked off
+(settings/glyph.cfg, the AIControls policy) and the ML engine refuses to
+start (browser.ml.enable, toolkit/components/ml/content/
+EngineProcess.sys.mjs:1227-1232). What could still bring them in is Remote
+Settings itself: its startup bundle, downloaded the first time a client with
+no local data and no dump is read (services/settings/
+RemoteSettingsClient.sys.mjs:505), imports every collection it carries and
+registers a client for each (services/settings/remote-settings.sys.mjs:
+258-339), and a poll syncs every listed collection with a registered client,
+a local database or a dump (:188-216, :531-545).
+
+What this patch changes: the seven are added to GLYPH_REMOVED_COLLECTIONS,
+which patches/privacy/doh-no-remote-settings.patch declares. That set's
+checks make a poll find no client for them (_client) and the bundle skip
+them, even in a profile whose database an earlier build filled.
+
+Why a new patch that adds to the set, rather than one more entry in its
+literal: smartwindow-no-prompts.patch and translations-off.patch each grew
+the literal, so a hunk there has the previous patch's lines as context and
+depends on the byte order the patches apply in. This hunk's context is
+Firefox's own lines below the set, so it applies whatever order the
+patches run in; it needs doh-no-remote-settings.patch only for the set
+itself, which is declared above it in the module.
+
+Checked by tests/runtime/ai_off_check.py.
+---
+diff --git a/services/settings/remote-settings.sys.mjs b/services/settings/remote-settings.sys.mjs
+index 685b9c1..61da843 100644
+--- a/services/settings/remote-settings.sys.mjs
++++ b/services/settings/remote-settings.sys.mjs
+@@ -53,6 +53,25 @@ ChromeUtils.defineLazyGetter(lazy, "gPrefs", () => {
+ });
+ ChromeUtils.defineLazyGetter(lazy, "console", () => lazy.Utils.log);
+ 
++// Glyph: AI data that is never imported or synced either (docs/DECISIONS.md
++// in Glyph's repository, "AI features", chosen 2026-12-13). Smart Window's
++// telemetry prompts and triggers and its about:smartpage font, and the ML
++// engine's runtime, inference options, model allow and deny list and words
++// block list. GLYPH_REMOVED_COLLECTIONS is declared above by
++// patches/privacy/doh-no-remote-settings.patch; this adds to it, so this
++// patch needs that one but not the order they apply in.
++for (const name of [
++  "ai-window-telemetry-prompts",
++  "ai-window-telemetry-triggers",
++  "ai-window-aitab",
++  "ml-onnx-runtime",
++  "ml-inference-options",
++  "ml-model-allow-deny-list",
++  "ml-inference-words-block-list",
++]) {
++  GLYPH_REMOVED_COLLECTIONS.add(name);
++}
++
+ ChromeUtils.defineLazyGetter(lazy, "gSyncHistory", () => {
+   const prefSize = lazy.gPrefs.getIntPref(PREF_SETTINGS_SYNC_HISTORY_SIZE, 100);
+   const size = Math.min(Math.max(prefSize, 1000), 10);
