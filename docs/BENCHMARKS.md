@@ -356,10 +356,18 @@ Mozilla's in other ways, among them thin LTO for C++ only and no
   coarsens the clock to 16.667 ms (`nsRFPService.cpp:538`, `:553-561`).
   Speedometer measures each step with that clock, so LibreWolf's own-defaults
   Speedometer score is measured with a coarser ruler than the others'; use
-  the matched pass to compare Speedometer. On a fast machine that clock can
-  measure a whole suite as 0 ms, and Speedometer then stops with "Got
-  invalid 0-time total for suite" (seen on a desktop Ryzen 9 9900X, not on
-  the runners). Resist Fingerprinting also sizes
+  the matched pass to compare Speedometer. That clock can also measure a
+  whole suite as 0 ms, and Speedometer then stops with "Got invalid 0-time
+  total for suite": two of three rounds in run 49152081928, and on a
+  desktop Ryzen 9 9900X. So LibreWolf's own-defaults Speedometer is the one
+  run allowed to give no result without failing the job (`MAY_FAIL` in
+  `bench.py`); its errors are still listed in the summary.
+- Now and then a launch of any browser gives no report (in run 49152081928:
+  Glyph, Firefox and both LibreWolf passes, a few launches out of hundreds,
+  one Speedometer run that never finished). The browser's window is open
+  with few processes and the page never reports; the cause was not found.
+  More than one round leaves room for it: the job fails only when a browser
+  has no result at all for a metric. Resist Fingerprinting also sizes
   new windows itself (LibreWolf sets `privacy.window.maxInnerWidth` and
   `maxInnerHeight`), so its window may differ from the requested 1024 by
   768: the summary gives the size each page saw.

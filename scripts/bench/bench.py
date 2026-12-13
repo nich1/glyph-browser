@@ -911,6 +911,20 @@ MATCHED_POLICIES = {
 # so a user.js line decides them.
 MATCHED_PREFS = ("pref:privacy.resistFingerprinting=false", "pref:browser.topsites.contile.enabled=false")
 SETTINGS = ("own", "matched", "both")
+# Runs that may give no result without failing the job. On its own defaults
+# LibreWolf has Resist Fingerprinting on, whose clock is 16.667 ms
+# (nsRFPService.cpp:538, :553-561): Speedometer can then measure a suite as
+# 0 ms and stop ("Got invalid 0-time total"). Its attempts and errors are
+# still in the summary.
+MAY_FAIL = {("speedometer", "LibreWolf"): "Resist Fingerprinting's clock (docs/BENCHMARKS.md)"}
+
+
+def missing_results(samples):
+    """(failing, allowed): "metric browser" with no result at all, split by
+    MAY_FAIL."""
+    empty = [(m, n) for m, per in samples.items() for n, v in per.items() if not v]
+    return ([f"{m} {n}" for m, n in empty if (m, n) not in MAY_FAIL],
+            [f"{m} {n}: {MAY_FAIL[(m, n)]}" for m, n in empty if (m, n) in MAY_FAIL])
 
 
 def parse_spec(spec, bases):
@@ -1368,7 +1382,9 @@ def run(args):
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as f:
             f.write(summary)
-    missing = [f"{m} {n}" for m, per in data["samples"].items() for n, v in per.items() if not v]
+    missing, allowed = missing_results(data["samples"])
+    if allowed:
+        print("No result, allowed: " + "; ".join(allowed), file=sys.stderr)
     if missing:
         print("No result at all for: " + ", ".join(missing), file=sys.stderr)
         return 1
@@ -1592,6 +1608,11 @@ def selftest():
                f"matched settings, without Chrome: {got}")
         got = expand_settings(specs, "both", kinds)
         expect(got[:3] == specs and [n for n, _, _ in got[3:]] == ["Glyph matched", "F p matched"], f"both: {got}")
+        expect(missing_results({"speedometer": {"LibreWolf": [], "LibreWolf matched": [], "Glyph": [1.0]},
+                                "memory": {"LibreWolf": []}})
+               == (["speedometer LibreWolf matched", "memory LibreWolf"],
+                   ["speedometer LibreWolf: " + MAY_FAIL[("speedometer", "LibreWolf")]]),
+               "only LibreWolf's own-defaults Speedometer may give no result")
         expect(expand_settings([("M", "Glyph", ["matched"])], "both", kinds) == [("M", "Glyph", ["matched"])],
                "a browser already matched is not matched twice")
         try:
