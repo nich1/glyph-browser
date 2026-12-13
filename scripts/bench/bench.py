@@ -345,7 +345,8 @@ addEventListener("load", () => {
 # VIDEO_SECONDS later with the frame counts of getVideoPlaybackQuality.
 # play() is called after the listeners are attached, not the autoplay
 # attribute, so "playing" cannot fire before the script runs, and a refused
-# play() is reported with its reason.
+# play() is reported with its reason. Until playback starts, the page posts
+# its state to k-state every 5 s, for the error if it never does.
 VIDEO_PAGE = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>video</title>
 <style>video { width: 960px; height: 540px; display: block; }</style>
@@ -356,7 +357,10 @@ const q = new URLSearchParams(location.search);
 const v = document.querySelector("video");
 const post = (to, body) => fetch("%RESULT%" + to, {method: "POST", body: JSON.stringify(body)});
 v.addEventListener("error", () => post(q.get("t"), {error: "video error " + (v.error && v.error.code)}));
+const state = setInterval(() => post(q.get("k") + "-state", {visibility: document.visibilityState,
+  readyState: v.readyState, networkState: v.networkState, error: v.error && v.error.code}), 5000);
 v.addEventListener("playing", () => {
+  clearInterval(state);
   post(q.get("t"), {kind: "video", size: [v.videoWidth, v.videoHeight], visibility: document.visibilityState});
   setTimeout(() => {
     const p = v.getVideoPlaybackQuality();
@@ -1430,7 +1434,9 @@ class OnDemand:
         meter = None
         try:
             if report is None:
-                raise RuntimeError(f"playback did not start within {STARTUP_TIMEOUT} s (exit code {proc.poll()})")
+                last = self.results.wait(key + "-state", 0)
+                raise RuntimeError(f"playback did not start within {STARTUP_TIMEOUT} s (exit code {proc.poll()}); "
+                                   f"the page's last state: {last and last[1]}")
             body = report[1]
             if body.get("error") or body.get("size") != [1920, 1080] or body.get("visibility") != "visible":
                 raise RuntimeError(f"playback: {body}")
