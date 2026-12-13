@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Runtime check: every AI feature is off, as docs/DECISIONS.md chose on 2026-12-11,
-page translation too and Smart Window's prompts removed, chosen 2026-12-12.
+page translation too and Smart Window's prompts removed, chosen 2026-12-12, and
+the remaining AI startup code, data collections, about:translations and new-tab
+inferred personalization removed or locked off, chosen 2026-12-13.
 
     tests/runtime/ai_off_check.py --browser PATH [--wait S]
 
@@ -55,15 +57,22 @@ browser:
    Utils.sys.mjs:62), where the WASM runtime and model options come from;
    and no "ml-model-download-progress" notification
    (toolkit/components/ml/ipc/HWInferenceParent.cpp:163).
-   The same for Smart Window's prompts (SW_COLLECTIONS) and the translations
-   collections (TRANSLATIONS_COLLECTIONS): no request, no log line, no local
-   data, from startup (AIWindow.init read the prompts at every start,
-   browser/components/aiwindow/ui/aiwindow.manifest:6, AIWindow.sys.mjs:164)
-   through Settings (whose general pane read the language models' collection
-   whatever the prefs, browser/components/preferences/main.js:254, :776) and
-   about:translations, which the check opens. None of their dumps is
-   packaged (Utils.hasLocalDump, services/settings/Utils.sys.mjs:415-427).
-   Then a Remote Settings startup bundle and a poll whose answers list them
+   The same for Smart Window's collections (SW_COLLECTIONS: its prompts, its
+   telemetry prompts and triggers and about:smartpage's font), the
+   translations collections (TRANSLATIONS_COLLECTIONS) and new-tab inferred
+   personalization's location grid (NEWTAB_COLLECTIONS): no request, no log
+   line, no local data, from startup (AIWindow.init read the prompts at every
+   start, browser/components/aiwindow/ui/aiwindow.manifest:6,
+   AIWindow.sys.mjs:164) through Settings (whose general pane read the
+   language models' collection whatever the prefs, browser/components/
+   preferences/main.js:254, :776), about:translations and about:newtab, which
+   the check opens. None of their dumps is packaged (Utils.hasLocalDump,
+   services/settings/Utils.sys.mjs:415-427). No request goes to Merino or
+   the stories feed (newtab_network_check.py's FEED_HOSTS), where inferred
+   personalization's location and model come from.
+   Then a Remote Settings startup bundle and a poll whose answers list every
+   collection above but the grid (SKIPPED: the ML engine's four are in it
+   since 2026-12-13)
    (doh_remote_settings_check.py's BUNDLE and POLL: Remote Settings syncs in
    a poll every listed collection with a registered client, a local
    database or a packaged dump, services/settings/remote-settings.sys.mjs:
@@ -98,7 +107,39 @@ browser:
      toolkit/modules/ActorManagerParent.sys.mjs:647, :925-945), and the
      context menu has no "Translate selection" item (#context-translate-
      selection, browser/base/content/nsContextMenu.sys.mjs:2792-2805).
+6. The AI startup hooks are gone (HOOKS, patches/privacy/
+   ai-no-startup-hooks.patch): once startup's idle tasks have run, no
+   category entry names AIWindow.init, onFirstWindowReady, uninit or
+   unloadWindow, MonitorAgent.init or uninit, FxaSignedInWatcher.init,
+   LinkPreview.init or GenAI.init; the modules only they loaded (UNLOADED)
+   are not loaded, GenAI.sys.mjs included; and the state each init left is
+   absent: AIWindow is not initialized and has no state for the window,
+   AIWindowToolbarButtons observes neither the locale nor the region, and
+   the window has no link-preview-card element. It runs first, before the
+   steps that import GenAI, LinkPreview and AIWindow themselves. The
+   smoke and compat tests (tests/compat) show normal browsing still works.
+7. about:translations is gone (patches/privacy/
+   translations-no-about-page.patch): opening it shows the same error page
+   as an about: address Firefox never had (UNKNOWN_ABOUT), no about: module
+   is registered for it, its page is not packaged, the app menu's More tools
+   has no button for it and TranslationsParent.openAboutTranslationsPage
+   opens nothing.
+8. New-tab inferred personalization is off (settings/glyph.cfg): after
+   about:newtab opens, Activity Stream has not created its feed, neither
+   its module nor the location grid's is loaded and no interest vector was
+   computed; its three prefs are locked false (step 1) and it fetched
+   nothing (step 4).
 
+A build of main before the decisions of 2026-12-13 (a Windows build of
+2026-12-11 with main's settings/ and its patched remote-settings.sys.mjs,
+TranslationsParent.sys.mjs and Smart Window Utils.sys.mjs swapped in, run
+2026-12-13) fails 6 (every
+hook listed, every module loaded, AIWindow initialized,
+AIWindowToolbarButtons observing, the card defined), 7 (about:translations
+loads its page, the module is registered, the button is there), 8 (the feed
+created, its module loaded) and 4 for the seven collections added to the
+skip set (the bundle instantiates a client for each and the poll asks the
+local server for each), and the three new prefs in 1.
 A build of main before the AI decision fails 1, 2, 3, 4 and 5: no policy,
 the prefs unlocked, the features available; createEngine asks Remote
 Settings for the ML runtime (logged, step 4) and builds the model hub
@@ -196,6 +237,14 @@ PREFS = [
     ("browser.urlbar.quicksuggest.mlEnabled", False, True),
     ("browser.urlbar.yelp.mlEnabled", False, True),
     ("browser.preferences.aiControls", False, True),
+    # New-tab inferred personalization (chosen 2026-12-13): the feed is not
+    # started (browser/extensions/newtab/lib/ActivityStream.sys.mjs:2884-2889,
+    # :2968-2971), and both of its switches are off (:1323-1328, :1404-1409).
+    ("browser.newtabpage.activity-stream.feeds.inferredpersonalizationfeed", False, True),
+    ("browser.newtabpage.activity-stream.discoverystream.sections.personalization.inferred.enabled",
+     False, True),
+    ("browser.newtabpage.activity-stream.discoverystream.sections.personalization.inferred.user.enabled",
+     False, True),
 ]
 
 POLICY = {
@@ -224,8 +273,14 @@ ML_COLLECTIONS = [
     "ml-onnx-runtime", "ml-inference-options", "ml-model-allow-deny-list",
     "ml-inference-words-block-list",
 ]
-# Smart Window's prompts, removed by patches/privacy/smartwindow-no-prompts.patch.
-SW_COLLECTIONS = ["ai-window-prompts"]
+# Smart Window's prompts, removed by patches/privacy/smartwindow-no-prompts.patch,
+# and its telemetry prompts and triggers (browser/components/aiwindow/models/
+# TelemetryUtils.sys.mjs:57-58) and about:smartpage's font (browser/components/
+# aiwindow/ui/modules/AITabHeadingFont.sys.mjs:11), which
+# patches/privacy/ai-no-remote-settings-collections.patch adds to the skip set
+# with the ML engine's four.
+SW_COLLECTIONS = ["ai-window-prompts", "ai-window-telemetry-prompts", "ai-window-telemetry-triggers",
+                  "ai-window-aitab"]
 # The translations collections: the language models and the translation
 # engine (toolkit/components/translations/TranslationsUtils.mjs:39-49), and
 # the older names whose dumps Firefox 162 still ships
@@ -233,12 +288,60 @@ SW_COLLECTIONS = ["ai-window-prompts"]
 # (patches/privacy/translations-off.patch).
 TRANSLATIONS_COLLECTIONS = ["translations-models-v2", "translations-wasm-v2",
                             "translations-models", "translations-wasm"]
-WATCHED = ML_COLLECTIONS + SW_COLLECTIONS + TRANSLATIONS_COLLECTIONS
+# What the bundle and the poll must skip: every collection above.
+SKIPPED = ML_COLLECTIONS + SW_COLLECTIONS + TRANSLATIONS_COLLECTIONS
+# New-tab inferred personalization's location grid
+# (browser/extensions/newtab/lib/InferredModel/LocationInterestGrid.sys.mjs:10,
+# :26-30): never read, since the feed is not started. It is not in the skip
+# set, so the bundle and poll do not list it.
+NEWTAB_COLLECTIONS = ["newtab-location-interest-grid"]
+WATCHED = SKIPPED + NEWTAB_COLLECTIONS
 # Packaged dumps that must be gone.
 NO_DUMP = SW_COLLECTIONS + ["translations-models", "translations-wasm"]
 # Remote Settings' bundle and poll must still read and sync this one, which
 # Firefox ships a dump of (services/settings/dumps/main/moz.build:26).
 CONTROL = "example"
+
+# The AI code Firefox started with every AI feature off, unhooked by
+# patches/privacy/ai-no-startup-hooks.patch (chosen 2026-12-13): (category,
+# module, function) of each manifest line it removes, from
+# browser/components/aiwindow/ui/aiwindow.manifest:1-7 and
+# browser/components/BrowserComponents.manifest:73, :206.
+HOOKS = [
+    ("browser-first-window-ready", "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs",
+     "AIWindow.onFirstWindowReady"),
+    ("browser-idle-startup", "moz-src:///browser/components/aiwindow/models/agents/MonitorAgent.sys.mjs",
+     "MonitorAgent.init"),
+    ("browser-idle-startup", "moz-src:///browser/components/aiwindow/models/auth/FxaSignedInWatcher.sys.mjs",
+     "FxaSignedInWatcher.init"),
+    ("browser-quit-application-granted", "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs",
+     "AIWindow.uninit"),
+    ("browser-quit-application-granted",
+     "moz-src:///browser/components/aiwindow/models/agents/MonitorAgent.sys.mjs", "MonitorAgent.uninit"),
+    ("browser-window-delayed-startup", "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs",
+     "AIWindow.init"),
+    ("browser-window-unload", "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs",
+     "AIWindow.unloadWindow"),
+    ("browser-window-delayed-startup", "moz-src:///browser/components/genai/LinkPreview.sys.mjs",
+     "LinkPreview.init"),
+    ("browser-idle-startup", "moz-src:///browser/components/genai/GenAI.sys.mjs", "GenAI.init"),
+]
+# Modules only those hooks loaded at startup: none may be loaded once
+# startup's idle tasks have run. GenAI.sys.mjs runs GenAI.init as it loads
+# (browser/components/genai/GenAI.sys.mjs:2654), so it must not be loaded at
+# all. AIWindow.sys.mjs is loaded by browser.js whatever the
+# hooks, and AIWindowToolbarButtons.sys.mjs on every location change
+# (browser/base/content/browser.js:2353, AIWindow.updateImmersiveView,
+# AIWindow.sys.mjs:1019-1024), so their init is judged by its effects
+# instead.
+UNLOADED = [
+    "moz-src:///browser/components/aiwindow/ui/modules/SmartWindowTelemetry.sys.mjs",
+    "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsToolbar.sys.mjs",
+    "moz-src:///browser/components/aiwindow/models/agents/MonitorAgent.sys.mjs",
+    "moz-src:///browser/components/aiwindow/models/auth/FxaSignedInWatcher.sys.mjs",
+    "moz-src:///browser/components/genai/LinkPreview.sys.mjs",
+    "moz-src:///browser/components/genai/GenAI.sys.mjs",
+]
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Glyph AI check</title></head>
@@ -274,6 +377,50 @@ if (!window.__glyphMlProgress) {
 }
 return true;
 """
+
+# Waits for startup's idle tasks, which run the browser-idle-startup listeners
+# (moz-src:///browser/components/BrowserGlue.sys.mjs:971-975; the promise
+# resolves after them, :1205-1216), then reads the category entries, the
+# modules and AIWindow's and LinkPreview's per-window state.
+STARTUP = _async("""
+const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+const { BrowserInitState } = ChromeUtils.importESModule("moz-src:///browser/components/BrowserGlue.sys.mjs");
+const idle = await Promise.race([BrowserInitState.startupIdleTaskPromise.then(() => true),
+                                 new Promise(r => setTimeout(() => r(false), 120000))]);
+const [hooks, modules] = arguments;
+const entries = {};
+for (const [category] of hooks) {
+  entries[category] ??= [...Services.catMan.enumerateCategory(category)].map(e => [e.entry, e.value]);
+}
+const hooked = hooks.filter(([category, url, fn]) =>
+  entries[category].some(([entry, value]) => entry.split("#")[0] == url && value == fn)).map(h => h[2]);
+const loaded = modules.filter(url => Cu.isESModuleLoaded(url));
+const aiWindowLoaded = Cu.isESModuleLoaded(
+  "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs");
+const { AIWindow } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs");
+const win = Services.wm.getMostRecentWindow("navigator:browser");
+// AIWindowToolbarButtons.init observes the app locale and the region
+// (AIWindowToolbarButtons.sys.mjs:81-87); nothing else adds it as an observer.
+const buttons = "moz-src:///browser/components/aiwindow/ui/modules/AIWindowToolbarButtons.sys.mjs";
+let buttonsObserving = null;
+if (Cu.isESModuleLoaded(buttons)) {
+  const { AIWindowToolbarButtons } = ChromeUtils.importESModule(buttons);
+  buttonsObserving = ["intl:app-locales-changed", "browser-region-updated"].filter(topic =>
+    [...Services.obs.enumerateObservers(topic)].some(o => o === AIWindowToolbarButtons ||
+                                                         o.wrappedJSObject === AIWindowToolbarButtons));
+}
+return {
+  idle, hooked, loaded, aiWindowLoaded, buttonsObserving,
+  // Both set by the first AIWindow.init (AIWindow.sys.mjs:115-117, :165).
+  aiWindowInitialized: AIWindow._initialized,
+  aiWindowState: AIWindow._windowStates.has(win),
+  // Defined in the window by LinkPreview.init (LinkPreview.sys.mjs:519-530).
+  linkPreviewCard: !!win.customElements.get("link-preview-card"),
+  // A control: these entries must still be read, or the check reads nothing.
+  control: entries["browser-idle-startup"].length,
+};
+""")
 
 READ_PREFS = """
 const P = Services.prefs;
@@ -459,15 +606,72 @@ const { TranslationsParent } = ChromeUtils.importESModule("resource://gre/actors
 return { actor, enabled: TranslationsParent.AIFeature.isEnabled };
 """
 
-OPEN_ABOUT_TRANSLATIONS = """
-const tab = gBrowser.addTrustedTab("about:translations");
+OPEN_URL = """
+const tab = gBrowser.addTrustedTab(arguments[0]);
 gBrowser.selectedTab = tab;
 return true;
 """
 
-ABOUT_TRANSLATIONS_READY = """
+# The selected tab once it has finished loading arguments[0]: the document
+# it shows (an error page's address names the error) and its title.
+LOADED = """
 const b = gBrowser.selectedBrowser;
-return b.currentURI.spec == "about:translations" && !b.webProgress.isLoadingDocument;
+if (b.currentURI.spec != arguments[0] || b.webProgress.isLoadingDocument || !b.documentURI) {
+  return null;
+}
+return { document: b.documentURI.spec, title: b.contentTitle };
+"""
+
+# about:translations is gone (patches/privacy/translations-no-about-page.patch):
+# no about: module for it (docshell/build/components.conf:45,
+# docshell/base/nsAboutRedirector.cpp:229-234), its page is not packaged
+# (toolkit/components/translations/jar.mn:6-8), the app menu's More tools has
+# no button for it (browser/base/content/appmenu-viewcache.inc.xhtml:496-499),
+# and TranslationsParent.openAboutTranslationsPage, which that button's
+# command and the Translate quick action call (browser/base/content/
+# browser-sets.js:154-158, browser/components/urlbar/
+# QuickActionsLoaderDefault.sys.mjs:307-310), opens nothing.
+ABOUT_TRANSLATIONS_GONE = _async("""
+const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+const out = {};
+out.module = "@mozilla.org/network/protocol/about;1?what=translations" in Cc;
+out.control = "@mozilla.org/network/protocol/about;1?what=preferences" in Cc;
+try {
+  const r = await fetch("chrome://global/content/translations/about-translations.html");
+  out.page = r.ok ? "packaged" : "status " + r.status;
+} catch (e) {
+  out.page = "absent";
+}
+const moreTools = PanelMultiView.getViewNode(document, "appmenu-moreTools");
+out.menuButton = !!moreTools?.querySelector("#appmenu-abouttranslations-button");
+out.moreToolsView = !!moreTools;
+const { TranslationsParent } = ChromeUtils.importESModule("resource://gre/actors/TranslationsParent.sys.mjs");
+const before = gBrowser.tabs.length;
+await TranslationsParent.openAboutTranslationsPage({ browserWindow: window, targetLanguage: "en" });
+await new Promise(r => setTimeout(r, 2000));
+out.tabsOpened = gBrowser.tabs.length - before;
+out.selected = gBrowser.selectedBrowser.currentURI.spec;
+return out;
+""")
+
+# New-tab inferred personalization: Activity Stream's store, after about:newtab
+# has opened. The feed is created only while its pref is true
+# (browser/extensions/newtab/lib/Store.sys.mjs:133-137, :100-107); its module
+# and the location grid's load only with it
+# (ActivityStream.sys.mjs:30-31, InferredPersonalizationFeed.sys.mjs:16-17).
+NEWTAB_STATE = """
+const { AboutNewTab } = ChromeUtils.importESModule("resource:///modules/AboutNewTab.sys.mjs");
+const as = AboutNewTab.activityStream;
+const store = as?.initialized ? as.store : null;
+if (!store) {
+  return null;
+}
+return {
+  feeds: [...store.feeds.keys()],
+  inferred: store.getState().InferredPersonalization,
+  feedModule: Cu.isESModuleLoaded("resource://newtab/lib/InferredPersonalizationFeed.sys.mjs"),
+  gridModule: Cu.isESModuleLoaded("resource://newtab/lib/InferredModel/LocationInterestGrid.sys.mjs"),
+};
 """
 
 NETWORK = _async("""
@@ -479,6 +683,19 @@ for (const c of arguments[0]) {
 return { db, channels: (window.__glyphNet || []).map(r => r.url),
          progress: window.__glyphMlProgress || [], direct: window.__glyphDirect || [] };
 """)
+
+
+# An about: page Firefox has never had.
+UNKNOWN_ABOUT = "about:glyph-no-such-page"
+
+
+def error_of(document):
+    """The error an error page's address names (about:neterror?e=...), or the
+    address itself for any other document."""
+    if not document.startswith("about:neterror"):
+        return document
+    query = urlsplit(document).query
+    return dict(p.split("=", 1) for p in query.split("&") if "=" in p).get("e", "")
 
 
 def serve(work):
@@ -548,6 +765,23 @@ def run_session(run, net, rs, args, work, check):
         check("startup finished (browser-first-window-ready listeners ran)", wait_for(lambda: script(READY), 60))
         time.sleep(args.wait)
 
+        # 6. The AI startup hooks, first: the later steps import GenAI,
+        # LinkPreview and AIWindow themselves.
+        su = script(STARTUP, [list(h) for h in HOOKS], UNLOADED)
+        print(f"[capture] startup: {json.dumps(su)}")
+        check("startup's idle tasks finished", su["idle"] is True, su)
+        check("the category manager still lists startup's other idle listeners", su["control"] > 0, su)
+        for _, _, fn in HOOKS:
+            check(f"no startup hook runs {fn}", fn not in su["hooked"], su["hooked"])
+        for url in UNLOADED:
+            check(f"{url.rsplit('/', 1)[-1]} is not loaded after startup", url not in su["loaded"], su["loaded"])
+        check("AIWindow.init never ran (AIWindow is not initialized and holds no state for the window)",
+              su["aiWindowInitialized"] is False and su["aiWindowState"] is False, su)
+        check("AIWindowToolbarButtons.init never ran (it observes neither the locale nor the region)",
+              not su["buttonsObserving"], su)
+        check("LinkPreview.init never ran in the window (no link-preview-card element defined)",
+              su["linkPreviewCard"] is False, su)
+
         # 1. Prefs and policy, read before the check changes anything.
         prefs = script(READ_PREFS, [p for p, _, _ in PREFS])
         got = {p["name"]: p for p in prefs}
@@ -616,12 +850,44 @@ def run_session(run, net, rs, args, work, check):
             check("Settings has no AI Controls category button", st["button"] in ("absent", "hidden"), st)
             check("Settings has no AI Controls pane", st["pane"] == "absent" and st["managerVisible"] is not True, st)
 
-        # about:translations, which asked for the language models as it
-        # loaded (toolkit/components/translations/content/
-        # about-translations.mjs:550).
-        script(OPEN_ABOUT_TRANSLATIONS)
-        check("about:translations loaded", wait_for(lambda: script(ABOUT_TRANSLATIONS_READY), 30))
+        # 7. about:translations fails as an about: page Firefox does not have
+        # does, and nothing opens it.
+        pages = {}
+        for url in ("about:translations", UNKNOWN_ABOUT):
+            script(OPEN_URL, url)
+            pages[url] = wait_for(lambda: script(LOADED, url), 30)
+            time.sleep(1)
+            pages[url] = script(LOADED, url) or pages[url]
+        print(f"[capture] about pages: {json.dumps(pages)}")
+        gone, unknown = pages["about:translations"], pages[UNKNOWN_ABOUT]
+        check(f"{UNKNOWN_ABOUT} shows an error page", unknown and unknown["document"].startswith("about:neterror"),
+              unknown)
+        check(f"about:translations shows the same error page as {UNKNOWN_ABOUT}",
+              gone and unknown and error_of(gone["document"]) == error_of(unknown["document"]), pages)
+        tg = script(ABOUT_TRANSLATIONS_GONE)
+        print(f"[capture] about:translations: {json.dumps(tg)}")
+        check("no about: module is registered for about:translations", tg["module"] is False and tg["control"], tg)
+        check("about:translations' page is not packaged", tg["page"] != "packaged", tg)
+        check("the app menu's More tools has no Translations button",
+              tg["moreToolsView"] and not tg["menuButton"], tg)
+        check("TranslationsParent.openAboutTranslationsPage opens nothing", tg["tabsOpened"] == 0
+              and not tg["selected"].startswith("about:translations"), tg)
+
+        # 8. New-tab inferred personalization: off, its feed never created.
+        script(OPEN_URL, "about:newtab")
+        ns = wait_for(lambda: script(NEWTAB_STATE), 30)
         time.sleep(3)
+        ns = script(NEWTAB_STATE) or ns
+        print(f"[capture] new tab: {json.dumps(ns)}")
+        check("Activity Stream started (about:newtab opened)", ns and ns["feeds"], ns)
+        if ns:
+            check("the inferred personalization feed is not created",
+                  "feeds.inferredpersonalizationfeed" not in ns["feeds"], ns["feeds"])
+            check("the inferred personalization modules are not loaded",
+                  ns["feedModule"] is False and ns["gridModule"] is False, ns)
+            inferred = ns["inferred"] or {}
+            check("no interest vector was computed",
+                  inferred.get("initialized") is False and not inferred.get("inferredInterests"), inferred)
 
         # 3. The engine, last of the steps: on a build that allows it, it
         # starts downloading, which step 4 then sees.
@@ -643,10 +909,10 @@ def run_session(run, net, rs, args, work, check):
         # The Remote Settings startup bundle and a poll, with answers that
         # list the removed collections and the control.
         dumps = script(rs.DUMPS, NO_DUMP + [CONTROL])
-        bundle = script(rs.BUNDLE, SW_COLLECTIONS + TRANSLATIONS_COLLECTIONS + [CONTROL])
+        bundle = script(rs.BUNDLE, SKIPPED + [CONTROL])
         time.sleep(2)
         bundle_log_size = len(browser.log_path.read_text(errors="replace"))
-        poll = script(rs.POLL, SW_COLLECTIONS + TRANSLATIONS_COLLECTIONS + [CONTROL], local.url)
+        poll = script(rs.POLL, SKIPPED + [CONTROL], local.url)
         time.sleep(3)
 
         # 4. No model download, from startup to here.
@@ -661,6 +927,12 @@ def run_session(run, net, rs, args, work, check):
     proxied = sorted({h for _, _, h, _ in proxy.seen if h})
     print(f"[capture] hosts the proxy refused: {', '.join(proxied) or 'none'}")
     seen_hosts = {urlsplit(u).hostname or "" for u in nw["channels"]}
+    # Inferred personalization's location comes from Merino
+    # (InferredPersonalizationFeed.sys.mjs:370-376, browser/components/urlbar/
+    # private/GeolocationUtils.sys.mjs:61-84), its model from the stories feed
+    # (DiscoveryStreamFeed.sys.mjs:2206-2211).
+    feeds = sorted(h for h in set(proxied) | seen_hosts if net.matches(h, net.FEED_HOSTS))
+    check("no request to Merino or the stories feed (FEED_HOSTS)", not feeds, feeds)
     check(f"no request to the model hub ({hub})", hub not in proxied and hub not in seen_hosts,
           [u for u in nw["channels"] if urlsplit(u).hostname == hub][:5] or proxied)
     for c in WATCHED:
@@ -688,7 +960,7 @@ def run_session(run, net, rs, args, work, check):
           "(its changeset asked of the local server, its sync logged)",
           local.asked_for(CONTROL) and rs.names_in(poll_log, CONTROL), local.paths)
     check("poll: the server was the local one for the poll only", poll.get("server") != local.url, poll)
-    for c in SW_COLLECTIONS + TRANSLATIONS_COLLECTIONS:
+    for c in SKIPPED:
         check(f"poll: the local server was not asked for main/{c}", not local.asked_for(c), local.paths)
     check("no model download progress was reported", not nw["progress"], nw["progress"][:3])
     net.judge_direct("whole run", nw["direct"], check)

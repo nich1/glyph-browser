@@ -1,0 +1,117 @@
+Glyph: remove about:translations.
+
+docs/DECISIONS.md (AI features) records the owner's choice of 2026-12-13:
+about:translations is removed. Page translation is already off
+(browser.translations.enable locked false, settings/glyph.cfg, and the
+AIControls policy) and translations-off.patch keeps the page from reading
+the language models, but the page itself still opened. Line numbers are
+Firefox 162.0's.
+
+What this patch changes:
+
+1. No about: module for it. about:translations was one of the pages
+   nsAboutRedirector serves (docshell/base/nsAboutRedirector.cpp:228-235),
+   registered as an about: contract by docshell/build/components.conf:45.
+   Both entries go, so about:translations is now an about: page Firefox
+   does not have: nsAboutProtocolHandler finds no module for it and the load
+   fails as for any unknown about: address.
+
+2. Its page is not packaged (toolkit/components/translations/jar.mn:6-8:
+   about-translations.html, .css and .mjs; nothing else loads them). The
+   AboutTranslations actor stays registered (toolkit/modules/
+   ActorManagerParent.sys.mjs:821-834); it matches only about:translations,
+   which no longer loads.
+
+3. Nothing links to it. The app menu's More tools button
+   (browser/base/content/appmenu-viewcache.inc.xhtml:496-499) goes; its
+   command, cmd_openAboutTranslations, stays in browser-sets.inc.xhtml:58
+   because browser.js hides it on every location change (browser/base/
+   content/browser.js:2028-2033, :2487) and would throw without it.
+   TranslationsParent.openAboutTranslationsPage, the only opener (that
+   command, browser/base/content/browser-sets.js:154-158, and the address
+   bar's Translate quick action, browser/components/urlbar/
+   QuickActionsLoaderDefault.sys.mjs:307-310), now returns without opening
+   a tab. Both were already unreachable while Translations is off (the
+   command is hidden, browser.js:2482-2487; the quick action is unsupported,
+   QuickActionsLoaderDefault.sys.mjs:298-306). The translation panels' "About
+   translations" items open a support page, not about:translations
+   (browser/components/translations/content/fullPageTranslationsPanel.js:
+   985-995, selectTranslationsPanel.js:786-800), and those panels never open
+   without the Translations actor.
+
+Checked by tests/runtime/ai_off_check.py.
+---
+diff --git a/docshell/base/nsAboutRedirector.cpp b/docshell/base/nsAboutRedirector.cpp
+index dddede3..ad88b85 100644
+--- a/docshell/base/nsAboutRedirector.cpp
++++ b/docshell/base/nsAboutRedirector.cpp
+@@ -225,14 +225,6 @@ static const RedirEntry kRedirMap[] = {
+      nsIAboutModule::ALLOW_SCRIPT},
+     {"telemetry", "chrome://global/content/aboutTelemetry.xhtml",
+      nsIAboutModule::ALLOW_SCRIPT | nsIAboutModule::IS_SECURE_CHROME_UI},
+-#ifndef MOZ_WIDGET_ANDROID
+-    {"translations",
+-     "chrome://global/content/translations/about-translations.html",
+-     nsIAboutModule::ALLOW_SCRIPT |
+-         nsIAboutModule::URI_SAFE_FOR_UNTRUSTED_CONTENT |
+-         nsIAboutModule::URI_MUST_LOAD_IN_CHILD |
+-         nsIAboutModule::URI_CAN_LOAD_IN_PRIVILEGEDABOUT_PROCESS},
+-#endif
+     {"url-classifier", "chrome://global/content/aboutUrlClassifier.xhtml",
+      nsIAboutModule::ALLOW_SCRIPT},
+     {"webrtc", "chrome://global/content/aboutwebrtc/aboutWebrtc.html",
+diff --git a/docshell/build/components.conf b/docshell/build/components.conf
+index 25e46c2..ea7b95e 100644
+--- a/docshell/build/components.conf
++++ b/docshell/build/components.conf
+@@ -42,7 +42,6 @@ if buildconfig.substs['MOZ_WIDGET_TOOLKIT'] != 'android':
+     about_pages.append('profiles')
+ if buildconfig.substs['MOZ_WIDGET_TOOLKIT'] != 'android':
+     about_pages.append('pdf')
+-    about_pages.append('translations')
+ if buildconfig.substs['MOZ_WIDGET_TOOLKIT'] == 'android':
+     about_pages.append('crashcontentjava')
+     about_pages.append('home')
+diff --git a/toolkit/components/translations/jar.mn b/toolkit/components/translations/jar.mn
+index ed20ce2..75d71a9 100644
+--- a/toolkit/components/translations/jar.mn
++++ b/toolkit/components/translations/jar.mn
+@@ -3,9 +3,6 @@
+ # file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ 
+ toolkit.jar:
+-    content/global/translations/about-translations.html       (content/about-translations.html)
+-    content/global/translations/about-translations.css        (content/about-translations.css)
+-    content/global/translations/about-translations.mjs        (content/about-translations.mjs)
+     content/global/translations/bergamot-translator.js        (bergamot-translator/bergamot-translator.js)
+     content/global/translations/translations-document.sys.mjs (content/translations-document.sys.mjs)
+     content/global/translations/translations-engine.sys.mjs   (content/translations-engine.sys.mjs)
+diff --git a/browser/base/content/appmenu-viewcache.inc.xhtml b/browser/base/content/appmenu-viewcache.inc.xhtml
+index 4766fb5..1a41d45 100644
+--- a/browser/base/content/appmenu-viewcache.inc.xhtml
++++ b/browser/base/content/appmenu-viewcache.inc.xhtml
+@@ -494,10 +494,6 @@
+                      class="subviewbutton"
+                      data-l10n-id="appmenu-customizetoolbar"
+                      command="cmd_CustomizeToolbars"/>
+-      <toolbarbutton id="appmenu-abouttranslations-button"
+-                     class="subviewbutton"
+-                     data-l10n-id="appmenu-abouttranslations"
+-                     command="cmd_openAboutTranslations"/>
+       <toolbarbutton id="appmenu-edit-pdf-button"
+                      class="subviewbutton"
+                      data-l10n-id="appmenu-edit-pdf"
+diff --git a/toolkit/components/translations/actors/TranslationsParent.sys.mjs b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
+index 27419e8..8af2faa 100644
+--- a/toolkit/components/translations/actors/TranslationsParent.sys.mjs
++++ b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
+@@ -4991,6 +4991,9 @@ export class TranslationsParent extends JSWindowActorParent {
+     targetLanguage = "",
+     text = "",
+   }) {
++    // Glyph: about:translations is removed (docs/DECISIONS.md in Glyph's
++    // repository, "AI features"), so no menu, quick action or panel opens it.
++    return;
+     const url = new URL("about:translations");
+     const searchParameters = new URLSearchParams();
+ 
