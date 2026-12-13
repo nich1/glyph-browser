@@ -102,16 +102,43 @@ index 4766fb5..1a41d45 100644
                       class="subviewbutton"
                       data-l10n-id="appmenu-edit-pdf"
 diff --git a/toolkit/components/translations/actors/TranslationsParent.sys.mjs b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
-index 27419e8..8af2faa 100644
+index 27419e8..611b8d4 100644
 --- a/toolkit/components/translations/actors/TranslationsParent.sys.mjs
 +++ b/toolkit/components/translations/actors/TranslationsParent.sys.mjs
-@@ -4991,6 +4991,9 @@ export class TranslationsParent extends JSWindowActorParent {
+@@ -4991,34 +4991,8 @@ export class TranslationsParent extends JSWindowActorParent {
      targetLanguage = "",
      text = "",
    }) {
+-    const url = new URL("about:translations");
+-    const searchParameters = new URLSearchParams();
+-
+-    searchParameters.set("src", sourceLanguage);
+-    searchParameters.set("text", text);
+-
+-    if (targetLanguage === "derive") {
+-      try {
+-        const derivedTargetLanguage =
+-          await TranslationsParent.getTopPreferredSupportedToLang({
+-            excludeLangTags: [sourceLanguage],
+-          });
+-        searchParameters.set("trg", derivedTargetLanguage);
+-      } catch (error) {
+-        lazy.console.error(error);
+-      }
+-    } else {
+-      searchParameters.set("trg", targetLanguage);
+-    }
+-
+-    url.hash = searchParameters.toString();
+-    browserWindow.switchToTabHavingURI(
+-      Services.io.newURI(url.href),
+-      /* aOpenNew */ true,
+-      {
+-        ignoreFragment: "whenComparing",
+-      }
+-    );
 +    // Glyph: about:translations is removed (docs/DECISIONS.md in Glyph's
 +    // repository, "AI features"), so no menu, quick action or panel opens it.
-+    return;
-     const url = new URL("about:translations");
-     const searchParameters = new URLSearchParams();
+   }
  
+   /**

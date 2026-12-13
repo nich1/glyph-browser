@@ -19,8 +19,14 @@ What still ran, and what depended on it:
    listens or draws: isActive and contextKey, :227-248). Once it added a
    Places listener for chat history, the AuthProvider logout listener,
    SmartWindowTelemetry.init (Glean metrics), the Nimbus smartWindow
-   listener and AIWindowToolbarButtons.init (:153-167). With Smart Window
-   blocked that last one creates no button (updateRegistrations,
+   listener and AIWindowToolbarButtons.init (:153-167), and called
+   lazy.getAllModelsData() (:164) to fill the model cache for Settings. With
+   that cache empty, Settings' Smart Window model rows read FALLBACK_MODELS
+   through getCachedModelsData (browser/components/aiwindow/models/
+   Utils.sys.mjs:714-716; browser/components/preferences/config/
+   aiFeatures.mjs:335-337), and the AI Controls pane they sit in is removed
+   anyway (browser.preferences.aiControls locked false). With Smart Window
+   blocked AIWindowToolbarButtons.init creates no button (updateRegistrations,
    AIWindowToolbarButtons.sys.mjs:137-152) and only adds region, locale and
    pref observers (:81-87). Nothing outside Smart Window reads this state:
    AIWindow.chatStore, which init defines (:158), is read only by Smart

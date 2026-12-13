@@ -112,7 +112,8 @@ browser:
    category entry names AIWindow.init, onFirstWindowReady, uninit or
    unloadWindow, MonitorAgent.init or uninit, FxaSignedInWatcher.init,
    LinkPreview.init or GenAI.init; the modules only they loaded (UNLOADED)
-   are not loaded, GenAI.sys.mjs included; and the state each init left is
+   are not loaded (GenAI.sys.mjs unless the sidebar launcher rendered its
+   hidden chatbot button, which loads it too); and the state each init left is
    absent: AIWindow is not initialized and has no state for the window,
    AIWindowToolbarButtons observes neither the locale nor the region, and
    the window has no link-preview-card element. It runs first, before the
@@ -121,14 +122,21 @@ browser:
 7. about:translations is gone (patches/privacy/
    translations-no-about-page.patch): opening it shows the same error page
    as an about: address Firefox never had (UNKNOWN_ABOUT), no about: module
-   is registered for it, its page is not packaged, the app menu's More tools
-   has no button for it and TranslationsParent.openAboutTranslationsPage
-   opens nothing.
+   is registered for it, its page is not packaged while a file beside it
+   still is, the app menu's More tools has no button for it and
+   TranslationsParent.openAboutTranslationsPage, called with no
+   about:translations tab open, opens no tab and leaves the selected one.
 8. New-tab inferred personalization is off (settings/glyph.cfg): after
    about:newtab opens, Activity Stream has not created its feed, neither
    its module nor the location grid's is loaded and no interest vector was
    computed; its three prefs are locked false (step 1) and it fetched
    nothing (step 4).
+9. The unhooking breaks no chrome code: after the steps above have opened
+   the content area's context menu on a link and Settings, and a second
+   window has opened and closed and the tab context menu has opened, the
+   console holds no error whose file, or a file in its stack, is AI code
+   (AI_SOURCES: aiwindow, genai, link preview), while a control error
+   logged with such a file is found.
 
 A build of main before the decisions of 2026-12-13 (a Windows build of
 2026-12-11 with main's settings/ and its patched remote-settings.sys.mjs,
@@ -419,6 +427,14 @@ return {
   linkPreviewCard: !!win.customElements.get("link-preview-card"),
   // A control: these entries must still be read, or the check reads nothing.
   control: entries["browser-idle-startup"].length,
+  // The sidebar launcher reads the chatbot's provider, and so loads GenAI,
+  // whenever it renders its tools, the hidden chatbot included
+  // (browser/components/sidebar/sidebar-main.mjs:768-776, :843-844, :953-957;
+  // the chatbot is always in its list, browser-sidebar.js:194-213, :2019-2041).
+  launcher: {
+    rendered: !!win.document.querySelector("sidebar-main")?.hasUpdated,
+    chatbotListed: win.SidebarController.toolsAndExtensions.has("viewGenaiChatSidebar"),
+  },
 };
 """)
 
@@ -636,20 +652,38 @@ const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.
 const out = {};
 out.module = "@mozilla.org/network/protocol/about;1?what=translations" in Cc;
 out.control = "@mozilla.org/network/protocol/about;1?what=preferences" in Cc;
-try {
-  const r = await fetch("chrome://global/content/translations/about-translations.html");
-  out.page = r.ok ? "packaged" : "status " + r.status;
-} catch (e) {
-  out.page = "absent";
-}
+// A missing chrome:// file rejects with a TypeError ("NetworkError when
+// attempting to fetch resource."); a file still in the same folder of the
+// same jar is the control, which must load, or "absent" proves nothing.
+const probe = async url => {
+  try {
+    const r = await fetch(url);
+    return r.ok ? "packaged" : "status " + r.status;
+  } catch (e) {
+    return e.name == "TypeError" ? "absent" : e.name + ": " + e.message;
+  }
+};
+out.page = await probe("chrome://global/content/translations/about-translations.html");
+out.pageControl = await probe("chrome://global/content/translations/translations-engine.sys.mjs");
 const moreTools = PanelMultiView.getViewNode(document, "appmenu-moreTools");
 out.menuButton = !!moreTools?.querySelector("#appmenu-abouttranslations-button");
 out.moreToolsView = !!moreTools;
 const { TranslationsParent } = ChromeUtils.importESModule("resource://gre/actors/TranslationsParent.sys.mjs");
+// Upstream the opener switches to a tab already showing about:translations
+// (switchToTabHavingURI, TranslationsParent.sys.mjs:5015-5021) instead of
+// opening one, so the tabs the check opened are closed first.
+for (const tab of [...gBrowser.tabs]) {
+  if (gBrowser.tabs.length > 1 && tab.linkedBrowser.currentURI.spec.startsWith("about:translations")) {
+    gBrowser.removeTab(tab);
+  }
+}
+out.leftOpen = gBrowser.tabs.filter(t => t.linkedBrowser.currentURI.spec.startsWith("about:translations")).length;
 const before = gBrowser.tabs.length;
+const selectedBefore = gBrowser.selectedTab;
 await TranslationsParent.openAboutTranslationsPage({ browserWindow: window, targetLanguage: "en" });
 await new Promise(r => setTimeout(r, 2000));
 out.tabsOpened = gBrowser.tabs.length - before;
+out.selectedUnchanged = gBrowser.selectedTab === selectedBefore;
 out.selected = gBrowser.selectedBrowser.currentURI.spec;
 return out;
 """)
@@ -672,6 +706,71 @@ return {
   feedModule: Cu.isESModuleLoaded("resource://newtab/lib/InferredPersonalizationFeed.sys.mjs"),
   gridModule: Cu.isESModuleLoaded("resource://newtab/lib/InferredModel/LocationInterestGrid.sys.mjs"),
 };
+"""
+
+# Chrome code the unhooking could break: the AI modules' own files, the link
+# preview card's included. compat/run.py counts only content errors.
+AI_SOURCES = ["/aiwindow/", "/genai/", "linkpreview", "link-preview"]
+
+# Opens a second browser window and closes it again, so AIWindow's and
+# LinkPreview's per-window code (startup and unload) runs once more without
+# the hooks, then opens the tab context menu on the selected tab.
+WINDOW_AND_TAB_MENU = _async("""
+const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const timeout = (p, ms) => Promise.race([p, sleep(ms).then(() => false)]);
+const out = {};
+const win2 = OpenBrowserWindow();
+out.windowOpened = await timeout(new Promise(r => {
+  const obs = subject => {
+    if (subject == win2) {
+      Services.obs.removeObserver(obs, "browser-delayed-startup-finished");
+      r(true);
+    }
+  };
+  Services.obs.addObserver(obs, "browser-delayed-startup-finished");
+}), 30000);
+await sleep(1000);
+const closed = new Promise(r => win2.addEventListener("unload", () => r(true), { once: true }));
+win2.close();
+out.windowClosed = await timeout(closed, 30000);
+await sleep(1000);
+window.focus();
+const menu = document.getElementById("tabContextMenu");
+const shown = new Promise(r => menu.addEventListener("popupshown", () => r(true), { once: true }));
+const r = gBrowser.selectedTab.getBoundingClientRect();
+window.synthesizeMouseEvent("contextmenu", r.left + r.width / 2, r.top + r.height / 2,
+                            { button: 2, clickCount: 1 });
+out.tabMenuOpened = await timeout(shown, 10000);
+await sleep(1000);
+menu.hidePopup();
+return out;
+""")
+
+# Every error the console holds whose file, or a file in its stack, is one of
+# arguments[0]. A control error with such a file is logged first, so a reader
+# that finds nothing has proved something.
+CHROME_ERRORS = """
+const sources = arguments[0];
+const control = "chrome://glyph-check/content/genai/control.js";
+const e = Cc["@mozilla.org/scripterror;1"].createInstance(Ci.nsIScriptError);
+e.init("Glyph check control error", control, 1, 1, Ci.nsIScriptError.errorFlag, "chrome javascript");
+Services.console.logMessage(e);
+const ai = s => !!s && sources.some(p => s.toLowerCase().includes(p));
+const found = [];
+for (const m of Services.console.getMessageArray()) {
+  if (!(m instanceof Ci.nsIScriptError) || m.flags & Ci.nsIScriptError.warningFlag) {
+    continue;
+  }
+  const files = [m.sourceName];
+  for (let f = m.stack; f; f = f.parent) {
+    files.push(f.source);
+  }
+  if (files.some(ai)) {
+    found.push({ message: m.errorMessage, source: m.sourceName, line: m.lineNumber });
+  }
+}
+return { control: found.some(f => f.source == control), errors: found.filter(f => f.source != control) };
 """
 
 NETWORK = _async("""
@@ -774,6 +873,14 @@ def run_session(run, net, rs, args, work, check):
         for _, _, fn in HOOKS:
             check(f"no startup hook runs {fn}", fn not in su["hooked"], su["hooked"])
         for url in UNLOADED:
+            if url.endswith("/GenAI.sys.mjs"):
+                # GenAI.init's own hook is checked above; the sidebar launcher
+                # may load the module itself when it renders (STARTUP).
+                launcher = su["launcher"]
+                check("GenAI.sys.mjs is not loaded after startup, unless the sidebar launcher rendered "
+                      "the hidden chatbot's button", url not in su["loaded"]
+                      or (launcher["rendered"] and launcher["chatbotListed"]), su)
+                continue
             check(f"{url.rsplit('/', 1)[-1]} is not loaded after startup", url not in su["loaded"], su["loaded"])
         check("AIWindow.init never ran (AIWindow is not initialized and holds no state for the window)",
               su["aiWindowInitialized"] is False and su["aiWindowState"] is False, su)
@@ -850,8 +957,8 @@ def run_session(run, net, rs, args, work, check):
             check("Settings has no AI Controls category button", st["button"] in ("absent", "hidden"), st)
             check("Settings has no AI Controls pane", st["pane"] == "absent" and st["managerVisible"] is not True, st)
 
-        # 7. about:translations fails as an about: page Firefox does not have
-        # does, and nothing opens it.
+        # 7. about:translations fails as an about: page Firefox does not have,
+        # and nothing opens it.
         pages = {}
         for url in ("about:translations", UNKNOWN_ABOUT):
             script(OPEN_URL, url)
@@ -867,10 +974,13 @@ def run_session(run, net, rs, args, work, check):
         tg = script(ABOUT_TRANSLATIONS_GONE)
         print(f"[capture] about:translations: {json.dumps(tg)}")
         check("no about: module is registered for about:translations", tg["module"] is False and tg["control"], tg)
-        check("about:translations' page is not packaged", tg["page"] != "packaged", tg)
+        check("the translations folder's other files are still packaged (control)",
+              tg["pageControl"] == "packaged", tg)
+        check("about:translations' page is not packaged", tg["page"] == "absent", tg)
         check("the app menu's More tools has no Translations button",
               tg["moreToolsView"] and not tg["menuButton"], tg)
-        check("TranslationsParent.openAboutTranslationsPage opens nothing", tg["tabsOpened"] == 0
+        check("TranslationsParent.openAboutTranslationsPage opens nothing", tg["leftOpen"] == 0
+              and tg["tabsOpened"] == 0 and tg["selectedUnchanged"]
               and not tg["selected"].startswith("about:translations"), tg)
 
         # 8. New-tab inferred personalization: off, its feed never created.
@@ -888,6 +998,17 @@ def run_session(run, net, rs, args, work, check):
             inferred = ns["inferred"] or {}
             check("no interest vector was computed",
                   inferred.get("initialized") is False and not inferred.get("inferredInterests"), inferred)
+
+        # 9. No chrome error from the AI code: a second window opened and
+        # closed, the tab context menu, after the content area's context menu
+        # on a link (step 5) and Settings (step 5) above.
+        wt = script(WINDOW_AND_TAB_MENU)
+        check("a second browser window opened and closed", wt["windowOpened"] and wt["windowClosed"], wt)
+        check("the tab context menu opened", wt["tabMenuOpened"], wt)
+        ce = script(CHROME_ERRORS, AI_SOURCES)
+        print(f"[capture] chrome errors: {json.dumps(ce)}")
+        check("the console reader sees an error from an AI file (control)", ce["control"], ce)
+        check("no chrome error from the AI code (aiwindow, genai, link preview)", not ce["errors"], ce["errors"][:5])
 
         # 3. The engine, last of the steps: on a build that allows it, it
         # starts downloading, which step 4 then sees.
