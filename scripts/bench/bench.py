@@ -21,6 +21,10 @@ Three measurements, each from a fresh profile and a new browser process:
               bundled web apps has loaded and the browser has idled;
   speedometer the Speedometer 3.1 score, run from a local copy.
 
+On demand only (--metrics; not in the default set): jetstream, motionmark,
+warm-startup, tabs (memory at 1, 10 and 30 tabs), idle (background work of
+an idle browser) and video (CPU time of 1080p VP9 playback).
+
 Browsers take turns (round 1: A B C, round 2: B C A, ...), so a slow minute
 on the shared runner does not fall on one browser only. docs/BENCHMARKS.md
 explains the method and how to read the results.
@@ -54,6 +58,11 @@ MEMORY_TIMEOUT = 120
 MEMORY_SETTLE = 15
 SPEEDOMETER_SETTLE = 10
 SPEEDOMETER_TIMEOUT = 40 * 60
+SUITE_TIMEOUT = 40 * 60  # JetStream 2, MotionMark
+WARM_STARTUP_IDLE = 15  # warm-startup's first launch, when --warm is 0
+IDLE_SECONDS = 300  # tabs: idle before the idle reading; idle: the window
+TAB_COUNTS = (1, 10, 30)
+VIDEO_SECONDS = 60
 
 # Speedometer's own web apps, as listed in its resources/tests.mjs, used as a
 # fixed set of realistic pages for the memory measurement.
@@ -71,7 +80,31 @@ METRICS = {
     "startup": ("Cold startup to page load", "ms", False),
     "memory": ("Private working set, whole process tree", "MB", False),
     "speedometer": ("Speedometer 3.1 score", "score", True),
+    "jetstream": ("JetStream 2.2 score", "score", True),
+    "motionmark": ("MotionMark 1.3.3 score", "score", True),
+    "warm-startup": ("Warm startup to page load", "ms", False),
+    "tabs-1": ("Private working set, 1 tab", "MB", False),
+    "tabs-10": ("Private working set, 10 tabs", "MB", False),
+    "tabs-30": ("Private working set, 30 tabs", "MB", False),
+    "tabs-30-idle": ("Private working set, 30 tabs after the idle time", "MB", False),
+    "tabs-closed": ("Private working set, back to 1 tab", "MB", False),
+    "idle-cpu": ("Idle: CPU time, whole process tree", "ms", False),
+    "idle-switches": ("Idle: context switches, whole process tree", "count", False),
+    "idle-tcp": ("Idle: outbound TCP connections", "count", False),
+    "idle-udp": ("Idle: UDP endpoints", "count", False),
+    "video-cpu": ("1080p VP9 video: CPU time over 60 s", "ms", False),
+    "video-dropped": ("1080p VP9 video: dropped frames over 60 s", "count", False),
 }
+
+# A metric chosen with --metrics records the rows listed here, or else the
+# one row of its own name.
+GROUPS = {
+    "tabs": ["tabs-1", "tabs-10", "tabs-30", "tabs-30-idle", "tabs-closed"],
+    "idle": ["idle-cpu", "idle-switches", "idle-tcp", "idle-udp"],
+    "video": ["video-cpu", "video-dropped"],
+}
+SELECTABLE = [m for m in METRICS if not any(m in rows for rows in GROUPS.values())] + list(GROUPS)
+DEFAULT_METRICS = "startup,memory,speedometer"
 
 # Windows' MIME registry can map .js to text/plain, which browsers refuse
 # for module scripts, so the types that matter are fixed here.
@@ -178,12 +211,152 @@ client.handleError = (error) => {
 HOOK_TAG = '<script src="/bench/hook.mjs" type="module"></script>'
 
 
-def inject_hook(html):
-    """Speedometer's index.html with the hook loaded after its own module."""
+def inject_hook(html, tag=HOOK_TAG):
+    """A suite's index.html with TAG, the hook, loaded after its own scripts."""
     marker = "</head>"
     if html.count(marker) != 1:
-        raise ValueError("Speedometer's index.html does not have exactly one </head>")
-    return html.replace(marker, f"    {HOOK_TAG}\n    {marker}")
+        raise ValueError("the suite's index.html does not have exactly one </head>")
+    return html.replace(marker, f"    {tag}\n    {marker}")
+
+
+# ---------------------------------------------------------------- on-demand pages
+
+# JetStream 2 and MotionMark: the same start as Speedometer's page, then the
+# suite's own page. The token goes in sessionStorage for the hook.
+SUITE_PAGE = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>suite</title></head>
+<body><p>Starting in %SETTLE% seconds.</p>
+<script>
+sessionStorage.setItem("benchToken", new URLSearchParams(location.search).get("t"));
+setTimeout(() => location.replace("%TARGET%"), %SETTLE% * 1000);
+</script></body></html>
+"""
+
+# Loaded by JetStream's index.html after JetStreamDriver.js, which creates
+# globalThis.JetStream. With ?report=true, Driver.initialize starts the run
+# by itself (JetStreamDriver.js, initialize). Driver.start shows as the score
+# geomean() of every benchmark's score, then calls
+# reportScoreToRunBenchmarkRunner (JetStreamDriver.js, start): the hook
+# replaces that call and sends the same number. A benchmark that fails makes
+# start throw, and a resource that cannot be loaded makes initialize throw.
+JETSTREAM_HOOK = """(() => {
+const token = sessionStorage.getItem("benchToken");
+const send = (body) => fetch("%RESULT%" + token, {method: "POST", body: JSON.stringify({kind: "jetstream", ...body})});
+const driver = globalThis.JetStream;
+const start = driver.start.bind(driver);
+driver.start = async () => { try { await start(); } catch (e) { send({error: "start: " + e}); } };
+const init = driver.initialize.bind(driver);
+driver.initialize = async () => { try { await init(); } catch (e) { send({error: "initialize: " + e}); throw e; } };
+driver.reportScoreToRunBenchmarkRunner = async function () {
+  const scores = this.benchmarks.map((b) => b.score);
+  send({score: geomean(scores), benchmarks: scores.length, inner: [innerWidth, innerHeight],
+        visibility: document.visibilityState, ua: navigator.userAgent});
+};
+})();
+"""
+
+# Loaded by MotionMark's index.html after its own deferred scripts, before
+# its load event creates benchmarkController (resources/runner/motionmark.js).
+# Once the frame rate is known, it starts the run as the "Run Benchmark"
+# button does (index.html, onclick: benchmarkController.startBenchmark()).
+# At the end the runner calls the client's didFinishLastIteration
+# (resources/runner/benchmark-runner.js, runMultipleIterations), whose
+# showResults shows scoreCalculator.score (motionmark.js, showResults): the
+# hook sends the same number.
+MOTIONMARK_HOOK = """(() => {
+const token = sessionStorage.getItem("benchToken");
+const send = (body) => fetch("%RESULT%" + token, {method: "POST", body: JSON.stringify({kind: "motionmark", ...body})});
+const ready = BenchmarkController.prototype.frameRateDeterminationComplete;
+BenchmarkController.prototype.frameRateDeterminationComplete = function (frameRate) {
+  ready.call(this, frameRate);
+  setTimeout(() => this.startBenchmark(), 0);
+};
+const finish = BenchmarkRunnerClient.prototype.didFinishLastIteration;
+BenchmarkRunnerClient.prototype.didFinishLastIteration = function () {
+  const result = finish.call(this);
+  const c = this.scoreCalculator;
+  send({score: c.score, low: c.scoreLowerBound, high: c.scoreUpperBound, fps: c.targetFrameRate,
+        stage: document.body.className, inner: [innerWidth, innerHeight],
+        visibility: document.visibilityState, ua: navigator.userAgent});
+  return result;
+};
+})();
+"""
+
+# One tab of the tabs measurement: a Speedometer app (p) in an iframe.
+# Reports its load to t. Tabs other than the first close themselves when the
+# close page says so on the BroadcastChannel k: each reports to t-closing
+# before it calls window.close(), and to t-open if it is still there 3 s
+# later. (A report from pagehide is not reliable: Chrome can end a closing
+# tab's process before it is sent.)
+TAB_PAGE = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tab</title>
+<style>iframe { width: 800px; height: 600px; display: block; border: 0; }</style>
+</head><body>
+<script>
+const q = new URLSearchParams(location.search);
+const i = Number(q.get("i"));
+const post = (to, body) => fetch("%RESULT%" + to, {method: "POST", body: JSON.stringify(body)});
+const frame = document.createElement("iframe");
+frame.src = "/sp/" + q.get("p");
+document.body.append(frame);
+addEventListener("load", () => post(q.get("t"), {kind: "tab", i, history: history.length,
+                                                 visibility: document.visibilityState}));
+const close = async () => {
+  await post(q.get("t") + "-closing", {kind: "closing", i});
+  window.close();
+  setTimeout(() => post(q.get("t") + "-open", {kind: "still open", i, history: history.length}), 3000);
+};
+if (i > 0) {
+  new BroadcastChannel(q.get("k")).onmessage = close;
+}
+</script></body></html>
+"""
+
+# Opened as one more tab: tells every tab but the first to close, then
+# closes itself the same way.
+CLOSE_PAGE = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>close</title></head><body>
+<script>
+const q = new URLSearchParams(location.search);
+const post = (to, body) => fetch("%RESULT%" + to, {method: "POST", body: JSON.stringify(body)});
+addEventListener("load", () => {
+  new BroadcastChannel(q.get("k")).postMessage("close");
+  setTimeout(async () => {
+    await post(q.get("t") + "-closing", {kind: "closing", i: "close"});
+    window.close();
+    setTimeout(() => post(q.get("t") + "-open", {kind: "still open", i: "close", history: history.length}), 3000);
+  }, 1000);
+});
+</script></body></html>
+"""
+
+# Plays the clip muted (no browser autoplays sound without a user gesture),
+# looped, at a fixed size. Reports to t when playback starts, and to k
+# VIDEO_SECONDS later with the frame counts of getVideoPlaybackQuality.
+VIDEO_PAGE = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>video</title>
+<style>video { width: 960px; height: 540px; display: block; }</style>
+</head><body>
+<video src="/media/clip.webm" muted autoplay loop playsinline></video>
+<script>
+const q = new URLSearchParams(location.search);
+const v = document.querySelector("video");
+const post = (to, body) => fetch("%RESULT%" + to, {method: "POST", body: JSON.stringify(body)});
+v.addEventListener("error", () => post(q.get("t"), {error: "video error " + (v.error && v.error.code)}));
+v.addEventListener("playing", () => {
+  post(q.get("t"), {kind: "video", size: [v.videoWidth, v.videoHeight], visibility: document.visibilityState});
+  setTimeout(() => {
+    const p = v.getVideoPlaybackQuality();
+    post(q.get("k"), {total: p.totalVideoFrames, dropped: p.droppedVideoFrames, time: v.currentTime,
+                      paused: v.paused, visibility: document.visibilityState});
+  }, %VIDEO% * 1000);
+}, {once: true});
+</script></body></html>
+"""
+
+JETSTREAM_TAG = '<script src="/bench/jetstream-hook.js"></script>'
+MOTIONMARK_TAG = '<script src="/bench/motionmark-hook.js" defer></script>'
 
 
 def memory_page():
@@ -192,12 +365,20 @@ def memory_page():
 
 
 def generated_pages():
-    sub = lambda s: s.replace("%RESULT%", RESULT_PATH).replace("%SETTLE%", str(SPEEDOMETER_SETTLE))
+    sub = lambda s: (s.replace("%RESULT%", RESULT_PATH).replace("%SETTLE%", str(SPEEDOMETER_SETTLE))
+                     .replace("%VIDEO%", str(VIDEO_SECONDS)))
     return {
         "startup.html": sub(STARTUP_PAGE),
         "memory.html": sub(memory_page()),
         "speedometer.html": sub(SPEEDOMETER_PAGE),
         "hook.mjs": sub(HOOK),
+        "jetstream.html": sub(SUITE_PAGE.replace("%TARGET%", "/js/index.html?report=true")),
+        "motionmark.html": sub(SUITE_PAGE.replace("%TARGET%", "/mm/MotionMark/index.html")),
+        "jetstream-hook.js": sub(JETSTREAM_HOOK),
+        "motionmark-hook.js": sub(MOTIONMARK_HOOK),
+        "tab.html": sub(TAB_PAGE),
+        "close.html": sub(CLOSE_PAGE),
+        "video.html": sub(VIDEO_PAGE),
     }
 
 
@@ -220,6 +401,23 @@ def static_file(root, url_path):
     if path.is_dir() and rel.endswith("/"):
         path = path / "index.html"
     return path if path.is_file() else None
+
+
+def byte_range(header, size):
+    """(first, last) byte of a Range header's one range in a file of SIZE
+    bytes; None to send the whole file (no header, or a form not handled
+    here, such as several ranges); False if it cannot be satisfied."""
+    m = re.fullmatch(r"\s*bytes=(\d*)-(\d*)\s*", header or "")
+    if not m or not (m[1] or m[2]):
+        return None
+    if not m[1]:
+        first, last = max(size - int(m[2]), 0), size - 1
+    else:
+        first = int(m[1])
+        last = min(int(m[2]), size - 1) if m[2] else size - 1
+    if first >= size or first > last:
+        return False
+    return first, last
 
 
 def content_type(path):
@@ -252,8 +450,11 @@ class Results:
             return self._reports.pop(token)
 
 
-def make_server(speedometer_dir, results):
+def make_server(speedometer_dir, results, mounts=None):
+    """MOUNTS: {URL prefix: (folder, {path under the prefix: HTML to serve
+    in place of the file})}, for the on-demand suites and the video."""
     pages = generated_pages()
+    mounts = mounts or {}
     index = Path(speedometer_dir) / "index.html"
     hooked_index = inject_hook(index.read_text(encoding="utf-8")) if index.is_file() else None
 
@@ -284,9 +485,42 @@ def make_server(speedometer_dir, results):
                 file = static_file(speedometer_dir, path[len("/sp/"):])
                 if file is not None:
                     return self._send(200, file.read_bytes(), content_type(file))
+            elif any(path.startswith(m) for m in mounts):
+                prefix = next(m for m in mounts if path.startswith(m))
+                root, hooked = mounts[prefix]
+                rel = path[len(prefix):]
+                if rel in hooked:
+                    return self._send(200, hooked[rel].encode("utf-8"), MIME[".html"])
+                file = static_file(root, rel)
+                if file is not None:
+                    return self._send_file(file)
             elif path == "/favicon.ico":
                 return self._send(204)
             self._send(404, b"not found")
+
+        def _send_file(self, file):
+            """FILE, or the byte range asked for: a <video> asks for ranges."""
+            size = file.stat().st_size
+            span = byte_range(self.headers.get("Range"), size)
+            if span is False:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            first, last = span or (0, size - 1)
+            with open(file, "rb") as f:
+                f.seek(first)
+                body = f.read(last - first + 1)
+            self.send_response(206 if span else 200)
+            self.send_header("Content-Type", content_type(file))
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Accept-Ranges", "bytes")
+            if span:
+                self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
 
         do_HEAD = do_GET
 
@@ -360,8 +594,8 @@ def markdown_summary(data):
                 f"| {fmt(s.get('max'), unit)} | {spread} | {s['n']} |"
             )
     out.append("")
-    out.append("Lower is better for startup and memory, higher for Speedometer. "
-               "Spread is (max - min) / median. See docs/BENCHMARKS.md.")
+    out.append("Higher is better for the scores (Speedometer, JetStream, MotionMark), lower for everything "
+               "else. Spread is (max - min) / median. See docs/BENCHMARKS.md.")
     if "Glyph" in names and "Firefox" in names:
         out.append("")
         for metric, (label, unit, _) in METRICS.items():
@@ -370,6 +604,7 @@ def markdown_summary(data):
             if g and f:
                 out.append(f"- {label}: Glyph's median is {g / f * 100:.1f}% of Firefox's.")
     out.append("")
+    out.extend(durations_table(data.get("durations") or {}))
     out.extend(memory_breakdown(data.get("memory_detail") or []))
     out.append("| Browser | Version | Made from | Executable |")
     out.append("|---|---|---|---|")
@@ -388,6 +623,23 @@ def markdown_summary(data):
         for e in data["errors"]:
             out.append(f"- {e}")
     return "\n".join(out) + "\n"
+
+
+def durations_table(durations):
+    """Markdown lines: the median seconds one run of each measurement took
+    per browser (a startup run is one launch), from DURATIONS
+    {metric: {browser: [seconds]}}."""
+    if not durations:
+        return []
+    names = list(dict.fromkeys(n for per in durations.values() for n in per))
+    out = ["### Seconds per run", "", "Median wall-clock seconds of one run, per browser and round, "
+           "set-up and clean-up included.", "",
+           "| Measurement | " + " | ".join(names) + " |", "|---|" + "---:|" * len(names)]
+    for metric, per in durations.items():
+        cells = [f"{statistics.median(per[n]):.0f}" if per.get(n) else "-" for n in names]
+        out.append(f"| {metric} | " + " | ".join(cells) + " |")
+    out.append("")
+    return out
 
 
 def memory_breakdown(details):
@@ -742,6 +994,410 @@ class Win32:
         return False
 
 
+# ---------------------------------------------------------------- background work
+
+def used_since(first, last, start):
+    """What counters went up by in a window that began at START. FIRST is
+    {key: (creation time, value when first seen)}, LAST {key: last value
+    seen}, for processes or threads. One created before START counts from
+    its first sighting (taken at START); one created during the window
+    counts from zero, since it started at zero."""
+    return sum(last[k] - (v if created < start else 0) for k, (created, v) in first.items() if k in last)
+
+
+# SYSTEM_PROCESS_INFORMATION and SYSTEM_THREAD_INFORMATION on x64 (winternl.h,
+# and the full layout in the Windows driver kit's ntexapi.h): the offsets of
+# the fields read here, and each structure's size.
+SPI = {"next": 0, "threads": 4, "pid": 80, "size": 256}
+STI = {"created": 16, "tid": 48, "switches": 64, "size": 80}
+
+
+def parse_process_threads(buf):
+    """{pid: [(thread id, creation time, context switches)]} from the buffer
+    NtQuerySystemInformation(SystemProcessInformation) fills."""
+    import struct
+    out, offset = {}, 0
+    while offset + SPI["size"] <= len(buf):
+        nxt, count = struct.unpack_from("<II", buf, offset)
+        pid = struct.unpack_from("<Q", buf, offset + SPI["pid"])[0]
+        threads = []
+        for n in range(count):
+            t = offset + SPI["size"] + n * STI["size"]
+            if t + STI["size"] > len(buf):
+                raise ValueError("thread entry past the end of the buffer")
+            threads.append((struct.unpack_from("<Q", buf, t + STI["tid"])[0],
+                            struct.unpack_from("<q", buf, t + STI["created"])[0],
+                            struct.unpack_from("<I", buf, t + STI["switches"])[0]))
+        out[pid] = threads
+        if not nxt:
+            break
+        offset += nxt
+    return out
+
+
+def parse_socket_table(buf, udp, v6):
+    """[(pid, state, local address, local port, remote address, remote
+    port)] from GetExtendedTcpTable (TCP_TABLE_OWNER_PID_ALL) or
+    GetExtendedUdpTable (UDP_TABLE_OWNER_PID): MIB_TCPROW_OWNER_PID,
+    MIB_TCP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID in
+    iphlpapi's tcpmib.h and udpmib.h. UDP rows have no state or remote end
+    (None). Ports are in network byte order in a DWORD's first two bytes."""
+    import ipaddress
+    import struct
+    alen = 16 if v6 else 4
+    addr = ipaddress.IPv6Address if v6 else ipaddress.IPv4Address
+    port = lambda o: int.from_bytes(buf[o:o + 2], "big")
+    # Field offsets: local address, local port, remote address, remote
+    # port, state, pid; and the row size.
+    if udp:
+        lay = (0, 20, None, None, None, 24, 28) if v6 else (0, 4, None, None, None, 8, 12)
+    else:
+        lay = (0, 20, 24, 44, 48, 52, 56) if v6 else (4, 8, 12, 16, 0, 20, 24)
+    la, lp, ra, rp, st, pd, size = lay
+    count = struct.unpack_from("<I", buf, 0)[0]
+    if 4 + count * size > len(buf):
+        raise ValueError(f"{count} rows do not fit in {len(buf)} bytes")
+    rows = []
+    for n in range(count):
+        o = 4 + n * size
+        rows.append((struct.unpack_from("<I", buf, o + pd)[0],
+                     None if st is None else struct.unpack_from("<I", buf, o + st)[0],
+                     addr(bytes(buf[o + la:o + la + alen])), port(o + lp),
+                     None if ra is None else addr(bytes(buf[o + ra:o + ra + alen])),
+                     None if rp is None else port(o + rp)))
+    return rows
+
+
+TCP_LISTEN = 2  # MIB_TCP_STATE_LISTEN
+
+
+def off_machine(address):
+    """True unless ADDRESS is a loopback or unspecified one (IPv4-mapped
+    IPv6 included)."""
+    a = getattr(address, "ipv4_mapped", None) or address
+    return not (a.is_loopback or a.is_unspecified)
+
+
+def outbound(rows, pids):
+    """The distinct TCP connections (local address and port, remote address
+    and port) among ROWS that a process in PIDS has to another machine:
+    neither listening nor to a loopback address such as the benchmark's
+    own 127.0.0.1 server."""
+    return {(la, lp, ra, rp) for pid, state, la, lp, ra, rp in rows
+            if pid in pids and state != TCP_LISTEN and off_machine(ra)}
+
+
+def udp_endpoints(rows, pids):
+    """The distinct UDP sockets (local address and port) of PIDS that can
+    reach another machine: bound to a non-loopback address. UDP keeps no
+    remote end, so these are sockets, not destinations."""
+    return {(la, lp) for pid, _, la, lp, _, _ in rows if pid in pids and not la.is_loopback}
+
+
+class Activity:
+    """CPU time, context switches and network sockets of a browser's process
+    tree over a window, from samples taken by sample() once a second.
+
+    CPU time is exact for every process seen: a handle to each is kept, so a
+    process that exits before the end still answers GetProcessTimes. A
+    process that starts and exits between two samples is missed. Context
+    switches are per thread (SystemProcessInformation); a thread's last
+    second before it exits is missed. Sockets are seen only if open at a
+    sample. None of this needs administrator rights."""
+
+    def __init__(self, win, root, since):
+        import ctypes
+        from ctypes import wintypes
+        self.ctypes, self.wintypes = ctypes, wintypes
+        self.win, self.root, self.since = win, root, since
+        self.ntdll = ctypes.WinDLL("ntdll")
+        self.ntdll.NtQuerySystemInformation.argtypes = [wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG,
+                                                         ctypes.POINTER(wintypes.ULONG)]
+        self.ntdll.NtQuerySystemInformation.restype = ctypes.c_long
+        self.ip = ctypes.WinDLL("iphlpapi")
+        for f in (self.ip.GetExtendedTcpTable, self.ip.GetExtendedUdpTable):
+            f.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL, wintypes.ULONG,
+                          ctypes.c_int, wintypes.ULONG]
+            f.restype = wintypes.DWORD
+        self.start = win.now()
+        self.procs, self.cpu = {}, {}  # pid: (handle, created, first cpu); pid: last cpu
+        self.threads, self.switches = {}, {}
+        self.tcp, self.udp, self.unreadable, self.failed = set(), set(), set(), set()
+
+    def _times(self, handle):
+        t = [self.wintypes.FILETIME() for _ in range(4)]
+        if not self.win.k32.GetProcessTimes(handle, *(self.ctypes.byref(x) for x in t)):
+            return None
+        f = self.win._filetime
+        return f(t[0]), f(t[2]) + f(t[3])  # creation, kernel + user (100 ns)
+
+    def _system_processes(self):
+        """NtQuerySystemInformation(SystemProcessInformation)'s buffer."""
+        size = 1 << 20
+        while True:
+            buf = self.ctypes.create_string_buffer(size)
+            got = self.wintypes.ULONG()
+            rc = self.ntdll.NtQuerySystemInformation(5, buf, size, self.ctypes.byref(got))
+            if rc == 0:
+                return buf.raw[:got.value or size]
+            if rc & 0xFFFFFFFF != 0xC0000004:  # STATUS_INFO_LENGTH_MISMATCH
+                raise OSError(f"NtQuerySystemInformation failed: {rc & 0xFFFFFFFF:#x}")
+            size = max(size * 2, got.value + (1 << 16))
+
+    def _socket_table(self, udp, family):
+        """GetExtendedUdpTable(UDP_TABLE_OWNER_PID) or
+        GetExtendedTcpTable(TCP_TABLE_OWNER_PID_ALL)'s buffer for FAMILY."""
+        fn, kind = (self.ip.GetExtendedUdpTable, 1) if udp else (self.ip.GetExtendedTcpTable, 5)
+        size = self.wintypes.DWORD(4)
+        while True:
+            buf = self.ctypes.create_string_buffer(size.value)
+            rc = fn(buf, self.ctypes.byref(size), False, family, kind, 0)
+            if rc == 0:
+                return buf.raw
+            if rc != 122:  # ERROR_INSUFFICIENT_BUFFER: SIZE now holds what is needed
+                raise OSError(f"{'GetExtendedUdpTable' if udp else 'GetExtendedTcpTable'} failed: {rc}")
+
+    def sample(self):
+        pids = self.win.tree(self.root, self.since)
+        for pid in pids:
+            if pid not in self.procs:
+                handle = self.win.k32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+                times = self._times(handle) if handle else None
+                if times is None:
+                    if handle:
+                        self.win.k32.CloseHandle(handle)
+                    # Once may be a process that has just exited; still in
+                    # the tree at the next sample, it is one we cannot read.
+                    if pid in self.failed:
+                        self.unreadable.add(pid)
+                    self.failed.add(pid)
+                    continue
+                self.procs[pid] = (handle, times[0], times[1])
+        for pid, (handle, _, _) in self.procs.items():
+            times = self._times(handle)
+            if times:
+                self.cpu[pid] = times[1]
+        for pid, threads in parse_process_threads(self._system_processes()).items():
+            if pid in pids:
+                for tid, created, n in threads:
+                    self.threads.setdefault((pid, tid, created), (created, n))
+                    self.switches[(pid, tid, created)] = n
+        for v6, family in ((False, 2), (True, 23)):  # AF_INET, AF_INET6
+            self.tcp |= outbound(parse_socket_table(self._socket_table(False, family), False, v6), pids)
+            self.udp |= udp_endpoints(parse_socket_table(self._socket_table(True, family), True, v6), pids)
+
+    def watch(self, seconds):
+        """Samples once a second for SECONDS, from the window's start."""
+        end = time.monotonic() + seconds
+        self.sample()
+        while time.monotonic() < end:
+            time.sleep(min(1.0, max(end - time.monotonic(), 0)))
+            self.sample()
+
+    def result(self):
+        """{cpu ms, context switches, TCP connections, UDP endpoints}."""
+        first = {pid: (created, cpu) for pid, (_, created, cpu) in self.procs.items()}
+        return {"cpu_ms": used_since(first, self.cpu, self.start) / 10_000,
+                "switches": used_since(self.threads, self.switches, self.start),
+                "tcp": len(self.tcp), "udp": len(self.udp)}
+
+    def close(self):
+        for handle, _, _ in self.procs.values():
+            self.win.k32.CloseHandle(handle)
+        self.procs = {}
+
+
+# ---------------------------------------------------------------- on-demand measurements
+
+def on_demand_mounts(args, metrics):
+    """make_server's mounts for the metrics that need files fetched by
+    scripts/bench/fetch-benchmark.sh; ValueError if one is missing."""
+    need = {"jetstream": ("--jetstream", args.jetstream, "index.html"),
+            "motionmark": ("--motionmark", args.motionmark, "MotionMark/index.html"),
+            "video": ("--video", args.video, "clip.webm")}
+    mounts = {}
+    for metric, (flag, folder, marker) in need.items():
+        if metric not in metrics:
+            continue
+        if not folder or not (Path(folder) / marker).is_file():
+            raise ValueError(f"{metric} needs {flag} DIR with {marker} (scripts/bench/fetch-benchmark.sh)")
+        hooked = {}
+        if metric == "jetstream":
+            hooked["index.html"] = inject_hook((Path(folder) / marker).read_text(encoding="utf-8"), JETSTREAM_TAG)
+        elif metric == "motionmark":
+            html = inject_hook((Path(folder) / marker).read_text(encoding="utf-8"), MOTIONMARK_TAG)
+            hooked = {"MotionMark/index.html": html, "MotionMark/": html}
+        mounts[{"jetstream": "/js/", "motionmark": "/mm/", "video": "/media/"}[metric]] = (folder, hooked)
+    return mounts
+
+
+class OnDemand:
+    """The measurements that run only when --metrics names them; part of
+    Bench. Each returns a value, or {row: value} for a group (GROUPS)."""
+
+    idle_seconds = IDLE_SECONDS
+
+    def on_demand(self):
+        """{metric: measurement}, in the order they run in a round."""
+        return {"warm-startup": self.warm_startup, "tabs": self.tabs, "idle": self.idle_work,
+                "video": self.video, "jetstream": self.jetstream, "motionmark": self.motionmark}
+
+    def note(self, entry):
+        """Keeps ENTRY for results.json ("on_demand_detail")."""
+        self.__dict__.setdefault("detail", []).append(entry)
+
+    def _alive(self, proc, since):
+        return lambda: proc.poll() is None or bool(self.win.tree(proc.pid, since))
+
+    def _suite(self, name, page, kind):
+        proc, profile, _, since, report = self.launch(name, page, SUITE_TIMEOUT)
+        try:
+            if report is None:
+                raise RuntimeError(f"no result within {SUITE_TIMEOUT} s (exit code {proc.poll()})")
+            body = report[1]
+            if body.get("error") or not isinstance(body.get("score"), (int, float)):
+                raise RuntimeError(f"{kind} failed: {body.get('error', body)}")
+            if body.get("visibility") != "visible":
+                raise RuntimeError(f"the page was {body.get('visibility')} while {kind} ran")
+            self.note({"browser": name, **{k: v for k, v in body.items() if k != "ua"}})
+            return float(body["score"])
+        finally:
+            self.finish(proc, profile, since)
+
+    def jetstream(self, name):
+        return self._suite(name, "jetstream.html", "JetStream")
+
+    def motionmark(self, name):
+        return self._suite(name, "motionmark.html", "MotionMark")
+
+    def warm_startup(self, name):
+        """Cold startup's measure, on a profile that has run once (warm_profile)."""
+        profile = self.warm_profile(name, self.warm or WARM_STARTUP_IDLE)
+        proc, profile, start, since, report = self.launch(name, "startup.html", STARTUP_TIMEOUT, profile=profile)
+        try:
+            if report is None:
+                raise RuntimeError(f"no report within {STARTUP_TIMEOUT} s (exit code {proc.poll()})")
+            return (report[0] - start) * 1000
+        finally:
+            self.finish(proc, profile, since)
+
+    def open_tab(self, name, profile, url):
+        """Opens URL in the browser already running on PROFILE, as another
+        program opening a link does: the executable again, with the same
+        profile and the URL. It hands the URL to the running browser and
+        exits. One URL a time: Firefox opens several in a new window."""
+        exe = self.browsers[name]
+        if browser_kind(exe) == "chromium":
+            cmd = [exe, f"--user-data-dir={profile}", url]
+        else:
+            cmd = [exe, "-profile", str(profile), url]
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
+
+    def tree_mb(self, proc, since):
+        """Memory's reading: the median of three tree totals two seconds apart, in MB."""
+        readings = []
+        for _ in range(3):
+            total, each, _ = self.win.tree_memory(proc.pid, since)
+            unread = [pid for pid, v in each.items() if v is None]
+            if unread:
+                raise RuntimeError(f"could not read {len(unread)} of {len(each)} processes")
+            readings.append(total)
+            time.sleep(2)
+        return statistics.median(readings) / (1024 * 1024)
+
+    def tabs(self, name):
+        key = f"tabs-{self.count}-{os.urandom(4).hex()}"  # the tabs' BroadcastChannel
+        app = lambda i: MEMORY_PAGES[i % len(MEMORY_PAGES)]
+        proc, profile, _, since, report = self.launch(name, "tab.html", MEMORY_TIMEOUT, k=key, i=0, p=app(0))
+        alive = self._alive(proc, since)
+
+        def loaded(got, i):
+            if got is None:
+                raise RuntimeError(f"tab {i + 1} did not load within {MEMORY_TIMEOUT} s")
+            if got[1].get("history") != 1:
+                # Only a tab with one history entry may close itself.
+                raise RuntimeError(f"tab {i + 1} has {got[1].get('history')} history entries")
+
+        try:
+            loaded(report, 0)
+            rows, opened = {}, 1
+            for count in TAB_COUNTS:
+                while opened < count:
+                    token = f"{key}-{opened}"
+                    self.open_tab(name, profile, self.url("tab.html", token, k=key, i=opened, p=app(opened)))
+                    loaded(self.results.wait(token, MEMORY_TIMEOUT, alive), opened)
+                    opened += 1
+                time.sleep(self.settle)
+                rows[f"tabs-{count}"] = self.tree_mb(proc, since)
+            time.sleep(self.idle_seconds)
+            rows[f"tabs-{opened}-idle"] = self.tree_mb(proc, since)
+            self.open_tab(name, profile, self.url("close.html", f"{key}-close", k=key))
+            deadline = time.monotonic() + 60
+            closing = [f"{key}-{i}" for i in range(1, opened)] + [f"{key}-close"]
+            for t in closing:
+                if self.results.wait(t + "-closing", max(deadline - time.monotonic(), 0.1), alive) is None:
+                    raise RuntimeError(f"tab {t.rsplit('-', 1)[1]} was not told to close within 60 s")
+            time.sleep(5)
+            still = [t.rsplit("-", 1)[1] for t in closing if self.results.wait(t + "-open", 0)]
+            if still:
+                raise RuntimeError(f"{len(still)} tabs did not close: {', '.join(still)}")
+            time.sleep(self.settle)
+            rows["tabs-closed"] = self.tree_mb(proc, since)
+            return rows
+        finally:
+            self.finish(proc, profile, since)
+
+    def idle_work(self, name):
+        """Background work of a browser left on a blank local page: from
+        settle seconds after its load event, for idle_seconds."""
+        profile = self.warm_profile(name) if self.warm else None
+        proc, profile, _, since, report = self.launch(name, "startup.html", STARTUP_TIMEOUT, profile=profile)
+        meter = None
+        try:
+            if report is None:
+                raise RuntimeError(f"no report within {STARTUP_TIMEOUT} s (exit code {proc.poll()})")
+            time.sleep(self.settle)
+            meter = Activity(self.win, proc.pid, since)
+            meter.watch(self.idle_seconds)
+            if meter.unreadable:
+                raise RuntimeError(f"could not read {len(meter.unreadable)} processes")
+            r = meter.result()
+            return {"idle-cpu": r["cpu_ms"], "idle-switches": r["switches"], "idle-tcp": r["tcp"],
+                    "idle-udp": r["udp"]}
+        finally:
+            if meter:
+                meter.close()
+            self.finish(proc, profile, since)
+
+    def video(self, name):
+        key = f"video-{self.count}-{os.urandom(4).hex()}"
+        proc, profile, _, since, report = self.launch(name, "video.html", STARTUP_TIMEOUT, k=key)
+        meter = None
+        try:
+            if report is None:
+                raise RuntimeError(f"playback did not start within {STARTUP_TIMEOUT} s (exit code {proc.poll()})")
+            body = report[1]
+            if body.get("error") or body.get("size") != [1920, 1080] or body.get("visibility") != "visible":
+                raise RuntimeError(f"playback: {body}")
+            meter = Activity(self.win, proc.pid, since)
+            meter.watch(VIDEO_SECONDS)
+            if meter.unreadable:
+                raise RuntimeError(f"could not read {len(meter.unreadable)} processes")
+            cpu = meter.result()["cpu_ms"]
+            end = self.results.wait(key, 30, self._alive(proc, since))
+            if end is None:
+                raise RuntimeError("no frame counts within 30 s of the end")
+            q = end[1]
+            if q.get("paused") or not q.get("total") or q.get("visibility") != "visible":
+                raise RuntimeError(f"playback stopped or was hidden: {q}")
+            self.note({"browser": name, "kind": "video", **q})
+            return {"video-cpu": cpu, "video-dropped": q["dropped"]}
+        finally:
+            if meter:
+                meter.close()
+            self.finish(proc, profile, since)
+
+
 # ---------------------------------------------------------------- Marionette
 
 # Run in the browser's chrome context by --procinfo, after the memory
@@ -1011,9 +1667,9 @@ def command(exe, profile, url):
             "-width", str(w), "-height", str(h), "-left", "0", "-top", "0", url]
 
 
-class Bench:
+class Bench(OnDemand):
     def __init__(self, browsers, speedometer_dir, work, iterations, prefs=None, settle=MEMORY_SETTLE,
-                 warm=0, with_procinfo=False):
+                 warm=0, with_procinfo=False, mounts=None):
         self.browsers = browsers  # {name: exe}
         self.prefs = prefs or {}  # {name: extra user.js lines}
         self.work = Path(work)
@@ -1022,7 +1678,7 @@ class Bench:
         self.warm = warm
         self.with_procinfo = with_procinfo
         self.results = Results()
-        self.server = make_server(speedometer_dir, self.results)
+        self.server = make_server(speedometer_dir, self.results, mounts)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.win = Win32()
@@ -1093,7 +1749,7 @@ class Bench:
         finally:
             self.finish(proc, profile, since)
 
-    def warm_profile(self, name):
+    def warm_profile(self, name, seconds=None):
         """A profile that has been used once: the browser is started on it,
         left alone for self.warm seconds (first-run work, uBlock Origin's
         first filter-list compile and the cache it saves) and closed as a
@@ -1102,7 +1758,7 @@ class Bench:
         try:
             if report is None:
                 raise RuntimeError(f"warm-up: no report within {STARTUP_TIMEOUT} s")
-            time.sleep(self.warm)
+            time.sleep(self.warm if seconds is None else seconds)
             if not self.win.close_windows(self.win.tree(proc.pid, since)):
                 raise RuntimeError("warm-up: no window to close")
             try:
@@ -1220,8 +1876,12 @@ def run(args):
     if not (speedometer / "index.html").is_file():
         sys.exit(f"{speedometer}: no Speedometer index.html")
     metrics = [m.strip() for m in args.metrics.split(",") if m.strip()]
-    if not metrics or any(m not in METRICS for m in metrics):
-        sys.exit(f"--metrics {args.metrics}: want a comma-separated list of {', '.join(METRICS)}")
+    if not metrics or any(m not in SELECTABLE for m in metrics):
+        sys.exit(f"--metrics {args.metrics}: want a comma-separated list of {', '.join(SELECTABLE)}")
+    try:
+        mounts = on_demand_mounts(args, metrics)
+    except ValueError as e:
+        sys.exit(str(e))
     try:
         specs = [parse_spec(s, bases) for s in (args.measure or ";".join(bases)).split(";") if s.strip()]
     except ValueError as e:
@@ -1249,7 +1909,8 @@ def run(args):
                      "memory settle (s)": args.settle, "warm profile (s)": args.warm,
                      "procinfo": args.procinfo},
         "browsers": {},
-        "samples": {m: {n: [] for n in browsers} for m in metrics},
+        "samples": {row: {n: [] for n in browsers} for m in metrics for row in GROUPS.get(m, [m])},
+        "durations": {},
         "errors": [],
     }
     for name, exe in browsers.items():
@@ -1257,20 +1918,27 @@ def run(args):
         data["browsers"][name] = {"exe": exe, "version": version or "unknown", "changes": changes[name]}
 
     bench = Bench(browsers, speedometer, work, args.iterations, prefs=prefs, settle=args.settle,
-                  warm=args.warm, with_procinfo=args.procinfo)
+                  warm=args.warm, with_procinfo=args.procinfo, mounts=mounts)
+    bench.idle_seconds = data["settings"]["idle (s)"] = args.idle
     names = list(browsers)
 
     def attempt(metric, name, fn, record=True):
         label = f"{metric} {name}"
+        began = time.monotonic()
         try:
             value = fn(name)
         except Exception as e:  # noqa: BLE001 - every failure is reported, then the run goes on
             data["errors"].append(f"{label}: {e}")
             print(f"  {label}: FAILED {e}", flush=True)
             return
-        print(f"  {label}: {value:.2f}", flush=True)
+        finally:
+            if record:
+                data["durations"].setdefault(metric, {}).setdefault(name, []).append(time.monotonic() - began)
+        values = value if isinstance(value, dict) else {metric: value}
+        print(f"  {label}: " + ", ".join(f"{k} {v:.2f}" for k, v in values.items()), flush=True)
         if record:
-            data["samples"][metric][name].append(value)
+            for row, v in values.items():
+                data["samples"][row][name].append(v)
 
     print("Warm-up: one start of each browser, not counted", flush=True)
     for name in names:
@@ -1291,11 +1959,17 @@ def run(args):
         if "speedometer" in metrics:
             for name in order:
                 attempt("speedometer", name, bench.speedometer)
+        for metric, fn in bench.on_demand().items():
+            if metric in metrics:
+                for name in order:
+                    for _ in range(args.startup_runs if metric == "warm-startup" else 1):
+                        attempt(metric, name, fn)
 
     data["window"] = {n: {k: b.get(k) for k in ("inner", "outer", "screen", "dpr", "visibility")}
                       for n, b in bench.observed.items()}
     data["summary"] = {m: {n: summarize(v) for n, v in per.items()} for m, per in data["samples"].items()}
     data["memory_detail"] = bench.details
+    data["on_demand_detail"] = bench.__dict__.get("detail", [])
     data["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     bench.server.shutdown()
     shutil.rmtree(work, ignore_errors=True)
@@ -1569,6 +2243,172 @@ def selftest():
             server.shutdown()
             server.server_close()
 
+    # ------------------------------------------------ on-demand measurements
+    expect(DEFAULT_METRICS == "startup,memory,speedometer", "the default metric set is unchanged")
+    expect("tabs" in SELECTABLE and "tabs-1" not in SELECTABLE and "jetstream" in SELECTABLE
+           and all(r in METRICS for rows in GROUPS.values() for r in rows), f"selectable: {SELECTABLE}")
+    expect(used_since({"a": (1, 10), "b": (5, 3), "c": (2, 4)}, {"a": 15, "b": 7}, 3) == 12,
+           "used_since: an old process counts from its first sighting, a new one from zero")
+    data = {"browsers": {"Glyph": {}, "Firefox": {}}, "runner": {}, "settings": {}, "errors": [],
+            "summary": {"tabs-30": {"Glyph": summarize([300]), "Firefox": summarize([200])},
+                        "idle-tcp": {"Glyph": summarize([0]), "Firefox": summarize([3])}},
+            "durations": {"tabs": {"Glyph": [100, 120, 110], "Firefox": [90]}}}
+    md = markdown_summary(data)
+    expect("| Private working set, 30 tabs (MB) | Glyph | 300 | 300 | 300 | 0.0% | 1 |" in md, "tabs row")
+    expect("| Idle: outbound TCP connections (count) | Firefox | 3 |" in md, "count row")
+    expect("Private working set, 30 tabs: Glyph's median is 150.0% of Firefox's" in md, "tabs ratio")
+    expect("| tabs | 110 | 90 |" in md, f"durations table: {md}")
+    for name in ("jetstream.html", "motionmark.html", "tab.html", "close.html", "video.html"):
+        expect("%" not in pages[name].replace("100%", ""), f"{name}: placeholder left")
+    expect("/js/index.html?report=true" in pages["jetstream.html"], "JetStream starts itself (report=true)")
+    expect(inject_hook("<head></head>", JETSTREAM_TAG) == f"<head>    {JETSTREAM_TAG}\n    </head>", "hook tag")
+
+    for header, size, want in (("bytes=0-9", 100, (0, 9)), ("bytes=90-", 100, (90, 99)),
+                               ("bytes=-10", 100, (90, 99)), ("bytes=-500", 100, (0, 99)),
+                               ("bytes=50-500", 100, (50, 99)), ("bytes=100-", 100, False),
+                               ("bytes=9-1", 100, False), (None, 100, None), ("bytes=-", 100, None),
+                               ("bytes=0-1,5-6", 100, None), ("items=0-1", 100, None)):
+        expect(byte_range(header, size) == want, f"byte_range({header!r}, {size}) = {byte_range(header, size)}")
+
+    import struct
+
+    def process_entry(pid, threads, last=False):
+        """A SYSTEM_PROCESS_INFORMATION entry with its threads."""
+        size = SPI["size"] + STI["size"] * len(threads)
+        e = bytearray(size)
+        struct.pack_into("<II", e, 0, 0 if last else size, len(threads))
+        struct.pack_into("<Q", e, SPI["pid"], pid)
+        for n, (tid, created, switches) in enumerate(threads):
+            t = SPI["size"] + n * STI["size"]
+            struct.pack_into("<q", e, t + STI["created"], created)
+            struct.pack_into("<Q", e, t + STI["tid"], tid)
+            struct.pack_into("<I", e, t + STI["switches"], switches)
+        return bytes(e)
+
+    buf = process_entry(0, []) + process_entry(40, [(41, 7, 100), (42, 8, 5)]) + process_entry(50, [(51, 9, 1)], True)
+    got = parse_process_threads(buf + b"\0" * 300)
+    expect(got == {0: [], 40: [(41, 7, 100), (42, 8, 5)], 50: [(51, 9, 1)]}, f"process threads: {got}")
+    try:
+        parse_process_threads(process_entry(40, [(41, 7, 100), (42, 8, 5)], True)[:-10])
+        failures.append("parse_process_threads read a thread past the end")
+    except ValueError:
+        pass
+
+    import ipaddress
+    v4, v6 = ipaddress.IPv4Address, ipaddress.IPv6Address
+    net_port = lambda p: p.to_bytes(2, "big") + b"\0\0"
+    rows4 = [(2, "0.0.0.0", 443, "0.0.0.0", 0, 9), (5, "10.0.0.2", 50000, "93.184.216.34", 443, 9),
+             (5, "10.0.0.2", 50000, "93.184.216.34", 443, 9), (5, "127.0.0.1", 50001, "127.0.0.1", 8080, 9),
+             (5, "10.0.0.2", 50002, "1.1.1.1", 853, 8), (2, "10.0.0.2", 81, "8.8.8.8", 0, 9),
+             (12, "10.0.0.2", 50003, "0.0.0.0", 0, 9)]
+    tcp4 = struct.pack("<I", len(rows4)) + b"".join(
+        struct.pack("<I", st) + v4(la).packed + net_port(lp) + v4(ra).packed + net_port(rp) + struct.pack("<I", pid)
+        for st, la, lp, ra, rp, pid in rows4)
+    got = parse_socket_table(tcp4, False, False)
+    expect(got[1] == (9, 5, v4("10.0.0.2"), 50000, v4("93.184.216.34"), 443), f"tcp4 row: {got[1]}")
+    expect(outbound(got, {9}) == {(v4("10.0.0.2"), 50000, v4("93.184.216.34"), 443)},
+           f"outbound tcp4: {outbound(got, {9})}")
+    rows6 = [("::1", 1, "::1", 2, 5), ("2001:db8::1", 3, "2001:db8::2", 443, 5),
+             ("::ffff:127.0.0.1", 4, "::ffff:127.0.0.1", 5, 5), ("::", 80, "::", 0, 2)]
+    tcp6 = struct.pack("<I", len(rows6)) + b"".join(
+        v6(la).packed + b"\0" * 4 + net_port(lp) + v6(ra).packed + b"\0" * 4 + net_port(rp) + struct.pack("<II", st, 9)
+        for la, lp, ra, rp, st in rows6)
+    got = parse_socket_table(tcp6, False, True)
+    expect(outbound(got, {9}) == {(v6("2001:db8::1"), 3, v6("2001:db8::2"), 443)}, f"outbound tcp6: {got}")
+    expect(outbound(got, {8}) == set(), "another process's connections are not counted")
+    udp4 = struct.pack("<I", 3) + b"".join(v4(a).packed + net_port(p) + struct.pack("<I", pid) for a, p, pid in
+                                           (("0.0.0.0", 5353, 9), ("127.0.0.1", 6000, 9), ("0.0.0.0", 7, 8)))
+    got = parse_socket_table(udp4, True, False)
+    expect(udp_endpoints(got, {9}) == {(v4("0.0.0.0"), 5353)}, f"udp4: {got}")
+    udp6 = struct.pack("<I", 2) + b"".join(v6(a).packed + b"\0" * 4 + net_port(p) + struct.pack("<I", 9)
+                                           for a, p in (("::", 5353), ("::1", 1)))
+    expect(udp_endpoints(parse_socket_table(udp6, True, True), {9}) == {(v6("::"), 5353)}, "udp6")
+    try:
+        parse_socket_table(tcp4[:-4], False, False)
+        failures.append("parse_socket_table read a row past the end")
+    except ValueError:
+        pass
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        args = argparse.Namespace(jetstream=str(tmp / "js"), motionmark=None, video=str(tmp / "media"))
+        try:
+            on_demand_mounts(args, ["jetstream"])
+            failures.append("on_demand_mounts accepted a JetStream folder without index.html")
+        except ValueError:
+            pass
+        expect(on_demand_mounts(args, ["startup"]) == {}, "no mounts for the default metrics")
+        (tmp / "js").mkdir()
+        (tmp / "js" / "index.html").write_text("<html><head></head><body>js</body></html>")
+        (tmp / "media").mkdir()
+        (tmp / "media" / "clip.webm").write_bytes(bytes(range(256)) * 4)
+        mounts = on_demand_mounts(args, ["jetstream", "video"])
+        expect(sorted(mounts) == ["/js/", "/media/"], f"mounts: {mounts}")
+        server = make_server(tmp, Results(), mounts)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            def fetch(path, headers=None):
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(base + path, headers=headers or {}),
+                                                timeout=10) as r:
+                        return r.status, r.headers, r.read()
+                except urllib.error.HTTPError as e:
+                    return e.code, e.headers, b""
+
+            status, _, body = fetch("/js/index.html?report=true")
+            expect(status == 200 and JETSTREAM_TAG.encode() in body, "JetStream's index.html is served hooked")
+            status, _, body = fetch("/bench/jetstream-hook.js")
+            expect(status == 200 and b"reportScoreToRunBenchmarkRunner" in body, "JetStream hook served")
+            status, h, body = fetch("/media/clip.webm", {"Range": "bytes=256-259"})
+            expect(status == 206 and body == bytes([0, 1, 2, 3]) and h["Content-Range"] == "bytes 256-259/1024",
+                   f"range request: {status} {h.get('Content-Range')} {body[:8]}")
+            status, h, body = fetch("/media/clip.webm")
+            expect(status == 200 and len(body) == 1024 and h["Accept-Ranges"] == "bytes", "whole file")
+            status, h, _ = fetch("/media/clip.webm", {"Range": "bytes=5000-"})
+            expect(status == 416 and h["Content-Range"] == "bytes */1024", f"unsatisfiable range: {status}")
+            status, _, _ = fetch("/media/../js/index.html")
+            expect(status == 404, "no path out of a mount")
+            status, _, _ = fetch("/media/%2e%2e/js/index.html")
+            expect(status == 404, "no encoded path out of a mount")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    if os.name == "nt":
+        # The Win32 side of Activity, on a real process tree: a child that
+        # starts a grandchild after the window opens; the grandchild burns
+        # 1.5 s of CPU while it holds a connection to a local listener.
+        import socket
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        grandchild = ("import socket, time\n"
+                      f"s = socket.create_connection(('127.0.0.1', {listener.getsockname()[1]}))\n"
+                      "t = time.process_time()\nwhile time.process_time() - t < 1.5: pass\ntime.sleep(1)\n")
+        child = f"import subprocess, sys, time\ntime.sleep(1)\nsubprocess.run([sys.executable, '-I', '-c', {grandchild!r}])\n"
+        win = Win32()
+        since = win.now()
+        proc = subprocess.Popen([sys.executable, "-I", "-c", child])
+        meter = Activity(win, proc.pid, since)
+        seen_row = False
+        try:
+            while proc.poll() is None:
+                meter.sample()
+                pids = win.tree(proc.pid, since)
+                rows = parse_socket_table(meter._socket_table(False, 2), False, False)
+                seen_row |= any(pid in pids and rp == listener.getsockname()[1] for pid, _, _, _, _, rp in rows)
+                time.sleep(0.25)
+            meter.sample()
+            r = meter.result()
+        finally:
+            meter.close()
+            listener.close()
+        expect(1300 <= r["cpu_ms"] <= 4000, f"Activity: CPU time of a tree that burnt 1.5 s: {r}")
+        print(f"  (Activity on this machine: {r})")
+        expect(r["switches"] > 0 and r["tcp"] == 0 and not meter.unreadable, f"Activity: {r}")
+        expect(seen_row, "Activity: the grandchild's loopback connection is in the TCP table")
+
     if failures:
         for f in failures:
             print(f"FAIL  {f}")
@@ -1592,7 +2432,7 @@ def main():
     r.add_argument("--measure", default="",
                    help="the browsers to measure, separated by ';': names given with --browser, or "
                         "NAME=BASE+CHANGE+... (see parse_spec). Default: every --browser")
-    r.add_argument("--metrics", default=",".join(METRICS), help="comma-separated: " + ", ".join(METRICS))
+    r.add_argument("--metrics", default=DEFAULT_METRICS, help="comma-separated: " + ", ".join(SELECTABLE))
     r.add_argument("--settle", type=int, default=MEMORY_SETTLE, choices=range(0, 601), metavar="0-600",
                    help="seconds the browser idles after the memory page loads, before the readings")
     r.add_argument("--warm", type=int, default=0, choices=range(0, 601), metavar="0-600",
@@ -1600,6 +2440,11 @@ def main():
     r.add_argument("--procinfo", action="store_true",
                    help="Glyph and Firefox: start with Marionette and record each process's type and "
                         "about:memory totals (adds Marionette to the measured browser)")
+    r.add_argument("--idle", type=int, default=IDLE_SECONDS, choices=range(10, 1801), metavar="10-1800",
+                   help="tabs: seconds idle before the idle reading; idle: seconds measured")
+    r.add_argument("--jetstream", help="JetStream checkout (scripts/bench/fetch-benchmark.sh jetstream)")
+    r.add_argument("--motionmark", help="MotionMark checkout (scripts/bench/fetch-benchmark.sh motionmark)")
+    r.add_argument("--video", help="folder with clip.webm (scripts/bench/fetch-benchmark.sh video)")
     r.add_argument("--out", default="bench-results/results.json")
     r.add_argument("--summary", help="append the Markdown summary to this file ($GITHUB_STEP_SUMMARY)")
     r.add_argument("--source", default="", help="where the Glyph build came from, for the record")
