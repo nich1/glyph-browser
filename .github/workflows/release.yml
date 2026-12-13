@@ -163,6 +163,11 @@ jobs:
     needs: meta
     permissions:
       contents: read
+      # A ceiling, not a grant: only build-windows.yml's "changed" job asks
+      # for it, and that job runs only on a scheduled build, never here.
+      # GitHub refuses to start a called workflow whose jobs ask for more
+      # than the caller allows, even a job that would be skipped.
+      actions: write
     uses: ./.github/workflows/build-windows.yml # zizmor: ignore[self-repository]
     with:
       channel: release

@@ -18,9 +18,10 @@ on:
       - "**/*.md"
       - ".claude/**"
       - "LICENSE"
-  # The nightly's build: main, every day, with profile-guided optimisation
+  # The nightly's build: main, once a day, with profile-guided optimisation
   # (PGO, below), early enough to finish, with test-windows.yml after it,
-  # before nightly.yml picks it at 09:00 UTC.
+  # before nightly.yml picks it at 09:00 UTC. Skipped when main has not
+  # changed (the "changed" job; docs/DECISIONS.md, Channels).
   schedule:
     - cron: "17 0 * * *"
   # By hand, for either update channel.
@@ -82,7 +83,47 @@ env:
   MOZ_NOSPAM: "1"
 
 jobs:
+  # Scheduled runs only (the nightly's build): when main has not changed
+  # since this workflow's last successful scheduled build, there is nothing
+  # to build (docs/DECISIONS.md, Channels, 2026-12-13). The run then cancels
+  # itself, so test-windows.yml, compat.yml and bench.yml, which start only
+  # after a successful run, don't start, and nightly.yml finds nothing newer.
+  # Skipped for every other event; the jobs below accept that.
+  changed:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # Find the last scheduled build, and cancel this run.
+      actions: write
+    outputs:
+      build: ${{ steps.compare.outputs.build }}
+    steps:
+      - name: Compare main with the last scheduled build
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          last="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-linux.yml --branch main \
+            --event schedule --status success --limit 1 --json headSha --jq '.[0].headSha // empty')"
+          if [ "$last" != "$GITHUB_SHA" ]; then
+            echo "main is at $GITHUB_SHA; the last successful scheduled build was of ${last:-nothing}. Building."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::notice::main is still at $GITHUB_SHA, which the last successful scheduled build built: nothing to build today."
+          echo "build=false" >> "$GITHUB_OUTPUT"
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          # The cancel ends this job within seconds. Still running after that,
+          # the run would end successful with nothing built: fail instead.
+          sleep 120
+          echo "::error::This run did not cancel itself." >&2
+          exit 1
+
   build:
+    needs: changed
+    if: ${{ !cancelled() && (needs.changed.result == 'skipped' || needs.changed.outputs.build == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
