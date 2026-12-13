@@ -45,12 +45,15 @@ input, **idle**, is the seconds `tabs` idles before its idle reading and
 120, because five minutes in each of the two, per browser and round, add
 half an hour to a three-round run with three browsers. The section
 "Seconds per run" of a run's summary gives what each measurement costs, to
-choose rounds and metrics that fit the job's `timeout-minutes`. All six
-with three browsers took 38 to 50 minutes a round on GitHub runners: two
-rounds fit in 150 minutes, three did not (run 49143942929 was stopped
-during its last MotionMark). `results.json` is written after every round,
-marked `"partial"`, so a run stopped by the limit keeps the rounds it
-finished in the `bench-results` artifact; its summary is not written.
+choose rounds and metrics that fit the job's `timeout-minutes` (330 for a
+manual run). All six took 13 to 17 minutes per browser and round on
+GitHub runners. A manual run measures seven browsers by default (Glyph,
+Firefox, LibreWolf and Chrome, then the first three again with matched
+settings), so one round of all six is about two hours: two rounds fit in
+330 minutes, three do not; with `settings` set to `own` (four browsers)
+three rounds fit. `results.json` is written after every round, marked
+`"partial"`, so a run stopped by the limit keeps the rounds it finished in
+the `bench-results` artifact; its summary is not written.
 
 ### Diagnostic switches
 
@@ -184,10 +187,12 @@ server the script runs on 127.0.0.1.
   (`frameRateDeterminationComplete`, `resources/runner/motionmark.js`).
   MotionMark targets the common rate nearest the one it measures over 300
   animation frames (`determineFrameRate`), and a score at another target is
-  not comparable: in run 49138429385 it measured 45 for Glyph and 60 for
+  not comparable: in run 49138429385 it chose 45 for Glyph and 60 for
   Firefox and Chrome. So the script passes 60 on for every browser, and
-  records the rate measured (`results.json`, `on_demand_detail`,
-  `measured`). At
+  records the common rate MotionMark would have targeted (`results.json`,
+  `on_demand_detail`, `would_target`; `null` when detection failed, which
+  MotionMark reports by passing no rate: `detectFrameRate`). It is that
+  rounded rate, not the rate measured. At
   the end the runner calls `didFinishLastIteration`
   (`resources/runner/benchmark-runner.js`, `runMultipleIterations`), whose
   `showResults` shows `scoreCalculator.score` (`motionmark.js`); the script
@@ -219,7 +224,11 @@ server the script runs on 127.0.0.1.
   event (which waits for its iframe) before the next is opened. The private
   working set of the tree is read as for memory, after the **settle**
   seconds: at 1, 10 and 30 tabs; after the **idle** seconds more at 30
-  tabs; and after closing back to 1 tab, a leak check. To close, one more
+  tabs; and after closing back to 1 tab. That last reading is one to
+  compare, not a leak test: the summary gives, per browser, how far its
+  median back at 1 tab stays above its median with 1 tab at the start, in
+  MB and as a share of what 30 tabs added (caches a browser keeps on
+  purpose count as much as a leak). To close, one more
   tab is opened on a local page that sends "close" on a `BroadcastChannel`;
   every tab but the first then reports that it is closing, calls
   `window.close()`, and reports again if it is still open three seconds
@@ -278,15 +287,26 @@ server the script runs on 127.0.0.1.
   `playing` (with the `autoplay` attribute instead, run 49165146702 once saw
   Firefox not report playback within 90 seconds; a refused `play()` is now
   reported with its reason, and a start that never comes with the page's
-  last visibility and media state). From the `playing` event, the tree's CPU time is measured as for
-  `idle` over 60 seconds, with the same split by kind of process in
-  `results.json`. The page then reports `getVideoPlaybackQuality()`'s
-  dropped frames over the same 60 seconds, a row of its own: a browser that
-  drops frames does less work. The measurement fails if the video is not
+  last visibility and media state). Once playback has started, the script
+  begins the CPU window (the tree's CPU time, as for `idle`, over 60
+  seconds, with the same split by kind of process in `results.json`) and
+  then answers the page, which asks every 100 ms; the page takes its
+  first `getVideoPlaybackQuality()` reading then and its second 60 seconds
+  later, and reports the difference, since the counts run from the
+  element's load. The frame window so starts up to about 0.1 s after the
+  CPU window. Dropped frames are a row of their own: a browser that drops
+  frames does less work. The measurement fails if the video is not
   1920 by 1080, stops, or the page was hidden. The codec is VP9 in WebM,
   which Firefox, Glyph and Chrome all decode in software on the runner,
   which has no GPU (H.264 in Firefox on Windows needs the system's Media
-  Foundation decoder). The muted Opus track may still be decoded. Glyph's
+  Foundation decoder). The muted Opus track may still be decoded. With
+  Resist Fingerprinting on, as in LibreWolf's own settings,
+  `getVideoPlaybackQuality()` is made up from the play time
+  (`HTMLVideoElement.cpp:452-456`, `nsRFPService.cpp:963-990`): at 1080p it
+  gives 0 dropped frames whatever happens
+  (`privacy.resistFingerprinting.target_video_res`, 1080). LibreWolf's
+  dropped-frames row means nothing; its CPU row does, and "LibreWolf
+  matched", with Resist Fingerprinting off, has real counts. Glyph's
   Fingerprinting Protection does not change `getVideoPlaybackQuality`: its
   target, `VideoElementPlaybackQuality` (`RFPTargets.inc:56`), is in neither
   default target list (`RFPTargetsDefault.inc`,

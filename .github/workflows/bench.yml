@@ -274,7 +274,9 @@ jobs:
           fi
           # bench.py checks the other inputs.
           extra=()
-          extra+=(--idle "$IDLE")
+          # Only the measurements that use it get --idle; others keep their
+          # command line as it was.
+          case ",$METRICS," in *,tabs,*|*,idle,*) extra+=(--idle "$IDLE") ;; esac
           if [ -n "$JETSTREAM" ]; then extra+=(--jetstream "$JETSTREAM"); fi
           if [ -n "$MOTIONMARK" ]; then extra+=(--motionmark "$MOTIONMARK"); fi
           if [ -n "$VIDEO" ]; then extra+=(--video "$VIDEO"); fi

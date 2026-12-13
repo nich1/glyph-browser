@@ -63,6 +63,7 @@ SUITE_TIMEOUT = 40 * 60  # JetStream 2, MotionMark
 WARM_STARTUP_IDLE = 15  # warm-startup's first launch, when --warm is 0
 IDLE_SECONDS = 300  # tabs: idle before the idle reading; idle: the window
 TAB_COUNTS = (1, 10, 30)
+TABS_IDLE = f"tabs-{TAB_COUNTS[-1]}-idle"
 VIDEO_SECONDS = 60
 
 # Speedometer's own web apps, as listed in its resources/tests.mjs, used as a
@@ -88,10 +89,8 @@ ON_DEMAND_ROWS = {
     "jetstream": ("JetStream 2.2 score", "score", True),
     "motionmark": ("MotionMark 1.3.3 score", "score", True),
     "warm-startup": ("Warm startup to page load", "ms", False),
-    "tabs-1": ("Private working set, 1 tab", "MB", False),
-    "tabs-10": ("Private working set, 10 tabs", "MB", False),
-    "tabs-30": ("Private working set, 30 tabs", "MB", False),
-    "tabs-30-idle": ("Private working set, 30 tabs after the idle time", "MB", False),
+    **{f"tabs-{n}": (f"Private working set, {n} tab{'s' if n > 1 else ''}", "MB", False) for n in TAB_COUNTS},
+    TABS_IDLE: (f"Private working set, {TAB_COUNTS[-1]} tabs after the idle time", "MB", False),
     "tabs-closed": ("Private working set, back to 1 tab", "MB", False),
     "idle-cpu": ("Idle: CPU time, whole process tree", "ms", False),
     "idle-switches": ("Idle: context switches, whole process tree", "count", False),
@@ -105,7 +104,7 @@ ROWS = {**METRICS, **ON_DEMAND_ROWS}
 # A metric chosen with --metrics records the rows listed here, or else the
 # one row of its own name.
 GROUPS = {
-    "tabs": ["tabs-1", "tabs-10", "tabs-30", "tabs-30-idle", "tabs-closed"],
+    "tabs": [*(f"tabs-{n}" for n in TAB_COUNTS), TABS_IDLE, "tabs-closed"],
     "idle": ["idle-cpu", "idle-switches", "idle-tcp", "idle-udp"],
     "video": ["video-cpu", "video-dropped"],
 }
@@ -263,9 +262,12 @@ driver.reportScoreToRunBenchmarkRunner = async function () {
 # Loaded by MotionMark's index.html after its own deferred scripts, before
 # its load event creates benchmarkController (resources/runner/motionmark.js).
 # MotionMark measures the display's frame rate over 300 animation frames and
-# targets the nearest common rate (determineFrameRate); the hook passes on 60
-# instead, so every browser runs at the same target, and reports the rate
-# measured. Then it starts the run as the "Run Benchmark" button does
+# passes the nearest of 15, 30, 45, 60, 90, 120 and 144 to
+# frameRateDeterminationComplete, or undefined if detection failed
+# (motionmark.js, detectFrameRate and determineFrameRate). The hook passes on
+# 60 instead, so every browser runs at the same target, and reports the
+# common rate MotionMark would have targeted as would_target (null: detection
+# failed). Then it starts the run as the "Run Benchmark" button does
 # (index.html, onclick: benchmarkController.startBenchmark()).
 # At the end the runner calls the client's didFinishLastIteration
 # (resources/runner/benchmark-runner.js, runMultipleIterations), whose
@@ -274,10 +276,10 @@ driver.reportScoreToRunBenchmarkRunner = async function () {
 MOTIONMARK_HOOK = """(() => {
 const token = sessionStorage.getItem("benchToken");
 const send = (body) => fetch("%RESULT%" + token, {method: "POST", body: JSON.stringify({kind: "motionmark", ...body})});
-let measured;
+let wouldTarget = null;
 const ready = BenchmarkController.prototype.frameRateDeterminationComplete;
 BenchmarkController.prototype.frameRateDeterminationComplete = function (frameRate) {
-  measured = frameRate;
+  wouldTarget = frameRate || null;
   ready.call(this, 60);
   setTimeout(() => this.startBenchmark(), 0);
 };
@@ -285,7 +287,7 @@ const finish = BenchmarkRunnerClient.prototype.didFinishLastIteration;
 BenchmarkRunnerClient.prototype.didFinishLastIteration = function () {
   const result = finish.call(this);
   const c = this.scoreCalculator;
-  send({score: c.score, low: c.scoreLowerBound, high: c.scoreUpperBound, fps: c.targetFrameRate, measured,
+  send({score: c.score, low: c.scoreLowerBound, high: c.scoreUpperBound, fps: c.targetFrameRate, would_target: wouldTarget,
         stage: document.body.className, inner: [innerWidth, innerHeight],
         visibility: document.visibilityState, ua: navigator.userAgent});
   return result;
@@ -347,7 +349,11 @@ addEventListener("load", () => {
 # play() is called after the listeners are attached, not the autoplay
 # attribute, so "playing" cannot fire before the script runs, and a refused
 # play() is reported with its reason. Until playback starts, the page posts
-# its state to k-state every 5 s, for the error if it never does.
+# its state to k-state every 5 s, for the error if it never does. Once
+# playing, it asks for k-go every 100 ms; the script answers it once its CPU
+# window has begun (Results.signal), and the page counts frames from then:
+# the difference of two getVideoPlaybackQuality readings VIDEO_SECONDS apart,
+# since its counts run from the element's load.
 VIDEO_PAGE = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>video</title>
 <style>video { width: 960px; height: 540px; display: block; }</style>
@@ -363,11 +369,19 @@ const state = setInterval(() => post(q.get("k") + "-state", {visibility: documen
 v.addEventListener("playing", () => {
   clearInterval(state);
   post(q.get("t"), {kind: "video", size: [v.videoWidth, v.videoHeight], visibility: document.visibilityState});
-  setTimeout(() => {
-    const p = v.getVideoPlaybackQuality();
-    post(q.get("k"), {total: p.totalVideoFrames, dropped: p.droppedVideoFrames, time: v.currentTime,
-                      paused: v.paused, visibility: document.visibilityState});
-  }, %VIDEO% * 1000);
+  (async () => {
+    while ((await fetch("%RESULT%" + q.get("k") + "-go", {cache: "no-store"})).status !== 200) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const p0 = v.getVideoPlaybackQuality(), t0 = performance.now();
+    setTimeout(() => {
+      const p = v.getVideoPlaybackQuality();
+      post(q.get("k"), {total: p.totalVideoFrames - p0.totalVideoFrames,
+                        dropped: p.droppedVideoFrames - p0.droppedVideoFrames,
+                        seconds: (performance.now() - t0) / 1000, paused: v.paused,
+                        visibility: document.visibilityState});
+    }, %VIDEO% * 1000);
+  })();
 }, {once: true});
 v.play().catch(e => post(q.get("t"), {error: "play() refused: " + e.name + ": " + e.message}));
 </script></body></html>
@@ -449,6 +463,16 @@ class Results:
     def __init__(self):
         self._cond = threading.Condition()
         self._reports = {}
+        self._signals = set()
+
+    def signal(self, token):
+        """Answer a page's GET for TOKEN with 200 from now on (204 before)."""
+        with self._cond:
+            self._signals.add(token)
+
+    def signalled(self, token):
+        with self._cond:
+            return token in self._signals
 
     def add(self, token, body):
         with self._cond:
@@ -512,6 +536,10 @@ def make_server(speedometer_dir, results, mounts=None):
                 file = static_file(root, rel)
                 if file is not None:
                     return self._send_file(file)
+            elif path.startswith(RESULT_PATH):
+                if results.signalled(path[len(RESULT_PATH):]):
+                    return self._send(200, b"go")
+                return self._send(204)
             elif path == "/favicon.ico":
                 return self._send(204)
             self._send(404, b"not found")
@@ -621,6 +649,7 @@ def markdown_summary(data):
             f = data["summary"].get(metric, {}).get("Firefox", {}).get("median")
             if g and f:
                 out.append(f"- {label}: Glyph's median is {g / f * 100:.1f}% of Firefox's.")
+    out.extend(tabs_kept(data["summary"], names))
     out.append("")
     out.extend(durations_table(data.get("durations") or {}))
     out.extend(memory_breakdown(data.get("memory_detail") or []))
@@ -641,6 +670,22 @@ def markdown_summary(data):
         for e in data["errors"]:
             out.append(f"- {e}")
     return "\n".join(out) + "\n"
+
+
+def tabs_kept(summary, names):
+    """Markdown lines: per browser, how far the median back at 1 tab stays
+    above the median with 1 tab at the start, in MB and as a share of what
+    the last tab count added. A reading to compare, not a leak test."""
+    one, many = f"tabs-{TAB_COUNTS[0]}", f"tabs-{TAB_COUNTS[-1]}"
+    med = lambda row, n: summary.get(row, {}).get(n, {}).get("median")
+    out = []
+    for n in names:
+        a, b, c = med(one, n), med(many, n), med("tabs-closed", n)
+        if None in (a, b, c):
+            continue
+        share = f", {(c - a) / (b - a) * 100:.0f}% of what {TAB_COUNTS[-1]} tabs added" if b > a else ""
+        out.append(f"- Back at 1 tab, {n} keeps {c - a:+.0f} MB over its start with 1 tab{share}.")
+    return ["", *out] if out else []
 
 
 def durations_table(durations):
@@ -1104,11 +1149,16 @@ def process_kind(exe, cmdline):
     return f"{exe} main"
 
 
+def plain(address):
+    """ADDRESS, or the IPv4 address an IPv4-mapped IPv6 one carries: before
+    Python 3.13, ipaddress does not see ::ffff:127.0.0.1 as loopback."""
+    return getattr(address, "ipv4_mapped", None) or address
+
+
 def off_machine(address):
     """True unless ADDRESS is a loopback or unspecified one (IPv4-mapped
     IPv6 included)."""
-    a = getattr(address, "ipv4_mapped", None) or address
-    return not (a.is_loopback or a.is_unspecified)
+    return not (plain(address).is_loopback or plain(address).is_unspecified)
 
 
 def outbound(rows, pids):
@@ -1124,7 +1174,7 @@ def udp_endpoints(rows, pids):
     """The distinct UDP sockets (local address and port) of PIDS that can
     reach another machine: bound to a non-loopback address. UDP keeps no
     remote end, so these are sockets, not destinations."""
-    return {(la, lp) for pid, _, la, lp, _, _ in rows if pid in pids and not la.is_loopback}
+    return {(la, lp) for pid, _, la, lp, _, _ in rows if pid in pids and not plain(la).is_loopback}
 
 
 class Activity:
@@ -1210,7 +1260,8 @@ class Activity:
                 raise OSError(f"{'GetExtendedUdpTable' if udp else 'GetExtendedTcpTable'} failed: {rc}")
 
     def sample(self):
-        pids = self.win.tree(self.root, self.since)
+        procs = self.win.processes()
+        pids = self.win._walk(procs, self.root, self.since)
         for pid in pids:
             if pid not in self.procs:
                 handle = self.win.k32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
@@ -1225,7 +1276,7 @@ class Activity:
                     self.failed.add(pid)
                     continue
                 self.procs[pid] = (handle, times[0], times[1])
-                self.names[pid] = process_kind(self.win.processes().get(pid, (0, "?"))[1],
+                self.names[pid] = process_kind(procs.get(pid, (0, "?"))[1],
                                                self._command_line(handle))
         for pid, (handle, _, _) in self.procs.items():
             times = self._times(handle)
@@ -1389,7 +1440,7 @@ class OnDemand:
                 time.sleep(self.settle)
                 rows[f"tabs-{count}"] = self.tree_mb(proc, since)
             time.sleep(self.idle_seconds)
-            rows[f"tabs-{opened}-idle"] = self.tree_mb(proc, since)
+            rows[TABS_IDLE] = self.tree_mb(proc, since)
             self.open_tab(name, profile, self.url("close.html", f"{key}-close", k=key))
             deadline = time.monotonic() + 60
             closing = [f"{key}-{i}" for i in range(1, opened)] + [f"{key}-close"]
@@ -1442,6 +1493,8 @@ class OnDemand:
             if body.get("error") or body.get("size") != [1920, 1080] or body.get("visibility") != "visible":
                 raise RuntimeError(f"playback: {body}")
             meter = Activity(self.win, proc.pid, since)
+            meter.sample()
+            self.results.signal(key + "-go")  # the page counts frames from here
             meter.watch(VIDEO_SECONDS)
             if meter.unreadable:
                 raise RuntimeError(f"could not read {len(meter.unreadable)} processes")
@@ -1639,6 +1692,21 @@ SETTINGS = ("own", "matched", "both")
 MAY_FAIL = {("speedometer", "LibreWolf"): (
     "0-time total", "LibreWolf's own defaults turn on Resist Fingerprinting, whose 16.667 ms clock "
     "makes Speedometer measure a suite as 0 ms and stop (docs/BENCHMARKS.md, Noise and limits)")}
+
+
+def sample_rows(metrics, names):
+    """run()'s empty samples: {row: {browser: []}} for every row the chosen
+    METRICS record (a group's rows, or the metric's own)."""
+    return {row: {n: [] for n in names} for m in metrics for row in GROUPS.get(m, [m])}
+
+
+def record(samples, metric, name, value):
+    """Add one run's VALUE for NAME to SAMPLES: a number for METRIC's own
+    row, or {row: number} for a group's rows. Returns the rows recorded."""
+    values = value if isinstance(value, dict) else {metric: value}
+    for row, v in values.items():
+        samples[row][name].append(v)
+    return values
 
 
 def missing_results(samples, errors, specs):
@@ -2064,7 +2132,7 @@ def run(args):
                      "memory settle (s)": args.settle, "warm profile (s)": args.warm,
                      "procinfo": args.procinfo, "settings pass": args.settings},
         "browsers": {},
-        "samples": {row: {n: [] for n in browsers} for m in metrics for row in GROUPS.get(m, [m])},
+        "samples": sample_rows(metrics, browsers),
         "durations": {},
         "errors": [],
     }
@@ -2077,7 +2145,7 @@ def run(args):
     bench.idle_seconds = data["settings"]["idle (s)"] = args.idle
     names = list(browsers)
 
-    def attempt(metric, name, fn, record=True):
+    def attempt(metric, name, fn, keep=True):
         label = f"{metric} {name}"
         began = time.monotonic()
         try:
@@ -2087,17 +2155,16 @@ def run(args):
             print(f"  {label}: FAILED {e}", flush=True)
             return
         finally:
-            if record:
+            if keep:
                 data["durations"].setdefault(metric, {}).setdefault(name, []).append(time.monotonic() - began)
         values = value if isinstance(value, dict) else {metric: value}
         print(f"  {label}: " + ", ".join(f"{k} {v:.2f}" for k, v in values.items()), flush=True)
-        if record:
-            for row, v in values.items():
-                data["samples"][row][name].append(v)
+        if keep:
+            record(data["samples"], metric, name, value)
 
     print("Warm-up: one start of each browser, not counted", flush=True)
     for name in names:
-        attempt("warm-up", name, bench.startup, record=False)
+        attempt("warm-up", name, bench.startup, keep=False)
     if data["errors"]:
         data["errors"] = [f"(warm-up) {e}" for e in data["errors"]]
 
@@ -2474,6 +2541,9 @@ def selftest():
             got = results.wait("tok", 5)
             expect(got is not None and got[1] == {"score": 3}, f"report received: {got}")
             expect(results.wait("other", 0.2) is None, "unknown token times out")
+            expect(get(RESULT_PATH + "k-go")[0] == 204, "no go before the signal")
+            results.signal("k-go")
+            expect(get(RESULT_PATH + "k-go")[0] == 200, "go after the signal")
             started = time.monotonic()
             expect(results.wait("other", 30, alive=lambda: False) is None
                    and time.monotonic() - started < 5, "dead browser stops the wait")
@@ -2483,6 +2553,23 @@ def selftest():
 
     # ------------------------------------------------ on-demand measurements
     expect(",".join(METRICS) == "startup,memory,speedometer", "the default metric set (--metrics) is unchanged")
+    expect(GROUPS["tabs"] == ["tabs-1", "tabs-10", "tabs-30", "tabs-30-idle", "tabs-closed"]
+           and all(r in ON_DEMAND_ROWS for r in GROUPS["tabs"]), f"tab rows: {GROUPS['tabs']}")
+    rows = sample_rows(["startup", "tabs"], ["Glyph", "Firefox"])
+    expect(set(rows) == {"startup", *GROUPS["tabs"]}, f"sample rows: {list(rows)}")
+    record(rows, "startup", "Glyph", 900.0)
+    record(rows, "tabs", "Glyph", {r: 1.0 for r in GROUPS["tabs"]})
+    expect(rows["startup"]["Glyph"] == [900.0] and all(rows[r]["Glyph"] == [1.0] for r in GROUPS["tabs"]),
+           f"a dict fills every row of its group: {rows}")
+    record(rows, "startup", "Firefox", 800.0)
+    record(rows, "tabs", "Firefox", {r: 1.0 for r in GROUPS["tabs"] if r != "tabs-closed"})
+    got = missing_results(rows, [], {})
+    expect(got == (["tabs-closed Firefox"], []), f"a group with one empty row fails: {got}")
+    summary = {"tabs-1": {"G": summarize([200])}, "tabs-30": {"G": summarize([800])},
+               "tabs-closed": {"G": summarize([260])}, "tabs-10": {"F": summarize([5])}}
+    got = tabs_kept(summary, ["G", "F"])
+    expect(got == ["", "- Back at 1 tab, G keeps +60 MB over its start with 1 tab, 10% of what 30 tabs added."],
+           f"tabs kept: {got}")
     expect("tabs" in SELECTABLE and "tabs-1" not in SELECTABLE and "jetstream" in SELECTABLE
            and all(r in ON_DEMAND_ROWS for rows in GROUPS.values() for r in rows), f"selectable: {SELECTABLE}")
     for exe, cmd, want in (
@@ -2578,6 +2665,12 @@ def selftest():
     udp6 = struct.pack("<I", 2) + b"".join(v6(a).packed + b"\0" * 4 + net_port(p) + struct.pack("<I", 9)
                                            for a, p in (("::", 5353), ("::1", 1)))
     expect(udp_endpoints(parse_socket_table(udp6, True, True), {9}) == {(v6("::"), 5353)}, "udp6")
+    # Python before 3.13 does not see ::ffff:127.0.0.1 as loopback: a stub
+    # that does not either checks the IPv4-mapped handling on any Python.
+    stub = type("Mapped", (), {"is_loopback": False, "is_unspecified": False,
+                               "ipv4_mapped": v4("127.0.0.1")})()
+    expect(not off_machine(stub), "an IPv4-mapped loopback address is not off the machine")
+    expect(udp_endpoints([(9, None, stub, 1, None, None)], {9}) == set(), "an IPv4-mapped loopback UDP socket")
     try:
         parse_socket_table(tcp4[:-4], False, False)
         failures.append("parse_socket_table read a row past the end")
@@ -2695,7 +2788,9 @@ def main():
     r.add_argument("--settings", default="own", choices=SETTINGS,
                    help="own: each browser as --measure gives it; matched: a copy of each Firefox-family "
                         "browser with the `matched` change instead; both: the two")
-    r.add_argument("--metrics", default=",".join(METRICS), help="comma-separated: " + ", ".join(METRICS))
+    r.add_argument("--metrics", default=",".join(METRICS),
+                   help="comma-separated: " + ", ".join(m for m in SELECTABLE if m in METRICS)
+                        + "; on demand: " + ", ".join(m for m in SELECTABLE if m not in METRICS))
     r.add_argument("--settle", type=int, default=MEMORY_SETTLE, choices=range(0, 601), metavar="0-600",
                    help="seconds the browser idles after the memory page loads, before the readings")
     r.add_argument("--warm", type=int, default=0, choices=range(0, 601), metavar="0-600",
@@ -2706,8 +2801,7 @@ def main():
     # On demand, --metrics also takes the measurements below (ON_DEMAND_ROWS, GROUPS).
     r.add_argument("--idle", type=int, default=IDLE_SECONDS, choices=range(10, 1801), metavar="10-1800",
                    help="tabs: seconds idle before the idle reading; idle: seconds measured")
-    r.add_argument("--jetstream", help="JetStream checkout (scripts/bench/fetch-benchmark.sh jetstream); "
-                   "--metrics also takes " + ", ".join(m for m in SELECTABLE if m not in METRICS))
+    r.add_argument("--jetstream", help="JetStream checkout (scripts/bench/fetch-benchmark.sh jetstream)")
     r.add_argument("--motionmark", help="MotionMark checkout (scripts/bench/fetch-benchmark.sh motionmark)")
     r.add_argument("--video", help="folder with clip.webm (scripts/bench/fetch-benchmark.sh video)")
     r.add_argument("--out", default="bench-results/results.json")
