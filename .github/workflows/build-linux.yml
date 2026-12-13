@@ -71,9 +71,6 @@ concurrency:
 
 permissions:
   contents: read
-  # Lets the job delete its own superseded compiler-cache entries, so repeat
-  # runs don't fill the repository's 10 GB cache allowance with copies.
-  actions: write
 
 # mach ends a build with a desktop notification; on a macOS runner
 # terminal-notifier hung for 3.5 hours after a finished build until the job
@@ -124,6 +121,12 @@ jobs:
   build:
     needs: changed
     if: ${{ !cancelled() && (needs.changed.result == 'skipped' || needs.changed.outputs.build == 'true') }}
+    permissions:
+      contents: read
+      # Lets the job delete its own superseded compiler-cache entries, so
+      # repeat runs don't fill the repository's 10 GB cache allowance with
+      # copies.
+      actions: write
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
