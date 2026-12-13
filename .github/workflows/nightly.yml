@@ -3,12 +3,18 @@
 # channel, so an installed nightly updates itself to the next one
 # (docs/release.md, section 2; docs/DECISIONS.md, Channels and Updates).
 #
-# Once a day it takes the latest successful Build (Windows x64) run of main,
-# and only if the Windows runtime test (test-windows.yml) passed for that same
-# build, with the Linux and macOS builds of the same commit when they
-# succeeded. When main has not changed since the last nightly, it does
-# nothing. The nightly tag moves with each release; versioned releases are
-# never touched.
+# Once a day it takes the latest successful scheduled Build (Windows x64) run
+# of main, the one built with profile-guided optimisation at 00:17 UTC
+# (build-windows.yml, docs/BUILDING.md; docs/DECISIONS.md, Channels), and
+# only if the Windows runtime test (test-windows.yml) passed for that same
+# build, with the scheduled Linux build and the macOS push build of the same
+# commit when they succeeded. A nightly is never a build without
+# profile-guided optimisation: without such a build of a newer commit there
+# is no nightly that day. When main has not changed, the scheduled builds
+# skip themselves and this does nothing; when main changed but the day's
+# scheduled build failed or is missing, the pick says so with a warning.
+# The nightly tag moves with each release; versioned releases are never
+# touched.
 #
 #   pick ─► stage ─► sign ─► feed-files ─► feed-empty ─► publish ─► feed
 #                   [nightly env,          [feed env,               [feed env,
@@ -92,11 +98,21 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          read -r run sha < <(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
-            --branch main --event push --status success --limit 1 \
-            --json databaseId,headSha --jq '.[0] // empty | "\(.databaseId) \(.headSha)"') || true
+          newest() { # event
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
+              --branch main --event "$1" --status success --limit 1 \
+              --json databaseId,headSha --jq '.[0] // empty | "\(.databaseId) \(.headSha)"'
+          }
+          # The nightly's builds are the scheduled ones, built with
+          # profile-guided optimisation. The dry run tests this pipeline, not
+          # the build, and needs a build newer than the published nightly,
+          # which is usually the newest scheduled one: it takes main's push
+          # builds.
+          event=schedule
+          [ "$EVENT" != pull_request ] || event=push
+          read -r run sha < <(newest "$event") || true
           if ! [[ "${run:-}" =~ ^[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "No successful Build (Windows x64) run on main." >&2
+            echo "No successful $event Build (Windows x64) run on main." >&2
             exit 1
           fi
           # test-windows.yml names each run after the build run it tested (its
@@ -106,7 +122,7 @@ jobs:
             --status success --limit 100 --json displayTitle \
             --jq "[.[] | select(.displayTitle == \"Windows runtime test of build $run\")] | length")"
           if [ "$tested" = "0" ]; then
-            echo "::notice::Build run $run ($sha) has no passing Windows runtime test yet; no nightly today."
+            echo "::warning::Build run $run ($sha) has no passing Windows runtime test; no nightly today."
             [ "$EVENT" != pull_request ] || { echo "The dry run needs a tested build of main." >&2; exit 1; }
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -120,17 +136,34 @@ jobs:
               exit 1
             fi
           elif [ "$prev" = "$sha" ] && [ "$FORCE" != "true" ]; then
-            echo "::notice::The nightly is already $sha; nothing new on main."
+            # Nothing newer succeeded. Normal when the latest scheduled build
+            # skipped itself (cancelled, main unchanged) or built the same
+            # commit again; otherwise main changed and that day's build failed,
+            # is still running or never started, and there is no nightly.
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow build-windows.yml \
+              --branch main --event schedule --limit 1 \
+              --json databaseId,headSha,status,conclusion \
+              --jq '.[0] // empty | "\(.databaseId) \(.headSha) \(.status) \(.conclusion)"' > latest.txt || true
+            read -r lrun lsha lstatus lconclusion < latest.txt || true
+            if [ "${lsha:-}" = "$prev" ] && [ "${lstatus:-}" = completed ] \
+                && { [ "$lconclusion" = success ] || [ "$lconclusion" = cancelled ]; }; then
+              echo "::notice::The nightly is already $sha; nothing new on main."
+            else
+              echo "::warning::No nightly today: the nightly is $prev, and the latest scheduled Windows build (${lrun:-none}, of ${lsha:-nothing}) is ${lstatus:-missing}${lconclusion:+, $lconclusion}."
+            fi
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The Linux and macOS builds of the same commit, if they succeeded.
-          same() { # workflow
-            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --branch main --event push \
+          # The Linux build of the same commit and event (scheduled: with
+          # profile-guided optimisation), and the macOS push build, if they
+          # succeeded. macOS has no scheduled build: it gets no updates yet
+          # (docs/DECISIONS.md, Releases).
+          same() { # workflow event
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --branch main --event "$2" \
               --status success --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty'
           }
-          linux="$(same build-linux.yml)"
-          macos="$(same build-macos.yml)"
+          linux="$(same build-linux.yml "$event")"
+          macos="$(same build-macos.yml push)"
           echo "Windows build $run, Linux build ${linux:-none}, macOS build ${macos:-none}, of $sha; the nightly was ${prev:-none}."
           {
             echo "publish=true"
@@ -543,14 +576,13 @@ jobs:
           # The installed build's update version (patches/updater/030-update-version.patch
           # writes it into UpdateService.sys.mjs) and the MAR channels its
           # updater accepts (update-settings.ini, build/mozconfig).
-          installed="$(python -I - "$(cygpath -w "$install/omni.ja")" <<'EOF'
-          import re, sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as z:
-              names = [n for n in z.namelist() if n.endswith("/UpdateService.sys.mjs")]
-              text = z.read(names[0]).decode()
-          print(re.search(r'const GLYPH_UPDATE_VERSION = "([0-9.]+)";', text).group(1))
-          EOF
-          )"
+          # omni.ja of a PGO build has the optimized layout, which zipfile
+          # cannot read; scripts/ci/omnija.py reads it.
+          omni="$(cygpath -w "$install/omni.ja")"
+          service="$(python -I scripts/ci/omnija.py find "$omni" UpdateService.sys.mjs | head -n 1)"
+          installed="$(python -I scripts/ci/omnija.py read "$omni" "$service" \
+            | sed -n 's/.*const GLYPH_UPDATE_VERSION = "\([0-9.]*\)";.*/\1/p')"
+          [ -n "$installed" ] || { echo "No GLYPH_UPDATE_VERSION in $service of the installed omni.ja." >&2; exit 1; }
           accepted="$(tr -d '\r' < "$install/update-settings.ini" | sed -n 's/^ACCEPTED_MAR_CHANNEL_IDS=//p')"
           newer="$(tr -d '[:space:]' < "$temp/stage/mars/win64/update-version.txt")"
           echo "Installed nightly: update version $installed, accepts MAR channel $accepted. Offered: $STEM, update version $newer."

@@ -152,18 +152,27 @@ jobs:
       # build-linux.yml deletes its own superseded compiler-cache entries.
       actions: write
     uses: ./.github/workflows/build-linux.yml # zizmor: ignore[self-repository]
+    # Linux and Windows releases are built with profile-guided optimisation
+    # (docs/BUILDING.md); macOS gets no updates yet (docs/DECISIONS.md, Releases).
     with:
       channel: release
       glyph_version: ${{ needs.meta.outputs.version }}
+      pgo: true
 
   build-windows:
     needs: meta
     permissions:
       contents: read
+      # A ceiling, not a grant: only build-windows.yml's "changed" job asks
+      # for it, and that job runs only on a scheduled build, never here.
+      # GitHub refuses to start a called workflow whose jobs ask for more
+      # than the caller allows, even a job that would be skipped.
+      actions: write
     uses: ./.github/workflows/build-windows.yml # zizmor: ignore[self-repository]
     with:
       channel: release
       glyph_version: ${{ needs.meta.outputs.version }}
+      pgo: true
 
   build-macos:
     needs: meta

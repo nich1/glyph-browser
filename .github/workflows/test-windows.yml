@@ -49,8 +49,11 @@ on:
 # Runs of main's builds queue one after another. A called run gets a group of
 # its own: a pending run in a shared group is replaced by the next one, so a
 # release's test must not wait behind, or be replaced by, a test of main.
+# The test of the scheduled nightly build has its own group too: nightly.yml
+# publishes only a scheduled build whose test passed, so a push build's test
+# queued behind it must not replace it.
 concurrency:
-  group: test-windows${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}
+  group: test-windows${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}${{ github.event.workflow_run.event == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # A caller must grant at least these (a called workflow cannot raise them).
