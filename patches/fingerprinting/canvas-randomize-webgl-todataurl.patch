@@ -1,0 +1,45 @@
+Glyph: a WebGL canvas's toDataURL() gets the same per-site canvas noise as
+its toBlob() and readPixels().
+
+canvas-randomize-readback.patch (LibreWolf's fpp-canvas-fix) makes
+ClientWebGLContext::GetImageBuffer noise for EfficientRandomize, the value
+CanvasUtils::ImageExtractionResult returns with Glyph's targets
+(dom/canvas/CanvasUtils.cpp:385-389). That covers toBlob() on a WebGL canvas
+(HTMLCanvasElement.cpp:1255, CanvasRenderingContextHelper.cpp:73) and
+convertToBlob() on a WebGL OffscreenCanvas (OffscreenCanvas.cpp:544, the same
+helper). toDataURL() takes another path: HTMLCanvasElement::ExtractData
+(dom/html/HTMLCanvasElement.cpp:1082-1100) asks the context for an encoded
+stream (dom/base/ImageEncoder.cpp:367), and ClientWebGLContext::GetInputStream
+noises only for Randomize (dom/canvas/ClientWebGLContext.cpp:1466). For
+EfficientRandomize it encodes exact pixels, with the PNG encoder's 16-byte
+deBG chunk derived from the key (image/encoders/png/nsPNGEncoder.cpp:106-107,
+:586) as the only change, so a script could read exact WebGL pixels through
+toDataURL().
+
+This treats EfficientRandomize like Randomize there, as the readback patch
+does in GetImageBuffer: gfxUtils::GetInputStreamWithRandomNoise runs
+nsRFPService::RandomizePixels once on the same buffer GetImageBuffer builds
+(gfx/thebes/gfxUtils.cpp:1602-1629; :1563-1577 for toBlob), so toDataURL()
+and toBlob() return the same noised pixels. Like stock Firefox's Randomize
+branch, that function passes no key to the encoder (:1629), so the PNG has no
+deBG chunk.
+
+Neither LibreWolf (codeberg.org/librewolf/source, commit
+e76866096bef6915999d382d821c56bbb2a61d4c, release 162.0) nor stock Firefox
+162.0 changes this function. Glyph's own patch, MPL 2.0; made against Firefox
+162.0 with canvas-randomize-readback.patch applied.
+---
+diff --git a/dom/canvas/ClientWebGLContext.cpp b/dom/canvas/ClientWebGLContext.cpp
+index 0856d65..cf17918 100644
+--- a/dom/canvas/ClientWebGLContext.cpp
++++ b/dom/canvas/ClientWebGLContext.cpp
+@@ -1464,7 +1464,8 @@ ClientWebGLContext::GetInputStream(
+   const auto& premultAlpha = notLost->info.options.premultipliedAlpha;
+
+   nsRFPService::PotentiallyDumpImage(PrincipalOrNull(), dataSurface);
+-  if (extractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
++  if (extractionBehavior == CanvasUtils::ImageExtraction::Randomize ||
++      extractionBehavior == CanvasUtils::ImageExtraction::EfficientRandomize) {
+     return gfxUtils::GetInputStreamWithRandomNoise(
+         dataSurface, premultAlpha, mimeType, encoderOptions,
+         GetCookieJarSettings(), PrincipalOrNull(), out_stream);
