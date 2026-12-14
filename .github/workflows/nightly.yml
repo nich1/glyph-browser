@@ -112,8 +112,15 @@ jobs:
           [ "$EVENT" != pull_request ] || event=push
           read -r run sha < <(newest "$event") || true
           if ! [[ "${run:-}" =~ ^[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "No successful $event Build (Windows x64) run on main." >&2
-            exit 1
+            # The dry run needs a build to test the pipeline on. The daily
+            # nightly does not: GitHub can start a scheduled build hours
+            # late (the first one began 13.5 hours after its 00:17 UTC
+            # slot), so there may be none yet. That is no nightly today,
+            # not a failure.
+            [ "$EVENT" != pull_request ] || { echo "No successful $event Build (Windows x64) run on main." >&2; exit 1; }
+            echo "::warning::No nightly today: no successful scheduled Build (Windows x64) run on main yet."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           # test-windows.yml names each run after the build run it tested (its
           # run-name). Its head commit is main's head when it started, which is
