@@ -214,7 +214,10 @@ server the script runs on 127.0.0.1.
   the browser starts on a new profile, idles 15 seconds (the **warm**
   switch's seconds when set), and is closed by its window's close button,
   as for warm memory; then the measured launch starts on that profile.
-  Three launches per browser per round, each with its own profile.
+  Three launches per browser per round, each with its own profile. A
+  15-second first launch ends before uBlock Origin saves its compiled
+  engine, so Glyph's measured launch compiles its lists again
+  (`docs/perf/startup-idle.md`).
 - **Memory with 1, 10 and 30 tabs** (`tabs`): the browser starts on a local
   page that holds one of Speedometer's apps in an iframe, the same apps as
   the memory measurement, taken in turn. More tabs are opened one at a time
@@ -595,7 +598,8 @@ Mozilla's in other ways, among them thin LTO for C++ only and no
   user's browser does once; Firefox and Chrome have no such extension. Part
   of any gap between Glyph and Firefox may be this. The **warm** switch
   measures a profile that has started once; `docs/perf/memory.md` has the
-  numbers.
+  numbers for memory, `docs/perf/startup-idle.md` for warm startup and
+  idle.
 - The process tree is every process started after the launch whose parent
   is the browser or one of its processes. Windows reuses process ids and a
   process keeps the id of a parent that has exited, so without the
