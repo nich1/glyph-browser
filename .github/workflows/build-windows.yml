@@ -267,6 +267,11 @@ jobs:
   # built the instrumented code.
   pgo-profile:
     needs: pgo-instrumented
+    # Without an if, a job runs only when every job before it succeeded, and
+    # "changed" is skipped outside the schedule: a PGO build run by hand or
+    # from release.yml skipped this job, and its build job then had no
+    # profile to download (run 49325544632).
+    if: ${{ !cancelled() && needs.pgo-instrumented.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 90
     defaults:
