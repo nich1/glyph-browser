@@ -493,31 +493,43 @@ runners' data-centre addresses. The benchmark does not try to get past such
 a block. espn.com's front page (a large, ad-heavy front page, for reddit's),
 theguardian.com's front page (a newspaper, for The New York Times') and an
 MDN article (a developer reference page, for Stack Overflow's) stand in. A
-site that starts refusing later shows up in the recording's table (an error
-status, no load event, a title such as "Just a moment...") and fails the
-recording step.
+site that starts refusing later shows up in the recording's table, per site
+and browser, as a problem: an error status, no document, no load event, a
+first document with a 2xx status other than 200 (a challenge page), a title
+such as "Just a moment...". The recording step fails only when no browser
+loaded a site at all; a problem for one browser is reported and the step
+goes on, so read the table before trusting a recording.
 
-Two refusals remain, measured as they are rather than worked around:
+Three sites answer a runner other than a home connection, and are measured
+as they answer rather than worked around:
 
-- **YouTube does not play its video to a runner.** The watch page loads in
-  every browser, but its player response (in the page, `playabilityStatus`)
-  is `LOGIN_REQUIRED`, "Sign in to confirm you're not a bot", in all four
-  browsers' recordings (run 49276587622): the player shows that message
-  instead of the video and never requests any media, so there is nothing to
-  record or replay, and a live load would get the same answer. The YouTube
-  rows are therefore the watch page's load, with that message where the
-  player would be, and there is no YouTube playback row. Playback CPU is
-  measured by `video` (above), on a local file. `bench.py` keeps the means
-  to play a site's video (`Site.play`) for a site that plays to a runner;
-  no site in the list does.
-- **espn.com refuses Chrome.** It answers Chrome's load from a runner with
-  CloudFront's bot challenge (status 202, then 403), while the three
-  Firefox-family browsers get the page. Chrome's recording therefore has no
-  ESPN page, and its replay never fires a load event. ESPN's rows for
-  Chrome's own pass may stay empty without failing the job, and only when
-  every problem noted for that pair is "no load event within"
-  (`SITE_MAY_FAIL`); Glyph, Firefox and LibreWolf are measured on ESPN as
-  on every other site.
+- **YouTube does not play its video to a runner.** The watch page loads,
+  but in the recordings of Chrome, Glyph and LibreWolf its player response
+  (in the page, `playabilityStatus`) is `LOGIN_REQUIRED`, "Sign in to
+  confirm you're not a bot" (run 49276587622; Firefox's own recording load
+  of YouTube stalled with no document there, and its replays were served
+  the Firefox-family copies of the others; in run 49371505665's recording
+  Firefox got the page too). The player shows that message
+  instead of the video and requests no media, so there is nothing to record
+  or replay, and a live load would get the same answer. The YouTube rows are
+  the watch page's load with that message where the player would be. No
+  site's video is played; playback CPU is measured by `video` (above), on a
+  local file.
+- **espn.com challenges every browser and refuses Chrome.** Its first
+  document is CloudFront's bot challenge (status 202) for all four browsers.
+  Glyph, Firefox and LibreWolf pass it and get the page; Chrome is then
+  answered 403, so Chrome's recording has no ESPN page and its replay gets
+  the challenge page again and no load event. ESPN's rows for Chrome's own
+  pass may stay empty without failing the job, and only when every problem
+  noted for that pair names the cause: the launch's first document had
+  status 202 and no document got the script (`SITE_MAY_FAIL`, `ESPN_CHROME`).
+  An ESPN launch of Chrome that fails any other way still fails the job.
+- **imdb.com challenges every browser.** Its first document is also a 202
+  challenge page for all four browsers, and all four pass it: the page that
+  follows is IMDb's, and it is what the readings measure. A replay serves
+  the challenge page, then the page, as recorded. In run 49371505665 one
+  LibreWolf replay launch was served the challenge page and the page did
+  not follow; it is a failed launch, and the other round measured it.
 
 ### Recording
 
@@ -528,7 +540,7 @@ step in which a browser loads these sites from the internet:
 run (Firefox and Chrome first, then Glyph, then LibreWolf if it is
 measured), each on a new profile, through the benchmark's proxy in
 recording mode. The proxy fetches every request from the site and keeps the
-response. Each load waits for the page's load event, then the **settle**
+response, except the browsers' own services (below). Each load waits for the page's load event, then the **settle**
 seconds, then 10 more for late requests. The recording is a folder: each response body once, named
 by its SHA-256, under `bodies/`, and `archive.json`, which lists every
 request with its response's status, headers and body hash, and which browser
@@ -536,19 +548,36 @@ and site it came from. The SHA-256 of `archive.json` therefore pins the
 whole recording. The step prints it in the summary, with a table per site
 and browser of the document's status, the page's title, the requests and
 bytes, and anything that looks like a block rather than the site (an error
-status, a title such as "Just a moment..."). The folder is uploaded as the
+status, a 2xx challenge page, a title such as "Just a moment..."). The folder is uploaded as the
 run's `sites-recording` artifact, kept 7 days. The recordings are copies
 of third-party pages (their text, images and scripts), kept as GitHub
 Actions artifacts of this public repository; keeping them 7 days was the
 owner's choice of 2026-12-14.
 
+What a recording keeps, per response: the request's method and URL (query
+included), the SHA-256 of its body (not the body), its `Range` header, the
+response's status, reason, headers and body, and which browser and site it
+came from. It keeps no request headers (so no cookies or other credentials
+the browsers sent) and no `Set-Cookie` from the sites (`UNRECORDED_HEADERS`;
+the browser still gets them while recording, so the page behaves as it
+would). Requests to the browsers' own services are passed through while
+recording but never written to it, and refused (403) in a replay: updates, Safe Browsing,
+telemetry, remote settings, captive-portal checks, add-on and component
+downloads, Glyph's DNS over HTTPS and uBlock Origin's filter lists
+(`SERVICE_HOSTS` and `SERVICE_SUFFIXES` in `bench.py`, the hosts the browsers
+alone reached on every site in run 49276587622's recording). A site's own
+URLs can still carry what the site put in them, such as an anonymous
+session id.
+
 A later manual run replays that recording with **sites-recording** set to
 `RUNID:SHA256`: the workflow downloads the artifact, and `bench.py` refuses
 it unless `archive.json` has that SHA-256, every body has its own, and it
 was recorded for the sites asked for at the same URLs. So builds can be
-compared on the same pages for as long as the artifact lasts. The sites,
-their URLs and the recording procedure are pinned in `bench.py` (`SITES`);
-a change to them needs a new recording.
+compared on the same pages for as long as the artifact lasts. `archive.json`
+also carries a format version (`ARCHIVE_VERSION`, now 2), which `bench.py`
+checks, with every entry's keys and that each body is named by 64
+lowercase hex digits. A change to the sites, their URLs (`SITES`) or what a
+recording keeps (a new version) needs a new recording.
 
 ### Replay
 
@@ -575,8 +604,8 @@ starts the same proxy in replay mode. Every site launch, in every browser:
    opt-in flag, which does not exist;
 3. the proxy serves each request from the recording and nothing else: a
    request it does not have gets 404, and a `CONNECT` to a host the
-   recording has nothing for gets 403. Nothing is fetched from the internet
-   during a measurement;
+   recording has nothing for, or to a browser service, gets 403. Nothing is
+   fetched from the internet during a measurement;
 4. once the page's load event is over and the **settle** seconds have
    passed, the readings below are taken; then the browser is ended.
 
@@ -623,15 +652,21 @@ every browser.
 
 What the proxy changes, the same for every browser, recording or replaying:
 
-- it adds one inline script to each top-level document (a request with
-  `Sec-Fetch-Dest: document`), after the `<meta charset>` if one is in the
-  first 2048 bytes, so the charset stays where a browser looks for it, else
-  after `<head>`. The script reports to the page's own origin, on a path the
-  proxy answers itself (`/__glyph__/r/`), so no browser treats the reports
-  as requests to another site or to the local network;
-- it drops `Content-Security-Policy` (which would refuse that script) and
-  `Content-Security-Policy-Report-Only`, `Alt-Svc`, `NEL`, `Report-To` and
-  `Reporting-Endpoints` (which point at endpoints a replay cannot answer);
+- it adds one inline script to each top-level document with status 200 (a
+  request with `Sec-Fetch-Dest: document`), after the `<meta charset>` if
+  one is in the first 2048 bytes, so the charset stays where a browser looks
+  for it, else after `<head>`, else after `<html>`, else after a leading
+  doctype. The script reports to the page's own origin, on a path the proxy
+  answers itself (`/__glyph__/r/`), so no browser treats the reports as
+  requests to another site or to the local network. A challenge page (202)
+  or a redirect gets no script, and neither does a document with a
+  Content-Security-Policy `<meta>` element, which is served as recorded and
+  counted as not given the script (`not_injected` in `results.json`);
+- it drops `Content-Security-Policy` only from a document it gave the
+  script (the policy would refuse it); every other response keeps its
+  policy. It drops `Content-Security-Policy-Report-Only`, `Alt-Svc`, `NEL`,
+  `Report-To` and `Reporting-Endpoints` from everything: they change nothing
+  a page does, only point at endpoints a replay cannot answer;
 - it speaks HTTP/1.1 only, to the browser and to the sites, where a site
   would offer HTTP/2 or HTTP/3, and with almost no latency: a replay
   measures what the browser does with the pages, not the network;
@@ -645,8 +680,11 @@ The pages' own JavaScript still runs: what a page picks at random or by the
 clock (an ad rotation, an experiment) can differ between launches, and a
 request for something the recording does not have gets 404. The summary
 counts, per browser, the requests not in the recording, the hosts refused
-and the outbound connections of the browser's processes to other machines
-(read from Windows' TCP table, as for `idle`, when the memory is read): a replay has none.
+and the TCP connections to other machines that the browser's processes had
+open at one moment: when sampled after settling, once per launch, from
+Windows' TCP table, as for `idle`. That is a snapshot, not a watch over the
+whole launch, and it does not see UDP; what shows that nothing is fetched is
+the proxy, which has no route to the internet in a replay.
 
 ### Readings
 
@@ -665,19 +703,23 @@ Per site and browser, one sample per round:
 - **LCP**: the `startTime` of the last `largest-contentful-paint` entry the
   page's `PerformanceObserver` saw by the end of the **settle** seconds.
   Firefox has it on by default (`dom.enable_largest_contentful_paint`,
-  `StaticPrefList.yaml:3001`). A page that loaded but reported none leaves
-  this row empty without failing the job;
+  `StaticPrefList.yaml:3001`). A browser that reports none for a site in
+  every round fails the job, as for any other row;
 - **memory**: the private working set of the browser's whole process tree
   after the **settle** seconds, read as for memory (the median of three
   readings two seconds apart);
 - **requests**: the requests the proxy served the browser by then, its
   reports not counted. This is where uBlock Origin shows (below);
-- no playback row: YouTube does not play to a runner (above).
 
 `results.json` (`on_demand_detail`, kind `site`) has, per launch, the
 navigation timing, the page's title and address, the requests and bytes
-served, the first requests not in the recording, the hosts refused and the
-outbound connections. The summary's "Real sites"
+served, the first requests not in the recording, the hosts refused, the
+documents given the script and those not, the first document's status, and
+the TCP connections open when sampled. A launch that gave no load event is
+named in the summary's failed runs with what the proxy saw of it: no
+document served; a first document with its status and none given the
+script (a challenge page); or a document given the script whose load event
+did not come. The summary's "Real sites"
 table has the medians.
 
 ### uBlock Origin changes what is loaded
@@ -694,89 +736,115 @@ effect. The proof run below measured Glyph and `Glyph no-ubo` side by side.
 A recording is made by browsers with and without uBlock Origin, so it has
 the requests either kind makes.
 
-Observation, without a claim of its cause: Glyph with uBlock Origin was
-slower than `Glyph no-ubo` on most sites and used more memory on every
-site. In run 49276587622 the gap was large everywhere (the Wikipedia
-article's DOMContentLoaded median 1960 ms against 250 ms); in run
-49297388625, on the same recording, it was smaller and varied by site
-(Wikipedia 323 ms against 224 ms, YouTube 2430 ms against 1426 ms), while
-the memory was again about 300 to 700 MB higher. LibreWolf, which also
-ships uBlock Origin, did not show the gap. Each launch is a new profile, so this
-includes uBlock Origin's first start on that profile; it matches the
-earlier finding (#109) that uBlock Origin's first filter-list load costs
-startup time.
+Observation, per site, without a claim of its cause (run 49371505665,
+`Glyph` against `Glyph no-ubo`, the table below):
+
+- DOMContentLoaded was later with uBlock Origin on all ten sites, by 46 to
+  468 ms (Wikipedia 362 against 260 ms, CNN 1632 against 1164 ms).
+- Load came sooner with it on ESPN (1189 against 2180 ms) and IMDb (2063
+  against 6242 ms), the two sites where it also cut the requests most (146
+  against 288, 109 against 754); later on the other eight (CNN's 21783 ms
+  is footnoted below). Amazon's requests fell too (49 against 158).
+- Memory was higher with it on nine sites, by 51 to 240 MB, and lower on
+  IMDb (761 against 840 MB).
+- On the other sites the requests were within a few of each other.
+- LibreWolf, which also ships uBlock Origin, was faster than `Glyph no-ubo`
+  on most sites. Each launch is a new profile, so the readings include
+  uBlock Origin's first start on that profile, which the earlier finding
+  (#109) showed costs startup time.
 
 ### Proof runs
 
-- Recording: run 49276587622, `archive.json` SHA-256
-  `bba8499f625014a921fa8291def4146a9b4a0411febf7dc5f8749922e9f7ee09`,
-  made by Glyph, Firefox, Chrome and LibreWolf, each loading each site once.
-- Replay, 2 rounds, settings `own`: run 49297388625, passed. Medians:
+- Recording: run 49371505665, `archive.json` SHA-256
+  `565d666d7e57969bc2894a74e98672313436921ed8a5e567d80ba8d31059e215`
+  (format version 2), made by Glyph, Firefox, Chrome and LibreWolf, each
+  loading each site once. ESPN answered all four with 202 and Chrome did not
+  get past it; IMDb answered all four with 202 and every browser's page
+  followed (above). Every other site's first document was 200, or a 302 to
+  the page.
+- Replay of that recording in the same run, 2 rounds, settings `own`,
+  passed. Medians:
 
 | Site | Browser | DOMContentLoaded (ms) | Load (ms) | LCP (ms) | Memory (MB) | Requests |
 |---|---|---:|---:|---:|---:|---:|
-| youtube.com watch page | Glyph | 2430 | 2632 | 2232 | 1195 | 286 |
-| youtube.com watch page | Firefox | 3418 | 3574 | 3599 | 759 | 282 |
-| youtube.com watch page | LibreWolf | 1300 | 1450 | 383 | 626 | 225 |
-| youtube.com watch page | Chrome | 452 | 1511 | 172 | 446 | 198 |
-| youtube.com watch page | Glyph no-ubo | 1426 | 1466 | 349 | 682 | 266 |
-| en.wikipedia.org article | Glyph | 323 | 743 | 685 | 1099 | 152 |
-| en.wikipedia.org article | Firefox | 230 | 330 | 286 | 439 | 110 |
-| en.wikipedia.org article | LibreWolf | 242 | 333 | 275 | 402 | 107 |
-| en.wikipedia.org article | Chrome | 148 | 282 | 236 | 228 | 59 |
-| en.wikipedia.org article | Glyph no-ubo | 224 | 344 | 294 | 380 | 104 |
-| espn.com front page | Glyph | 502 | 1357 | 773 | 1370 | 293 |
-| espn.com front page | Firefox | 315 | 1410 | 506 | 853 | 477 |
-| espn.com front page | LibreWolf | 300 | 1483 | 325 | 627 | 241 |
+| youtube.com watch page | Glyph | 1548 | 1611 | 864 | 862 | 168 |
+| youtube.com watch page | Firefox | 1097 | 1149 | 1295 | 706 | 173 |
+| youtube.com watch page | LibreWolf | 1108 | 1167 | 358 | 607 | 158 |
+| youtube.com watch page | Chrome | 448 | 1256 | 172 | 412 | 171 |
+| youtube.com watch page | Glyph no-ubo | 1304 | 1345 | 333 | 606 | 167 |
+| en.wikipedia.org article | Glyph | 362 | 459 | 383 | 607 | 42 |
+| en.wikipedia.org article | Firefox | 209 | 294 | 255 | 424 | 35 |
+| en.wikipedia.org article | LibreWolf | 175 | 267 | 217 | 378 | 33 |
+| en.wikipedia.org article | Chrome | 224 | 261 | 212 | 193 | 36 |
+| en.wikipedia.org article | Glyph no-ubo | 260 | 366 | 306 | 367 | 34 |
+| espn.com front page | Glyph | 438 | 1189 | 510 | 741 | 146 |
+| espn.com front page | Firefox | 250 | 2052 | 398 | 828 | 290 |
+| espn.com front page | LibreWolf | 250 | 1508 | 358 | 705 | 258 |
 | espn.com front page | Chrome | - | - | - | - | - |
-| espn.com front page | Glyph no-ubo | 309 | 1824 | 554 | 716 | 446 |
-| amazon.com product page | Glyph | 1241 | 3362 | 1312 | 1179 | 416 |
-| amazon.com product page | Firefox | 855 | 1792 | 865 | 716 | 584 |
-| amazon.com product page | LibreWolf | 950 | 1400 | 967 | 641 | 418 |
-| amazon.com product page | Chrome | 204 | 286 | 206 | 230 | 143 |
-| amazon.com product page | Glyph no-ubo | 1094 | 1654 | 1184 | 648 | 573 |
-| cnn.com front page | Glyph | 2115 | 12272 | 764 | 964 | 228 |
-| cnn.com front page | Firefox | 1036 | 6828 | 1059 | 979 | 285 |
-| cnn.com front page | LibreWolf | 1100 | 1608 | 1142 | 644 | 217 |
-| cnn.com front page | Chrome | 1998 | 3545 | 2078 | 811 | 259 |
-| cnn.com front page | Glyph no-ubo | 1210 | 6366 | 1240 | 787 | 240 |
-| theguardian.com front page | Glyph | 704 | 2816 | 2770 | 1257 | 242 |
-| theguardian.com front page | Firefox | 466 | 718 | 1786 | 909 | 852 |
-| theguardian.com front page | LibreWolf | 508 | 917 | 1125 | 475 | 222 |
-| theguardian.com front page | Chrome | 348 | 1348 | 644 | 397 | 272 |
-| theguardian.com front page | Glyph no-ubo | 585 | 850 | 1612 | 884 | 834 |
-| github.com repository page | Glyph | 999 | 1316 | 656 | 1206 | 262 |
-| github.com repository page | Firefox | 764 | 1028 | 898 | 488 | 232 |
-| github.com repository page | LibreWolf | 742 | 975 | 1108 | 462 | 218 |
-| github.com repository page | Chrome | 864 | 1998 | 468 | 249 | 174 |
-| github.com repository page | Glyph no-ubo | 768 | 964 | 838 | 461 | 236 |
-| developer.mozilla.org article | Glyph | 290 | 565 | 327 | 888 | 180 |
-| developer.mozilla.org article | Firefox | 209 | 298 | 636 | 405 | 144 |
-| developer.mozilla.org article | LibreWolf | 167 | 258 | 308 | 367 | 112 |
-| developer.mozilla.org article | Chrome | 306 | 525 | 362 | 187 | 94 |
-| developer.mozilla.org article | Glyph no-ubo | 264 | 368 | 436 | 353 | 136 |
-| bbc.com/news | Glyph | 613 | 2648 | 564 | 1072 | 232 |
-| bbc.com/news | Firefox | 434 | 1934 | 312 | 689 | 312 |
-| bbc.com/news | LibreWolf | 442 | 1142 | 308 | 489 | 203 |
-| bbc.com/news | Chrome | 488 | 842 | 350 | 278 | 142 |
-| bbc.com/news | Glyph no-ubo | 455 | 520 | 351 | 537 | 263 |
-| imdb.com title page | Glyph | 2092 | 2890 | 2086 | 931 | 218 |
-| imdb.com title page | Firefox | 944 | 13313 | 760 | 1341 | 1946 |
-| imdb.com title page | LibreWolf | 975 | 1767 | 508 | 677 | 212 |
-| imdb.com title page | Chrome | 1514 | 11137 | 428 | 931 | 1190 |
-| imdb.com title page | Glyph no-ubo | 1006 | 14127 | 818 | 1290 | 1877 |
+| espn.com front page | Glyph no-ubo | 356 | 2180 | 802 | 690 | 288 |
+| amazon.com product page | Glyph | 264 | 454 | 252 | 564 | 49 |
+| amazon.com product page | Firefox | 166 | 344 | 152 | 460 | 159 |
+| amazon.com product page | LibreWolf | 150 | 317 | 175 | 393 | 142 |
+| amazon.com product page | Chrome | 193 | 276 | 190 | 204 | 162 |
+| amazon.com product page | Glyph no-ubo | 185 | 372 | 204 | 392 | 158 |
+| cnn.com front page | Glyph | 1632 | 21783 | 973 | 917 | 148 |
+| cnn.com front page | Firefox | 1310 | 8165 | 982 | 999 | 202 |
+| cnn.com front page | LibreWolf | 992 | 1492 | 1100 | 635 | 143 |
+| cnn.com front page | Chrome | 1586 | 3194 | 1644 | 849 | 241 |
+| cnn.com front page | Glyph no-ubo | 1164 | 2278 | 1209 | 831 | 156 |
+| theguardian.com front page | Glyph | 564 | 1289 | 681 | 527 | 106 |
+| theguardian.com front page | Firefox | 384 | 641 | 416 | 438 | 99 |
+| theguardian.com front page | LibreWolf | 425 | 658 | 458 | 390 | 95 |
+| theguardian.com front page | Chrome | 355 | 612 | 210 | 219 | 100 |
+| theguardian.com front page | Glyph no-ubo | 488 | 808 | 432 | 375 | 96 |
+| github.com repository page | Glyph | 996 | 1335 | 971 | 584 | 153 |
+| github.com repository page | Firefox | 670 | 904 | 788 | 495 | 146 |
+| github.com repository page | LibreWolf | 642 | 817 | 1008 | 441 | 143 |
+| github.com repository page | Chrome | 606 | 960 | 430 | 227 | 152 |
+| github.com repository page | Glyph no-ubo | 794 | 948 | 762 | 431 | 146 |
+| developer.mozilla.org article | Glyph | 296 | 420 | 318 | 499 | 71 |
+| developer.mozilla.org article | Firefox | 818 | 908 | 986 | 387 | 69 |
+| developer.mozilla.org article | LibreWolf | 183 | 242 | 300 | 337 | 66 |
+| developer.mozilla.org article | Chrome | 231 | 342 | 290 | 168 | 72 |
+| developer.mozilla.org article | Glyph no-ubo | 250 | 339 | 412 | 331 | 68 |
+| bbc.com/news | Glyph | 547 | 1346 | 699 | 568 | 100 |
+| bbc.com/news | Firefox | 386 | 608 | 278 | 480 | 95 |
+| bbc.com/news | LibreWolf | 383 | 683 | 208 | 407 | 96 |
+| bbc.com/news | Chrome | 337 | 444 | 320 | 193 | 69 |
+| bbc.com/news | Glyph no-ubo | 478 | 788 | 384 | 397 | 94 |
+| imdb.com title page | Glyph | 1342 | 2063 | 888 | 761 | 109 |
+| imdb.com title page | Firefox | 868 | 5664 | 1465 | 1061 | 764 |
+| imdb.com title page | LibreWolf | 883 | 4750 | 417 | 887 | 692 |
+| imdb.com title page | Chrome | 954 | 4264 | 456 | 528 | 345 |
+| imdb.com title page | Glyph no-ubo | 1029 | 6242 | 1091 | 840 | 754 |
 
-  Every browser made no outbound connection to another machine during the
-  measurements. The requests not in the recording and the hosts refused are
-  mostly each browser's own background requests (Firefox's telemetry,
-  Chrome's component updates). A few launches gave no load event within
-  120 seconds (Glyph on Wikipedia and ESPN, LibreWolf on YouTube and Amazon,
-  `Glyph no-ubo` on BBC, one round each), and the other round measured each
-  of them. The "Remove the replay certificate authority" step logged
-  `certutil -store Root <serial>` finding nothing (`NTE_NOT_FOUND`) and no
-  replay authority left in `LocalMachine\Root`.
+  Footnotes:
+  - Glyph on IMDb and BBC, LibreWolf on IMDb and `Glyph no-ubo` on YouTube
+    gave no load event in one of the two rounds, so their rows are one
+    round each; Chrome on ESPN gave none in either (the allowance above).
+    The failed launches were classified as: no top-level document served
+    (Glyph on IMDb, `Glyph no-ubo` on YouTube); first document 202 and none
+    given the script (Chrome on ESPN twice, LibreWolf on IMDb); a document
+    given the script whose load event did not come (Glyph on BBC).
+  - Glyph's CNN load median, 21783 ms, is the middle of 9374 and 34192 ms.
+  - Firefox had 3 outbound TCP connections open when sampled in each of its
+    20 launches; the other browsers had none. That is a snapshot after
+    settling, not a watch (Readings); the proxy refused every host not in
+    the recording. The requests not in the recording and the hosts refused
+    are mostly each browser's own background requests (Firefox's
+    telemetry, Chrome's component updates, Glyph's DNS over HTTPS and
+    filter lists).
+  - The "Remove the replay certificate authority" step logged
+    `Replay authorities added: 2; left in LocalMachine\Root: 0`, after
+    `certutil -store Root <serial>` found neither (`NTE_NOT_FOUND`); runs
+    49276587622, 49297388625, 49297395238 and 49348532601 logged the same.
+- Earlier runs: 49267809122 and 49276587622 failed (sites that refuse
+  runners, YouTube's playback, Chrome on ESPN) and led to the swaps and
+  allowances above; 49348532601 failed because refusing the browsers'
+  services while recording left LibreWolf without most pages.
 - Feature cost map, `@features`, metrics `startup,memory,sites`, 2 rounds,
-  settings `own`, on the same recording: run 49297395238, passed. Startup and
+  settings `own`: run 49297395238, passed, on the earlier recording of run
+  49276587622 (format version 1, which `bench.py` now refuses). Startup and
   memory:
 
 | Metric | Browser | Median | Min | Max | Spread | Runs |
@@ -800,10 +868,17 @@ startup time.
 | Private working set, whole process tree (MB) | Glyph no-doh | 931 | 891 | 971 | 8.7% | 2 |
 | Private working set, whole process tree (MB) | Glyph no-cfg | 873 | 761 | 984 | 25.5% | 2 |
 
-  Its real-site medians per feature are in that run's summary and in the
-  pull request (#133). A few Glyph launches gave no load event within
-  120 seconds (one round each, the other round measured them), as in the
-  replay run; the clean-up step again left no replay authority behind.
+  Footnotes:
+  - `Glyph strict`'s memory is from 1 run of 2 (the other gave no reading),
+    so its spread of 0.0% means nothing.
+  - In that run's real-site table `Glyph no-doh`'s Guardian
+    DOMContentLoaded median was 18.8 s, against 0.6 to 2.7 s for the other
+    copies. No other run has measured it, so it is an outlier to check, not
+    a cost of turning DNS over HTTPS off.
+  - Its real-site medians per feature are in that run's summary and in the
+    pull request (#133). A few Glyph launches gave no load event within
+    120 seconds (one round each; the other round measured them). The
+    clean-up step again left no replay authority behind.
 
 
 ## Feature cost map
