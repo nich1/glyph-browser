@@ -1,14 +1,19 @@
 # Why Glyph's warm startup is slow and its tab process busy when idle
 
 The Windows benchmark (`docs/BENCHMARKS.md`) measured, in run 49239446528,
-Glyph's warm startup at about 5.6 s against Firefox 162.0's 1.0 s, and the
-CPU time of Glyph's `tab` processes over two idle minutes at about 6 s
-against Firefox's 0.16 s. LibreWolf matched Glyph on both.
+Glyph's warm startup at 5.6 s against Firefox 162.0's 1.0 s (medians
+5572 and 991 ms), and the
+CPU time of Glyph's `tab` processes over two idle minutes at 5.9 s
+against Firefox's 0.16 s and 0.06 s (`on_demand_detail[].cpu_ms_by_exe` in
+the run's `results.json`: 5860 ms for Glyph's one idle round with a result,
+157 and 63 ms for Firefox's two). LibreWolf was close to Glyph on both
+(warm startup 5613 ms, `tab` CPU 6641 ms).
 
 **Cause.** Both come from bundled uBlock Origin with Glyph's filter-list
 policy, on a profile it has not finished setting up. Glyph's own patches
-and modules, its `glyph.cfg` and Firefox's session store are not the cause.
-LibreWolf bundles uBlock Origin too, which is what the two share.
+and modules and its `glyph.cfg` are not the cause (evidence below).
+LibreWolf also bundles uBlock Origin; that this is why it matches Glyph is
+an inference, since LibreWolf was not measured without it.
 
 - **Warm startup.** The benchmark's first launch lasts 15 seconds. uBlock
   Origin has not yet written its compiled filter lists and its saved engine
@@ -39,51 +44,73 @@ memory. Settings that would shorten the first-start work are listed under
 ### Benchmark: which part of Glyph costs the time
 
 Run 49318569404, Glyph from Build (Windows x64) run 49263676482 (commit
-ba3da57), one round, three warm launches each, one idle window each:
+ba3da57), one round, three warm launches each, one idle window each. The
+warm-startup medians are the job summary's; the CPU split by process comes
+from `on_demand_detail[].cpu_ms_by_exe` in the `results.json` of the run's
+`bench-results` artifact ("`tab`": the processes whose command line ends in
+`tab`; "other": every other process of the tree, almost all of it `main`).
+One launch failed: the warm-up of a "Glyph no-ubo" launch gave no report
+within 90 s; that launch was redone, and each browser has three samples.
 
-| Browser | Warm startup (ms, median) | Idle CPU, `tab` processes (ms) | Idle CPU, all (ms) |
-|---|---|---|---|
-| Glyph | 5704 | 6313 | 19500 |
-| Glyph without uBlock Origin (`no-ubo`) | 961 | 78 | 11422 |
-| Glyph without `glyph.cfg` (`no-cfg`) | 5743 | 6375 | 20188 |
-| Firefox | 1055 | 63 | 15484 |
-| Firefox with Glyph's uBlock Origin and policy (`ubo`) | 5780 | 6250 | 25219 |
+| Browser | Warm startup (ms, median) | Idle CPU, `tab` (ms) | Idle CPU, other (ms) | Idle CPU, all (ms) |
+|---|---|---|---|---|
+| Glyph | 5704 | 6313 | 13188 | 19500 |
+| Glyph without uBlock Origin (`no-ubo`) | 961 | 78 | 11343 | 11422 |
+| Glyph without `glyph.cfg` (`no-cfg`) | 5743 | 6375 | 13813 | 20188 |
+| Firefox | 1055 | 63 | 15422 | 15484 |
+| Firefox with Glyph's uBlock Origin and policy (`ubo`) | 5780 | 6250 | 18969 | 25219 |
 
 Without uBlock Origin, Glyph starts faster than Firefox and its `tab`
 processes are as quiet. Firefox given Glyph's uBlock Origin and policy is
-as slow as Glyph. Removing `glyph.cfg` changes nothing. The `main` process's
-idle CPU (11 to 19 s) is about the same in all five and is not part of the
-gap.
+as slow as Glyph. Removing `glyph.cfg` changes nothing. The other
+processes' idle CPU on this new profile is 11.3 to 19.0 s in all five, and
+uBlock Origin raises it too: by 1.8 s in Glyph (against `no-ubo`) and by
+3.5 s in Firefox (against `ubo`). Where that time goes in the parent was
+not profiled on the runner. On the profiles that had run 90 s (next
+table) it falls to 0.1 to 2.2 s.
 
 ### Benchmark: on a profile that has run 90 seconds
 
 Run 49323123960, the same build, two rounds, **warm** 90 (the first launch
-idles 90 s before it is closed; for idle and memory as well):
+idles 90 s before it is closed; for idle and memory as well). The `tab`
+columns, per round, come from `on_demand_detail[].cpu_ms_by_exe` in the
+run's `results.json`; the rest are the job summary's medians, with their
+sample counts where a launch failed:
 
 | Browser | Warm startup (ms) | Idle CPU, all (ms) | Idle CPU, `tab` processes, each round (ms) | Memory (MB) |
 |---|---|---|---|---|
 | Glyph | 1812 (n 6) | 3773 | 5048, 94 | 546 |
 | Glyph without uBlock Origin | 812 (n 5) | 180 | 31, 16 | 403 |
-| Glyph, uBlock Origin's default lists (`ubo-default-lists`) | 1683 (n 2) | 3164 | 4110, 62 | 523 |
-| Firefox | 926 (n 4) | 805 | 47, 110 | 459 (n 1) |
+| Glyph, uBlock Origin's default lists (`ubo-default-lists`) | 1683 (n 2 of 6) | 3164 | 4110, 62 | 523 |
+| Firefox | 926 (n 4 of 6) | 805 | 47, 110 | 459 (n 1 of 2) |
 
 With 90 seconds of first launch the warm-startup gap falls from 4.6 s to
 0.9 s, and Glyph without uBlock Origin is again faster than Firefox. One
-of Glyph's two idle rounds is still busy: on a profile's second launch
-uBlock Origin schedules its list update `autoUpdateDelayAfterLaunch`, 37
-s, after it is ready (`js/background.js:52`, `js/start.js:461-479`), and an
-updated list is compiled again and invalidates the selfie, so the 90-second
-first launch may also have closed before its selfie was written. uBlock
-Origin's default lists behave the same, so this is not the choice of
-lists. Eight launches across all browsers gave no report within 90 s and
-are left out of the medians (the run's `errors`).
+of Glyph's two idle rounds is still busy. A likely reason, read in uBlock
+Origin's code but not profiled: once it is ready it schedules a list
+update (`js/start.js:461-479`), after 2 s if any selected list's
+`ageNormalized` is 2 or more, otherwise after `autoUpdateDelayAfterLaunch`,
+37 s (`js/background.js:52`). An updated list is compiled again and the
+selfie redone, so the 90-second first launch may also have closed before
+its selfie was written. uBlock Origin's default lists behave about the
+same, though their warm startup rests on two launches. The run's `errors`
+list eight failures, all left out of the medians:
+
+- warm startup, no report within 90 s: Glyph default-lists four times,
+  Glyph no-ubo once, Firefox once;
+- warm startup, Firefox: once in the warm-up launch ("warm-up: no report
+  within 90 s");
+- memory, Firefox: once, "pages did not load within 120 s".
 
 ### Profiles: where the time goes
 
 `scripts/bench/profile.py` ran the same launches locally (Windows 11, a
 faster machine than the runner) with Gecko's startup profiler, on the same
 Glyph build and on official Firefox 162.0 (`fetch-firefox.sh`'s verified
-installer). Times are from the parent process's start.
+installer). Times are from the parent process's start. CPU figures are
+the profiled threads' only (`profile.py`'s `THREADS`: the main, compositor,
+renderer, worker, style, socket and background-pool threads), not a whole
+process's.
 
 | Launch | Page loaded (from the executable's start) | Window painted (`FirstContentfulPaint`, parent) | Page's `DOMComplete` | uBlock Origin's process, CPU in the first 4 s |
 |---|---|---|---|---|
@@ -111,9 +138,9 @@ filtering from the first request, the feature itself.
 
 ### Not explained
 
-- The `main` process's idle CPU on the runner (11 to 19 s in two minutes
-  for every Firefox-family browser) was not profiled; it is the same with
-  and without Glyph's changes.
+- The other processes' idle CPU on a new profile on the runner (11.3 to
+  19.0 s in two minutes for every Firefox-family browser, 1.8 to 3.5 s more
+  with uBlock Origin) was not profiled.
 - How long a first launch must last before the next starts fast was not
   measured beyond 15, 90 (CI) and 120 seconds (local).
 - Whether the busy idle round of run 49323123960 was uBlock Origin's list
@@ -124,10 +151,10 @@ filtering from the first request, the feature itself.
 ## Options
 
 These are settings, not patches; `settings/policies.json` belongs to the
-settings investigation. uBlock Origin merges administrator values over its
-hidden settings (`hiddenSettingsAdmin`, `js/storage.js:228-229`), read from
-its managed storage (`js/storage.js:1391-1397`); which managed keys carry
-them was not checked here.
+settings investigation. uBlock Origin reads administrator values for its
+hidden settings from the `advancedSettings` key of its managed storage
+(`js/storage.js:232-236`) and merges them over the defaults
+(`js/storage.js:245-256`).
 
 1. Lower `selfieDelayInSeconds` (53) so a short first session already
    saves the engine. Costs some CPU in the first minute.

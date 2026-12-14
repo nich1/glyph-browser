@@ -23,9 +23,10 @@ are printed, the same measure as bench.py's warm startup, though the
 profiler itself slows startup a little.
 
 `summarize` prints, per process and thread, the CPU milliseconds the
-profiler's samples carry (threadCPUDelta, from the `processcpu` feature), and the
-functions with the most CPU, both within an optional window of
-milliseconds from the parent process's start. The file can also be opened
+profiler's samples carry (threadCPUDelta, from the `processcpu` feature),
+and the functions with the most CPU, both within an optional window of
+milliseconds from the parent process's start. Only the threads named in
+THREADS are profiled, so the figures are theirs, not a whole process's. The file can also be opened
 in profiler.firefox.com ("Load a profile from file"), which uploads
 nothing unless asked to.
 
@@ -39,6 +40,7 @@ import json
 import os
 import subprocess
 import sys
+import shutil
 import tempfile
 import threading
 import time
@@ -122,6 +124,14 @@ def run(args):
     win = bench.Win32()
     server = Server()
     work = Path(args.work or tempfile.mkdtemp(prefix="glyph-profile-"))
+    try:
+        return profile_in(args, win, server, work)
+    finally:
+        if not args.work:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def profile_in(args, win, server, work):
     profile = work / f"profile-{os.urandom(4).hex()}"
     profile.mkdir(parents=True)
     lines = [f'user_pref("{n}", {v});\n' for n, _, v in (p.partition("=") for p in args.pref)]
@@ -172,6 +182,9 @@ def summarize_thread(t, offset, lo, hi, scale=1e-6):
     frames = table(t["frameTable"]) if t.get("frameTable") else []
     stacks = table(t["stackTable"]) if t.get("stackTable") else []
     samples = table(t["samples"]) if t.get("samples") else []
+    if samples and "threadCPUDelta" not in t["samples"]["schema"]:
+        # Without it every sample would count as 0 ms: refuse instead.
+        raise ValueError(f"thread {t.get('name')!r} has no threadCPUDelta: profile with the processcpu feature")
     names = [strings[f["location"]] if isinstance(f.get("location"), int) else "?" for f in frames]
     # Unsymbolicated native frames are bare addresses: one name for all.
     names = ["[native]" if n.startswith("0x") else n for n in names]
@@ -182,6 +195,8 @@ def summarize_thread(t, offset, lo, hi, scale=1e-6):
         when = s.get("time", 0) + offset
         if not lo <= when < hi:
             continue
+        # A sample's delta is null when there is no earlier sample to
+        # compare with, and a row may omit trailing null columns.
         d = (s.get("threadCPUDelta") or 0) * scale
         cpu += d
         count += 1
@@ -200,18 +215,28 @@ def summarize_thread(t, offset, lo, hi, scale=1e-6):
     return cpu, count, own, running
 
 
+SCALES = {"ns": 1e-6, "\u00b5s": 1e-3, "us": 1e-3}
+
+
+def cpu_scale(meta):
+    """Milliseconds per threadCPUDelta unit, from meta.sampleUnits; exits
+    for a unit that is not time (Gecko can also give CPU cycles)."""
+    units = meta.get("sampleUnits") or {}
+    unit = units.get("threadCPUDelta")
+    if unit not in SCALES:
+        sys.exit(f"threadCPUDelta in {unit!r}: only ns and \u00b5s can be summed as time")
+    return SCALES[unit]
+
+
 def summarize(args):
     profile = json.loads(Path(args.file).read_text(encoding="utf-8"))
     base = profile["meta"].get("startTime", 0)
-    unit = profile["meta"].get("sampleUnits", {}).get("threadCPUDelta", "ns")
-    scales = {"ns": 1e-6, "\u00b5s": 1e-3, "us": 1e-3}
-    if unit not in scales:
-        sys.exit(f"threadCPUDelta in {unit!r}: only ns and \u00b5s can be summed as time")
+    scale = cpu_scale(profile["meta"])
     lo, hi = args.start, args.end
     rows = []
     for start, t in threads_of(profile):
         offset = start - base
-        cpu, count, own, running = summarize_thread(t, offset, lo, hi, scales[unit])
+        cpu, count, own, running = summarize_thread(t, offset, lo, hi, scale)
         rows.append((cpu, t.get("processName") or t.get("processType", "?"), t.get("pid"), t.get("name"),
                      count, own, running))
     rows.sort(key=lambda r: -r[0])
@@ -243,6 +268,32 @@ def selftest():
     cpu, count, _, _ = summarize_thread(t, 50, 0, 100, 1e-3)
     assert (cpu, count) == (3.0, 2), (cpu, count)
     assert summarize_thread(t, 50, 0, 50, 1e-3)[:2] == (0.0, 0)
+    # A sample at exactly HI is outside [LO, HI).
+    assert summarize_thread(t, 0, 0, 20, 1e-3)[:2] == (2.0, 1)
+    # A function twice on one stack (recursion) counts once on stack.
+    r = dict(t, stackTable={"schema": {"prefix": 0, "frame": 1}, "data": [[None, 0], [0, 1], [1, 0]]},
+             samples={"schema": {"stack": 0, "time": 1, "threadCPUDelta": 2}, "data": [[2, 1.0, 4000]]})
+    _, _, own, running = summarize_thread(r, 0, 0, 10, 1e-3)
+    assert own == Counter({"root": 4.0}), own
+    assert running == Counter({"root": 4.0, "leaf": 4.0}), running
+    # No threadCPUDelta column: refused, not summed as zero.
+    bare = dict(t, samples={"schema": {"stack": 0, "time": 1}, "data": [[1, 10.0]]})
+    try:
+        summarize_thread(bare, 0, 0, 50)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a thread without threadCPUDelta was summed")
+    # Units: ns and microseconds scale to ms; anything else exits.
+    assert cpu_scale({"sampleUnits": {"threadCPUDelta": "ns"}}) == 1e-6
+    assert cpu_scale({"sampleUnits": {"threadCPUDelta": "\u00b5s"}}) == 1e-3
+    for meta in ({"sampleUnits": {"threadCPUDelta": "variable CPU cycles"}}, {}):
+        try:
+            cpu_scale(meta)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(f"unit of {meta} accepted")
     nested = {"meta": {"startTime": 5}, "threads": [t], "processes": [{"meta": {"startTime": 7}, "threads": [t]}]}
     assert [s for s, _ in threads_of(nested)] == [5, 7]
     print("profile.py selftest: ok")
