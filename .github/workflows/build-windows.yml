@@ -431,6 +431,20 @@ jobs:
         run: |
           Get-NetFirewallRule -DisplayName 'glyph-pgo-block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
           "firewall rules left: $(@(Get-NetFirewallRule -DisplayName 'glyph-pgo-block*' -ErrorAction SilentlyContinue).Count)"
+          # Lookups made while port 53 was blocked failed, and Windows keeps
+          # failed lookups in its cache for a while: the upload right after
+          # this step failed with "Unable to make request: ENOTFOUND" (run
+          # 49302921584, attempt 1). Empty the cache, then wait until the
+          # artifact service's name resolves again.
+          Clear-DnsClientCache
+          $name = 'results-receiver.actions.githubusercontent.com'
+          if ($env:ACTIONS_RESULTS_URL) { $name = ([uri]$env:ACTIONS_RESULTS_URL).Host }
+          $ok = $false
+          foreach ($i in 1..30) {
+            try { Resolve-DnsName $name -ErrorAction Stop | Out-Null; $ok = $true; break } catch { Start-Sleep -Seconds 2 }
+          }
+          if (-not $ok) { throw "$name still does not resolve" }
+          "$name resolves again"
 
       - name: Upload the profile
         uses: actions/upload-artifact@v7
