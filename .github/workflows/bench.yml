@@ -7,8 +7,11 @@
 # SHA512SUMS; LibreWolf, measured only when run by hand, from
 # dl.librewolf.net, checked against a pinned SHA-256 and LibreWolf's
 # signature (scripts/bench/fetch-librewolf.sh); Chrome is the runner's own.
-# Results go to the job summary and the bench-results artifact.
-# Informational: nothing gates on the numbers.
+# The real sites (metrics `sites`, manual runs only) are replayed from a
+# recording on 127.0.0.1: made in this run by "Record the real sites", the one
+# step that loads them from the internet, or an earlier run's, pinned by its
+# SHA-256 (sites-recording). Results go to the job summary and the
+# bench-results artifact. Informational: nothing gates on the numbers.
 name: Benchmark (Windows)
 
 on:
@@ -27,8 +30,8 @@ on:
       - .github/workflows/bench.yml
       - scripts/bench/**
   # By hand. More measurements (JetStream 2, MotionMark, warm startup, memory
-  # with many tabs, idle background work, video CPU) run only when the
-  # metrics input names them.
+  # with many tabs, idle background work, video CPU, real sites) run only
+  # when the metrics input names them.
   workflow_dispatch:
     inputs:
       run-id:
@@ -40,11 +43,11 @@ on:
         required: false
         default: "3"
       metrics:
-        description: "Comma-separated: startup, memory, speedometer; on demand also jetstream, motionmark, warm-startup, tabs, idle, video (docs/BENCHMARKS.md)."
+        description: "Comma-separated: startup, memory, speedometer; on demand also jetstream, motionmark, warm-startup, tabs, idle, video, sites (docs/BENCHMARKS.md)."
         required: false
         default: "startup,memory,speedometer"
       measure:
-        description: "Browsers to measure, separated by ';': Glyph, Firefox, LibreWolf, Chrome, or NAME=BASE+CHANGE+... (changes: no-ubo, ubo, ubo-default-lists, no-policies, no-cfg, matched, pref:NAME=VALUE; scripts/bench/bench.py, parse_spec). LibreWolf is downloaded only when named here."
+        description: "Browsers to measure, separated by ';': Glyph, Firefox, LibreWolf, Chrome, NAME=BASE+CHANGE+... (changes: no-ubo, ubo, ubo-default-lists, no-policies, no-cfg, matched, pref:NAME=VALUE, lock:NAME=VALUE; scripts/bench/bench.py, parse_spec), or @features, the feature cost map. LibreWolf is downloaded only when named here."
         required: false
         default: "Glyph;Firefox;LibreWolf;Chrome"
       settings:
@@ -70,6 +73,10 @@ on:
         type: boolean
         required: false
         default: false
+      sites-recording:
+        description: "sites: RUNID:SHA256, the run whose sites-recording artifact to replay and the SHA-256 of its archive.json (in that run's summary). Empty: record the sites first, in this run."
+        required: false
+        default: ""
 
 concurrency:
   group: bench-${{ github.ref }}
@@ -244,6 +251,79 @@ jobs:
           Write-Output "Chrome: $exe, $((Get-Item $exe).VersionInfo.ProductVersion)"
           "exe=$exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+      # The real sites (metrics `sites`, manual runs only) are measured from a
+      # recording. Either an earlier run's, named by the sites-recording
+      # input and pinned by its SHA-256, which bench.py checks...
+      - name: Pick the recording
+        id: recording
+        if: github.event_name == 'workflow_dispatch' && inputs.sites-recording != ''
+        env:
+          GIVEN: ${{ inputs.sites-recording }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$GIVEN" =~ ^([0-9]+):([0-9a-f]{64})$ ]]; then
+            echo "The sites-recording input must be RUNID:SHA256 (64 lowercase hex digits)." >&2
+            exit 1
+          fi
+          {
+            echo "run=${BASH_REMATCH[1]}"
+            echo "sha256=${BASH_REMATCH[2]}"
+            echo "dir=$(cygpath -w "$(cygpath -u "$RUNNER_TEMP")/sites-recording")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download the recording
+        if: steps.recording.outputs.run != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: sites-recording
+          path: ${{ steps.recording.outputs.dir }}
+          run-id: ${{ steps.recording.outputs.run }}
+          github-token: ${{ github.token }}
+
+      # ...or one made here, before the measurements: the only step in which
+      # a browser loads the real sites from the internet. Each browser loads
+      # each site once through bench.py's recording proxy; the recording is
+      # kept as this run's sites-recording artifact, and its SHA-256 is in
+      # the summary, for later runs to replay it (docs/BENCHMARKS.md, Real
+      # sites).
+      - name: Record the real sites
+        id: record
+        if: github.event_name == 'workflow_dispatch' && inputs.sites-recording == ''
+        env:
+          METRICS: ${{ inputs.metrics }}
+          GLYPH: ${{ steps.unpack.outputs.exe }}
+          FIREFOX: ${{ steps.firefox.outputs.exe }}
+          LIBREWOLF: ${{ steps.librewolf.outputs.exe }}
+          CHROME: ${{ steps.chrome.outputs.exe }}
+          SETTLE: ${{ inputs.settle || '15' }}
+          GLYPH_BENCH_CA_LOG: ${{ runner.temp }}/replay-ca.log
+        run: |
+          set -euo pipefail
+          if [[ ",${METRICS// /}," != *",sites,"* ]]; then
+            echo "The metrics do not name sites: nothing to record."
+            exit 0
+          fi
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          echo "dir=$(cygpath -w "$tmp/sites-recording")" >> "$GITHUB_OUTPUT"
+          args=(--browser "Glyph=$GLYPH" --browser "Firefox=$FIREFOX" --browser "Chrome=$CHROME")
+          if [ -n "$LIBREWOLF" ]; then args+=(--browser "LibreWolf=$LIBREWOLF"); fi
+          rc=0
+          python -I scripts/bench/bench.py record "${args[@]}" --settle "$SETTLE" \
+            --out "$(cygpath -w "$tmp/sites-recording")" --summary "$GITHUB_STEP_SUMMARY" > "$tmp/record.log" || rc=$?
+          cat "$tmp/record.log"
+          sha="$(tail -n 1 "$tmp/record.log" | sed -n 's/^sha256 \([0-9a-f]\{64\}\)$/\1/p')"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+      - name: Upload the recording
+        if: ${{ !cancelled() && steps.record.outputs.sha256 != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sites-recording
+          path: ${{ steps.record.outputs.dir }}
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Benchmark
         env:
           GLYPH: ${{ steps.unpack.outputs.exe }}
@@ -262,6 +342,9 @@ jobs:
           MOTIONMARK: ${{ steps.ondemand.outputs.motionmark }}
           VIDEO: ${{ steps.ondemand.outputs.video }}
           PROCINFO: ${{ inputs.procinfo && 'yes' || '' }}
+          SITES_ARCHIVE: ${{ steps.recording.outputs.dir || steps.record.outputs.dir }}
+          SITES_SHA256: ${{ steps.recording.outputs.sha256 || steps.record.outputs.sha256 }}
+          GLYPH_BENCH_CA_LOG: ${{ runner.temp }}/replay-ca.log
           SOURCE: >-
             ${{ steps.unpack.outputs.package }} from
             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.build.outputs.run }}
@@ -281,12 +364,39 @@ jobs:
           if [ -n "$MOTIONMARK" ]; then extra+=(--motionmark "$MOTIONMARK"); fi
           if [ -n "$VIDEO" ]; then extra+=(--video "$VIDEO"); fi
           if [ -n "$PROCINFO" ]; then extra+=(--procinfo); fi
+          if [ -n "$SITES_ARCHIVE" ]; then extra+=(--sites-archive "$SITES_ARCHIVE" --sites-sha256 "$SITES_SHA256"); fi
           if [ -n "$LIBREWOLF" ]; then extra+=(--browser "LibreWolf=$LIBREWOLF"); fi
           python -I scripts/bench/bench.py run \
             --browser "Glyph=$GLYPH" --browser "Firefox=$FIREFOX" --browser "Chrome=$CHROME" \
             --measure "$MEASURE" --settings "$SETTINGS" --metrics "$METRICS" --settle "$SETTLE" --warm "$WARM" \
             --speedometer "$SPEEDOMETER" --rounds "$ROUNDS" ${extra[@]+"${extra[@]}"} \
             --out bench-results/results.json --summary "$GITHUB_STEP_SUMMARY" --source "$SOURCE"
+
+      # The real sites add a certificate authority made for the run to the
+      # runner's machine-wide Root store (bench.py, trust_ca), which bench.py
+      # removes when it ends. This step removes it again whatever happened:
+      # a failed or cancelled run included. Every serial bench.py added is in
+      # replay-ca.log, and every replay authority's subject starts with
+      # "Glyph benchmark replay"; the log shows certutil finding none left.
+      - name: Remove the replay certificate authority
+        if: always() && github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          CA_LOG: ${{ runner.temp }}/replay-ca.log
+        run: |
+          $serials = @()
+          if (Test-Path $env:CA_LOG) { $serials = @(Get-Content $env:CA_LOG | Where-Object { $_ -match '^[0-9A-Fa-f]+$' }) }
+          foreach ($serial in $serials) {
+            certutil -delstore Root $serial | Out-Null
+            Write-Output "certutil -store Root $serial (expected: not found):"
+            certutil -store Root $serial
+            if ($LASTEXITCODE -eq 0) { Write-Output "The replay authority $serial is still trusted."; exit 1 }
+          }
+          Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -like 'CN=Glyph benchmark replay*' } | Remove-Item
+          $left = @(Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -like 'CN=Glyph benchmark replay*' })
+          Write-Output "Replay authorities added: $($serials.Count); left in LocalMachine\Root: $($left.Count)"
+          if ($left.Count -ne 0) { exit 1 }
+          exit 0
 
       # After the benchmark, which writes results.json: the report is added
       # to it as "size". Also when the benchmark failed, as long as the
