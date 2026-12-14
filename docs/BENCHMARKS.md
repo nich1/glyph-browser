@@ -234,10 +234,11 @@ server the script runs on 127.0.0.1.
   working set of the tree is read as for memory, after the **settle**
   seconds: at 1, 10 and 30 tabs; after the **idle** seconds more at 30
   tabs; and after closing back to 1 tab. That last reading is one to
-  compare, not a leak test: the summary gives, per browser, how far its
-  median back at 1 tab stays above its median with 1 tab at the start, in
-  MB and as a share of what 30 tabs added (caches a browser keeps on
-  purpose count as much as a leak). To close, one more
+  compare, not a leak test: the summary gives, per browser, its median
+  back at 1 tab minus its median with 1 tab at the start, in MB and as a
+  share of its median at 30 tabs (caches a browser keeps on purpose count
+  as much as a leak would). It is often below zero: the first reading
+  includes start-up work that the browser has since released. To close, one more
   tab is opened on a local page that sends "close" on a `BroadcastChannel`;
   every tab but the first then reports that it is closing, calls
   `window.close()`, and reports again if it is still open three seconds

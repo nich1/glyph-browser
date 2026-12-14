@@ -673,9 +673,10 @@ def markdown_summary(data):
 
 
 def tabs_kept(summary, names):
-    """Markdown lines: per browser, how far the median back at 1 tab stays
-    above the median with 1 tab at the start, in MB and as a share of what
-    the last tab count added. A reading to compare, not a leak test."""
+    """Markdown lines: per browser, the median back at 1 tab minus the
+    median with 1 tab at the start, in MB and as a share of the median at
+    the last tab count. A reading to compare, not a leak test: below zero,
+    the browser holds less than after its start."""
     one, many = f"tabs-{TAB_COUNTS[0]}", f"tabs-{TAB_COUNTS[-1]}"
     med = lambda row, n: summary.get(row, {}).get(n, {}).get("median")
     out = []
@@ -683,8 +684,8 @@ def tabs_kept(summary, names):
         a, b, c = med(one, n), med(many, n), med("tabs-closed", n)
         if None in (a, b, c):
             continue
-        share = f", {(c - a) / (b - a) * 100:.0f}% of what {TAB_COUNTS[-1]} tabs added" if b > a else ""
-        out.append(f"- Back at 1 tab, {n} keeps {c - a:+.0f} MB over its start with 1 tab{share}.")
+        out.append(f"- Back at 1 tab, {n}: {c - a:+.0f} MB against its start with 1 tab, "
+                   f"{(c - a) / b * 100:+.0f}% of its {TAB_COUNTS[-1]}-tab reading.")
     return ["", *out] if out else []
 
 
@@ -2586,7 +2587,7 @@ def selftest():
     summary = {"tabs-1": {"G": summarize([200])}, "tabs-30": {"G": summarize([800])},
                "tabs-closed": {"G": summarize([260])}, "tabs-10": {"F": summarize([5])}}
     got = tabs_kept(summary, ["G", "F"])
-    expect(got == ["", "- Back at 1 tab, G keeps +60 MB over its start with 1 tab, 10% of what 30 tabs added."],
+    expect(got == ["", "- Back at 1 tab, G: +60 MB against its start with 1 tab, +8% of its 30-tab reading."],
            f"tabs kept: {got}")
     expect("tabs" in SELECTABLE and "tabs-1" not in SELECTABLE and "jetstream" in SELECTABLE
            and all(r in ON_DEMAND_ROWS for rows in GROUPS.values() for r in rows), f"selectable: {SELECTABLE}")
