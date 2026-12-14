@@ -447,12 +447,33 @@ jobs:
           "$name resolves again"
 
       - name: Upload the profile
+        id: upload-profile
+        # A second try below, a minute later, if name lookups are still
+        # failing after the DNS block (see "Restore the network").
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: glyph-windows-x64-pgo-profile
           path: ${{ runner.temp }}/pgo-profile/
           retention-days: 7
           if-no-files-found: error
+
+      - name: Wait before the second try
+        if: steps.upload-profile.outcome == 'failure'
+        shell: pwsh
+        run: |
+          Clear-DnsClientCache
+          Start-Sleep -Seconds 60
+
+      - name: Upload the profile (second try)
+        if: steps.upload-profile.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-windows-x64-pgo-profile
+          path: ${{ runner.temp }}/pgo-profile/
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
 
   build:
     # After the two PGO jobs when they run; at once when they are skipped
