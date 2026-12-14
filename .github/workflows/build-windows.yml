@@ -98,9 +98,9 @@ env:
   # Its LLVM is not newer than the bootstrapped clang's (linux64-clang,
   # clang 22: taskcluster/kinds/toolchain/clang.yml:174-188), so Rust and
   # C++ can be optimised together: GLYPH_CROSS_LTO=1 makes build/mozconfig
-  # use cross-language LTO and, in PGO builds, Rust PGO and full LTO, as
-  # Mozilla's release builds do (build/mozconfig, LTO). Change GLYPH_RUST
-  # with `version`.
+  # use cross-language LTO and, in PGO builds, Rust PGO, as Mozilla's
+  # release builds do (build/mozconfig, LTO). Change GLYPH_RUST with
+  # `version`.
   GLYPH_RUST: "1.95.0"
   GLYPH_CROSS_LTO: "1"
 
@@ -671,7 +671,7 @@ jobs:
               sys.exit("the optimised build was not configured with the profile and the jar log")
           # With GLYPH_CROSS_LTO=1 (build/mozconfig): Rust PGO from the same
           # profile (build/moz.configure/rust.configure:967-968, :1114-1119)
-          # and full cross-language LTO (lto-pgo.configure:449-451, :459-465).
+          # and cross-language LTO (lto-pgo.configure:449-453, :459-465).
           if os.environ.get("GLYPH_CROSS_LTO") == "1":
               rust = list(substs.get("MOZ_RUSTFLAGS_TARGET_LTOABLE") or [])
               lto = list(substs.get("MOZ_LTO_CFLAGS") or [])
@@ -679,8 +679,8 @@ jobs:
               print("MOZ_LTO_RUST_CROSS:", substs.get("MOZ_LTO_RUST_CROSS"))
               print("MOZ_LTO_CFLAGS:", lto)
               ok = (f"profile-use={prof}" in rust and "-Clinker-plugin-lto" in rust
-                    and substs.get("MOZ_LTO_RUST_CROSS") == "full" and "-flto" in lto)
-              sys.exit(0 if ok else "the optimised build was not configured with Rust PGO and full cross-language LTO")
+                    and substs.get("MOZ_LTO_RUST_CROSS") == "thin")
+              sys.exit(0 if ok else "the optimised build was not configured with Rust PGO and cross-language LTO")
           PY
           if "$HOME/.mozbuild/clang/bin/llvm-objdump" -h "$OBJDIR/dist/bin/xul.dll" | grep -E '\.lprf[cd]'; then
             echo "the optimised xul.dll still has profile counters" >&2

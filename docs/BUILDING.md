@@ -461,7 +461,7 @@ build of the same Firefox (`win64-shippable/opt`,
 | | Mozilla's release | Glyph (Windows) |
 |---|---|---|
 | Compilers | clang 22 (`linux64-clang`, `taskcluster/kinds/toolchain/clang.yml:174-188`), Rust 1.95.0 (`linux64-rust-cross`, `taskcluster/kinds/toolchain/rust.yml:133-157`) | the same clang, bootstrapped; Rust 1.95.0 from rustup (`GLYPH_RUST`, `scripts/ci/rust-toolchain.sh`) |
-| LTO | `MOZ_LTO=cross` (`build/mozconfig.common:25-30`), which becomes `cross,full` for a PGO build in automation on Windows and Linux x64 (`build/moz.configure/lto-pgo.configure:325-334`) | `cross` in pull-request and push builds, `cross,full` in PGO builds (`GLYPH_CROSS_LTO=1`) |
+| LTO | `MOZ_LTO=cross` (`build/mozconfig.common:25-30`), which becomes `cross,full` for a PGO build in automation on Windows and Linux x64 (`build/moz.configure/lto-pgo.configure:325-334`) | `cross` (thin) in every build (`GLYPH_CROSS_LTO=1`). Not full: the build step of a PGO build with `cross,full` ran 2 hours on a free runner, then the runner lost contact (run 49343043346) |
 | PGO | C++ and Rust, `--enable-profile-use=cross` (`build/mozconfig.common:27`) | the same in PGO builds (nightly, release, by hand); none in pull-request and push builds |
 | `--enable-rust-simd` | yes (`build/mozconfig.rust:1`) | yes |
 | `--enable-release`, optimise level, Rust opt-level 2 and `codegen-units=1` | defaults of a release build | the same defaults |

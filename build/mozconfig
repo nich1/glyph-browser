@@ -41,20 +41,16 @@ ac_add_options --disable-debug-symbols
 #   after it installs Mozilla's Rust for this Firefox (GLYPH_RUST in
 #   .github/workflows/build-windows.yml). With rustup's newer stable rustc
 #   the libxul link failed with "Not an int attribute" (run 47724731318).
-# - "cross,full" for a PGO build with "cross": full LTO of C++ and Rust, what
-#   Mozilla's own Windows x64 and Linux x64 release builds get: their
-#   mozconfig sets MOZ_LTO=cross (build/mozconfig.common:25-30) and
-#   lto-pgo.configure:325-334 adds "full" for a PGO build in automation on
-#   those targets ("Based on speedometer3 scores", :323-324). Glyph's CI is
-#   not Mozilla's automation, so it asks for "full" by name.
+# - Not "full": Mozilla's own Windows x64 and Linux x64 release builds use
+#   full LTO (MOZ_LTO=cross, build/mozconfig.common:25-30, which
+#   lto-pgo.configure:325-334 turns into "cross,full" for a PGO build in
+#   automation). On a free runner (4 vCPU, 16 GB and 16 GB of swap) the
+#   build step of a PGO build with "cross,full" ran 2 hours, then the runner
+#   lost contact (run 49343043346); with "cross" it takes about 90 minutes.
 # Measured with .github/workflows/bench.yml (docs/BUILDING.md, "Optimisation
 # flags").
 if [ "${GLYPH_CROSS_LTO:-}" = 1 ]; then
-  if [ "${GLYPH_PGO:-}" = use ]; then
-    ac_add_options --enable-lto=cross,full
-  else
-    ac_add_options --enable-lto=cross
-  fi
+  ac_add_options --enable-lto=cross
 else
   ac_add_options --enable-lto=thin
 fi
