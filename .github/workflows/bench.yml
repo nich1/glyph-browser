@@ -27,8 +27,8 @@ on:
       - .github/workflows/bench.yml
       - scripts/bench/**
   # By hand. More measurements (JetStream 2, MotionMark, warm startup, memory
-  # with many tabs, idle background work, video CPU) run only when the
-  # metrics input names them.
+  # with many tabs, idle background work, video CPU, real sites) run only
+  # when the metrics input names them.
   workflow_dispatch:
     inputs:
       run-id:
@@ -40,11 +40,11 @@ on:
         required: false
         default: "3"
       metrics:
-        description: "Comma-separated: startup, memory, speedometer; on demand also jetstream, motionmark, warm-startup, tabs, idle, video (docs/BENCHMARKS.md)."
+        description: "Comma-separated: startup, memory, speedometer; on demand also jetstream, motionmark, warm-startup, tabs, idle, video, sites (docs/BENCHMARKS.md)."
         required: false
         default: "startup,memory,speedometer"
       measure:
-        description: "Browsers to measure, separated by ';': Glyph, Firefox, LibreWolf, Chrome, or NAME=BASE+CHANGE+... (changes: no-ubo, ubo, ubo-default-lists, no-policies, no-cfg, matched, pref:NAME=VALUE; scripts/bench/bench.py, parse_spec). LibreWolf is downloaded only when named here."
+        description: "Browsers to measure, separated by ';': Glyph, Firefox, LibreWolf, Chrome, NAME=BASE+CHANGE+... (changes: no-ubo, ubo, ubo-default-lists, no-policies, no-cfg, matched, pref:NAME=VALUE, lock:NAME=VALUE; scripts/bench/bench.py, parse_spec), or @features, the feature cost map. LibreWolf is downloaded only when named here."
         required: false
         default: "Glyph;Firefox;LibreWolf;Chrome"
       settings:
@@ -70,6 +70,10 @@ on:
         type: boolean
         required: false
         default: false
+      sites-recording:
+        description: "sites: RUNID:SHA256, the run whose sites-recording artifact to replay and the SHA-256 of its archive.json (in that run's summary). Empty: record the sites first, in this run."
+        required: false
+        default: ""
 
 concurrency:
   group: bench-${{ github.ref }}
@@ -244,6 +248,78 @@ jobs:
           Write-Output "Chrome: $exe, $((Get-Item $exe).VersionInfo.ProductVersion)"
           "exe=$exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+      # The real sites (metrics `sites`, manual runs only) are measured from a
+      # recording. Either an earlier run's, named by the sites-recording
+      # input and pinned by its SHA-256, which bench.py checks...
+      - name: Pick the recording
+        id: recording
+        if: github.event_name == 'workflow_dispatch' && inputs.sites-recording != ''
+        env:
+          GIVEN: ${{ inputs.sites-recording }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$GIVEN" =~ ^([0-9]+):([0-9a-f]{64})$ ]]; then
+            echo "The sites-recording input must be RUNID:SHA256 (64 lowercase hex digits)." >&2
+            exit 1
+          fi
+          {
+            echo "run=${BASH_REMATCH[1]}"
+            echo "sha256=${BASH_REMATCH[2]}"
+            echo "dir=$(cygpath -w "$(cygpath -u "$RUNNER_TEMP")/sites-recording")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download the recording
+        if: steps.recording.outputs.run != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: sites-recording
+          path: ${{ steps.recording.outputs.dir }}
+          run-id: ${{ steps.recording.outputs.run }}
+          github-token: ${{ github.token }}
+
+      # ...or one made here, before the measurements: the only step in which
+      # a browser loads the real sites from the internet. Each browser loads
+      # each site once through bench.py's recording proxy; the recording is
+      # kept as this run's sites-recording artifact, and its SHA-256 is in
+      # the summary, for later runs to replay it (docs/BENCHMARKS.md, Real
+      # sites).
+      - name: Record the real sites
+        id: record
+        if: github.event_name == 'workflow_dispatch' && inputs.sites-recording == ''
+        env:
+          METRICS: ${{ inputs.metrics }}
+          GLYPH: ${{ steps.unpack.outputs.exe }}
+          FIREFOX: ${{ steps.firefox.outputs.exe }}
+          LIBREWOLF: ${{ steps.librewolf.outputs.exe }}
+          CHROME: ${{ steps.chrome.outputs.exe }}
+          SETTLE: ${{ inputs.settle || '15' }}
+        run: |
+          set -euo pipefail
+          if [[ ",${METRICS// /}," != *",sites,"* ]]; then
+            echo "The metrics do not name sites: nothing to record."
+            exit 0
+          fi
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          echo "dir=$(cygpath -w "$tmp/sites-recording")" >> "$GITHUB_OUTPUT"
+          args=(--browser "Glyph=$GLYPH" --browser "Firefox=$FIREFOX" --browser "Chrome=$CHROME")
+          if [ -n "$LIBREWOLF" ]; then args+=(--browser "LibreWolf=$LIBREWOLF"); fi
+          rc=0
+          python -I scripts/bench/bench.py record "${args[@]}" --settle "$SETTLE" \
+            --out "$(cygpath -w "$tmp/sites-recording")" --summary "$GITHUB_STEP_SUMMARY" > "$tmp/record.log" || rc=$?
+          cat "$tmp/record.log"
+          sha="$(tail -n 1 "$tmp/record.log" | sed -n 's/^sha256 \([0-9a-f]\{64\}\)$/\1/p')"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+      - name: Upload the recording
+        if: ${{ !cancelled() && steps.record.outputs.sha256 != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sites-recording
+          path: ${{ steps.record.outputs.dir }}
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Benchmark
         env:
           GLYPH: ${{ steps.unpack.outputs.exe }}
@@ -262,6 +338,8 @@ jobs:
           MOTIONMARK: ${{ steps.ondemand.outputs.motionmark }}
           VIDEO: ${{ steps.ondemand.outputs.video }}
           PROCINFO: ${{ inputs.procinfo && 'yes' || '' }}
+          SITES_ARCHIVE: ${{ steps.recording.outputs.dir || steps.record.outputs.dir }}
+          SITES_SHA256: ${{ steps.recording.outputs.sha256 || steps.record.outputs.sha256 }}
           SOURCE: >-
             ${{ steps.unpack.outputs.package }} from
             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.build.outputs.run }}
@@ -281,6 +359,7 @@ jobs:
           if [ -n "$MOTIONMARK" ]; then extra+=(--motionmark "$MOTIONMARK"); fi
           if [ -n "$VIDEO" ]; then extra+=(--video "$VIDEO"); fi
           if [ -n "$PROCINFO" ]; then extra+=(--procinfo); fi
+          if [ -n "$SITES_ARCHIVE" ]; then extra+=(--sites-archive "$SITES_ARCHIVE" --sites-sha256 "$SITES_SHA256"); fi
           if [ -n "$LIBREWOLF" ]; then extra+=(--browser "LibreWolf=$LIBREWOLF"); fi
           python -I scripts/bench/bench.py run \
             --browser "Glyph=$GLYPH" --browser "Firefox=$FIREFOX" --browser "Chrome=$CHROME" \
