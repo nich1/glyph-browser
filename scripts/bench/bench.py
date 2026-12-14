@@ -923,7 +923,7 @@ subjectAltName = %SAN%
         self.contexts = {}
         self.pem = self.folder / "ca.pem"
         (self.folder / "ca.cnf").write_text(self.CONFIG.replace("%SAN%", "DNS:ca.invalid"), encoding="utf-8")
-        name = f"/CN=Glyph benchmark replay {os.urandom(4).hex()}"
+        name = f"/CN={CA_NAME} {os.urandom(4).hex()}"
         self._openssl("req", "-x509", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                       "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "3", "-config", "ca.cnf",
                       "-extensions", "ca", "-subj", name)
@@ -958,17 +958,42 @@ subjectAltName = %SAN%
             return ctx
 
 
-def trust_ca(pem, serial):
+# The subject of every replay authority starts with this, so the workflow's
+# always-run clean-up step can find and remove any left behind.
+CA_NAME = "Glyph benchmark replay"
+# The workflow sets this to a file; trust_ca appends each serial it adds.
+CA_LOG = "GLYPH_BENCH_CA_LOG"
+
+
+def may_trust_ca(env):
+    """Whether this machine's Root store may be changed: on a GitHub Actions
+    runner only (GITHUB_ACTIONS=true). A person's own PC is never changed;
+    doing it there would need a separate, explicit opt-in, which does not
+    exist."""
+    return env.get("GITHUB_ACTIONS") == "true"
+
+
+def trust_ca(pem, serial, env=None, run=subprocess.run):
     """Adds the certificate PEM to Windows' machine-wide Root store, where
     Chrome and, with security.enterprise_roots.enabled, the Firefox-family
     browsers find it; returns a function that removes it again. Needs
-    administrator rights, which a GitHub runner has."""
-    r = subprocess.run(["certutil", "-addstore", "-f", "Root", str(pem)], capture_output=True, text=True)
+    administrator rights, which a GitHub runner has. Refuses anywhere but a
+    CI runner (may_trust_ca)."""
+    env = os.environ if env is None else env
+    if not may_trust_ca(env):
+        raise RuntimeError("the real sites add a certificate authority to the machine's Root store, "
+                           "which bench.py does only on a GitHub Actions runner (docs/BENCHMARKS.md, Real sites)")
+    if env.get(CA_LOG):
+        with open(env[CA_LOG], "a", encoding="utf-8") as f:
+            f.write(serial + "\n")
+    r = run(["certutil", "-addstore", "-f", "Root", str(pem)], capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"certutil -addstore failed: {(r.stdout + r.stderr).strip()[-500:]}")
 
     def undo():
-        subprocess.run(["certutil", "-delstore", "Root", serial], capture_output=True, text=True)
+        r = run(["certutil", "-delstore", "Root", serial], capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"certutil -delstore Root {serial} failed; the workflow's clean-up step removes it", file=sys.stderr)
 
     return undo
 
@@ -4144,6 +4169,33 @@ def selftest():
     expect("| cnn.com front page | Firefox | 200 | CNN | 5 | 1.0 |  |" in md
            and "| cnn.com front page | Chrome | None |  | None | 0.0 | no load event |" in md
            and "No browser loaded: bbc" in md, f"recording report: {md}")
+
+    # The machine's Root store is changed on a CI runner only, and the serial
+    # is logged first, so the workflow's clean-up step can remove it.
+    calls = []
+
+    def fake_run(cmd, **_):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    try:
+        trust_ca("ca.pem", "0a", env={}, run=fake_run)
+        failures.append("trust_ca changed the Root store outside a CI runner")
+    except RuntimeError:
+        pass
+    try:
+        trust_ca("ca.pem", "0a", env={"GITHUB_ACTIONS": "false"}, run=fake_run)
+        failures.append("trust_ca changed the Root store with GITHUB_ACTIONS=false")
+    except RuntimeError:
+        pass
+    expect(not calls, f"no certutil call outside a CI runner: {calls}")
+    with tempfile.TemporaryDirectory() as d:
+        log = Path(d) / "ca.log"
+        undo = trust_ca("ca.pem", "0a", env={"GITHUB_ACTIONS": "true", CA_LOG: str(log)}, run=fake_run)
+        undo()
+        expect(log.read_text(encoding="utf-8") == "0a\n" and calls == [
+            ["certutil", "-addstore", "-f", "Root", "ca.pem"], ["certutil", "-delstore", "Root", "0a"]],
+            f"trust_ca on a runner logs the serial, adds and removes it: {calls}")
 
     if os.name == "nt":
         # The Win32 side of Activity, on a real process tree: a child that

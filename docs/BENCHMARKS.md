@@ -507,7 +507,10 @@ whole recording. The step prints it in the summary, with a table per site
 and browser of the document's status, the page's title, the requests and
 bytes, and anything that looks like a block rather than the site (an error
 status, a title such as "Just a moment..."). The folder is uploaded as the
-run's `sites-recording` artifact, kept 30 days.
+run's `sites-recording` artifact, kept 7 days. The recordings are copies
+of third-party pages (their text, images and scripts), kept as GitHub
+Actions artifacts of this public repository, so their retention is short;
+how long to keep them, if at all, is the owner's to decide.
 
 A later manual run replays that recording with **sites-recording** set to
 `RUNID:SHA256`: the workflow downloads the artifact, and `bench.py` refuses
@@ -531,7 +534,15 @@ starts the same proxy in replay mode. Every site launch, in every browser:
    made for the run with `openssl` (its key stays in the run's temporary
    folder). The run adds that authority to Windows' machine-wide Root store
    with `certutil -addstore` before the first launch and removes it at the
-   end (the runner is an administrator);
+   end (the runner is an administrator). The workflow's "Remove the replay
+   certificate authority" step, which runs whatever happened (`if:
+   always()`, a failed or cancelled run included), removes every replay
+   authority again and shows in its log that `certutil -store Root SERIAL`
+   finds none. This trust step is for CI runners only: `bench.py` refuses
+   it unless `GITHUB_ACTIONS` is `true` (`may_trust_ca`), so neither
+   `bench.py run --metrics sites` nor `bench.py record` changes the Root
+   store of a person's own PC. Doing that would need a separate, explicit
+   opt-in flag, which does not exist;
 3. the proxy serves each request from the recording and nothing else: a
    request it does not have gets 404, and a `CONNECT` to a host the
    recording has nothing for gets 403. Nothing is fetched from the internet

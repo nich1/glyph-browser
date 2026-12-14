@@ -296,6 +296,7 @@ jobs:
           LIBREWOLF: ${{ steps.librewolf.outputs.exe }}
           CHROME: ${{ steps.chrome.outputs.exe }}
           SETTLE: ${{ inputs.settle || '15' }}
+          GLYPH_BENCH_CA_LOG: ${{ runner.temp }}/replay-ca.log
         run: |
           set -euo pipefail
           if [[ ",${METRICS// /}," != *",sites,"* ]]; then
@@ -320,7 +321,7 @@ jobs:
         with:
           name: sites-recording
           path: ${{ steps.record.outputs.dir }}
-          retention-days: 30
+          retention-days: 7
           if-no-files-found: error
 
       - name: Benchmark
@@ -343,6 +344,7 @@ jobs:
           PROCINFO: ${{ inputs.procinfo && 'yes' || '' }}
           SITES_ARCHIVE: ${{ steps.recording.outputs.dir || steps.record.outputs.dir }}
           SITES_SHA256: ${{ steps.recording.outputs.sha256 || steps.record.outputs.sha256 }}
+          GLYPH_BENCH_CA_LOG: ${{ runner.temp }}/replay-ca.log
           SOURCE: >-
             ${{ steps.unpack.outputs.package }} from
             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.build.outputs.run }}
@@ -369,6 +371,32 @@ jobs:
             --measure "$MEASURE" --settings "$SETTINGS" --metrics "$METRICS" --settle "$SETTLE" --warm "$WARM" \
             --speedometer "$SPEEDOMETER" --rounds "$ROUNDS" ${extra[@]+"${extra[@]}"} \
             --out bench-results/results.json --summary "$GITHUB_STEP_SUMMARY" --source "$SOURCE"
+
+      # The real sites add a certificate authority made for the run to the
+      # runner's machine-wide Root store (bench.py, trust_ca), which bench.py
+      # removes when it ends. This step removes it again whatever happened:
+      # a failed or cancelled run included. Every serial bench.py added is in
+      # replay-ca.log, and every replay authority's subject starts with
+      # "Glyph benchmark replay"; the log shows certutil finding none left.
+      - name: Remove the replay certificate authority
+        if: always() && github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          CA_LOG: ${{ runner.temp }}/replay-ca.log
+        run: |
+          $serials = @()
+          if (Test-Path $env:CA_LOG) { $serials = @(Get-Content $env:CA_LOG | Where-Object { $_ -match '^[0-9A-Fa-f]+$' }) }
+          foreach ($serial in $serials) {
+            certutil -delstore Root $serial | Out-Null
+            Write-Output "certutil -store Root $serial (expected: not found):"
+            certutil -store Root $serial
+            if ($LASTEXITCODE -eq 0) { Write-Output "The replay authority $serial is still trusted."; exit 1 }
+          }
+          Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -like 'CN=Glyph benchmark replay*' } | Remove-Item
+          $left = @(Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -like 'CN=Glyph benchmark replay*' })
+          Write-Output "Replay authorities added: $($serials.Count); left in LocalMachine\Root: $($left.Count)"
+          if ($left.Count -ne 0) { exit 1 }
+          exit 0
 
       # After the benchmark, which writes results.json: the report is added
       # to it as "size". Also when the benchmark failed, as long as the
