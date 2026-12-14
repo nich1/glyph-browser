@@ -35,7 +35,8 @@ size report.
 
 The automatic runs measure cold startup, memory and Speedometer. The
 measurements under "On demand" below (`jetstream`, `motionmark`,
-`warm-startup`, `tabs`, `idle`, `video`) run only when a manual run's
+`warm-startup`, `tabs`, `idle`, `video`), and the real sites (`sites`,
+"Real sites" below), run only when a manual run's
 **metrics** input names them, so the run after each build stays as long as
 it was. They use the switches below too: **warm** applies to `idle`, and
 sets the first launch's seconds for `warm-startup`; **settle** is the wait
@@ -71,8 +72,12 @@ Run by hand, the workflow also takes (all passed to `bench.py run`):
   and no policies for it), `ubo` (Glyph's uBlock Origin file and Glyph's
   policies for it), `ubo-default-lists` (no filter-list policy: uBlock
   Origin's own defaults), `no-policies`, `no-cfg` (no `glyph.cfg`),
-  `matched` (the matched settings below) and `pref:NAME=VALUE` (a line in
-  the profile's `user.js`). For example `Firefox uBO=Firefox+ubo`;
+  `matched` (the matched settings below), `pref:NAME=VALUE` (a line in
+  the profile's `user.js`) and `lock:NAME=VALUE` (the preference set and
+  locked through the `Preferences` policy, merged into the copy's
+  `policies.json`: for a preference Firefox resets at startup, which a
+  `user.js` line cannot hold). For example `Firefox uBO=Firefox+ubo`.
+  `@features` stands for the browsers of the feature cost map (below);
 - **settings**: `own` measures the browsers as **measure** gives them, each
   on its own defaults; `matched` measures a copy of each Firefox-family
   browser with the `matched` change instead, named `<browser> matched`, and
@@ -82,6 +87,10 @@ Run by hand, the workflow also takes (all passed to `bench.py run`):
 - **warm**: memory on a profile that has run once: the browser starts on
   it, idles that many seconds, and is closed by its window's close button
   before the measured launch;
+- **sites-recording**: for `sites`, `RUNID:SHA256`: replay the
+  `sites-recording` artifact of run RUNID, whose `archive.json` must have that
+  SHA-256 (both are in the recording run's summary). Empty, the run records
+  the sites first (Real sites, below);
 - **procinfo**: Glyph, Firefox and LibreWolf start with Marionette (without its
   automation preferences: `remote.prefs.recommended` false), and after the
   readings the benchmark records each process's type from
@@ -454,6 +463,238 @@ What the matched pass cannot match:
   Browsing (on in Firefox only, where it downloads its lists in the
   background; left as Firefox ships it because it is a security default,
   which is open for the owner to change).
+
+## Real sites
+
+On demand (`sites` in **metrics**): page loads of ten real sites, YouTube
+among them (the owner's choice of ten real sites, 2026-12-13). Every
+measured load is served from a recording on 127.0.0.1, so each browser gets
+the same pages in every round and every run that replays the same
+recording, and no measured load reaches the internet.
+
+| Id | Page | URL |
+|---|---|---|
+| `youtube` | youtube.com watch page (plays its video) | https://www.youtube.com/watch?v=aqz-KE-bpKQ |
+| `wikipedia` | en.wikipedia.org article | https://en.wikipedia.org/wiki/Web_browser |
+| `reddit` | reddit.com front page | https://www.reddit.com/ |
+| `amazon` | amazon.com product page | https://www.amazon.com/dp/0131103628 |
+| `cnn` | cnn.com front page | https://www.cnn.com/ |
+| `nytimes` | nytimes.com front page | https://www.nytimes.com/ |
+| `github` | github.com repository page | https://github.com/python/cpython |
+| `stackoverflow` | stackoverflow.com question | https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster-than-processing-an-unsorted-array |
+| `bbc` | bbc.com/news | https://www.bbc.com/news |
+| `imdb` | imdb.com title page | https://www.imdb.com/title/tt0111161/ |
+
+%SWAPS%
+
+### Recording
+
+A manual run whose metrics name `sites` and whose **sites-recording** input
+is empty first runs the workflow's "Record the real sites" step, the only
+step in which a browser loads these sites from the internet:
+`bench.py record` loads each site once in each browser downloaded for the
+run (Firefox and Chrome first, then Glyph, then LibreWolf if it is
+measured), each on a new profile, through the benchmark's proxy in
+recording mode. The proxy fetches every request from the site and keeps the
+response. Each load waits for the page's load event, then the **settle**
+seconds, then 10 more for late requests; on YouTube it also plays the video
+for the 10 seconds a measurement plays it and 20 more, so a replay does not
+run out of video. The recording is a folder: each response body once, named
+by its SHA-256, under `bodies/`, and `archive.json`, which lists every
+request with its response's status, headers and body hash, and which browser
+and site it came from. The SHA-256 of `archive.json` therefore pins the
+whole recording. The step prints it in the summary, with a table per site
+and browser of the document's status, the page's title, the requests and
+bytes, and anything that looks like a block rather than the site (an error
+status, a title such as "Just a moment..."). The folder is uploaded as the
+run's `sites-recording` artifact, kept 30 days.
+
+A later manual run replays that recording with **sites-recording** set to
+`RUNID:SHA256`: the workflow downloads the artifact, and `bench.py` refuses
+it unless `archive.json` has that SHA-256, every body has its own, and it
+was recorded for the sites asked for at the same URLs. So builds can be
+compared on the same pages for as long as the artifact lasts. The sites,
+their URLs and the recording procedure are pinned in `bench.py` (`SITES`);
+a change to them needs a new recording.
+
+### Replay
+
+`bench.py run --metrics sites --sites-archive DIR --sites-sha256 HEX`
+starts the same proxy in replay mode. Every site launch, in every browser:
+
+1. a new profile; the browser is started on a local page that waits 10
+   seconds for the new profile's start-up work, as Speedometer's does, then
+   opens the site in the same tab (`location.replace`);
+2. the browser reaches the site through the proxy on 127.0.0.1. The proxy
+   answers each `CONNECT` itself and speaks TLS to the browser with a
+   certificate for the host asked for, signed by a certificate authority
+   made for the run with `openssl` (its key stays in the run's temporary
+   folder). The run adds that authority to Windows' machine-wide Root store
+   with `certutil -addstore` before the first launch and removes it at the
+   end (the runner is an administrator);
+3. the proxy serves each request from the recording and nothing else: a
+   request it does not have gets 404, and a `CONNECT` to a host the
+   recording has nothing for gets 403. Nothing is fetched from the internet
+   during a measurement;
+4. once the page's load event is over and the **settle** seconds have
+   passed, the readings below are taken; then the browser is ended.
+
+How a request finds its response (`Archive.match`): first the responses
+recorded for the same method and URL, those with the same request body and
+`Range` header first; failing that, those for the same method, host and
+path, the ones sharing the most query parameters with the request first (a
+video player's session parameters differ between runs). Among equals, a copy
+recorded by a browser of the same family (Gecko or Chromium) comes first, so
+a site that sends Chrome and Firefox different files for the same URL does
+so in the replay too; then the first not yet served in this launch, in
+recorded order, so a repeated request (polling, a stream's segments) gets
+the recorded sequence, the last one again once all are served.
+
+How each browser is pointed at the proxy, for the real sites only (no other
+measurement uses it):
+
+- Chrome: `--proxy-server=http://127.0.0.1:PORT`. Chrome finds the
+  authority in Windows' Root store as it finds an administrator's own (this
+  source was not read; the runs show it: Chrome's pages load).
+- Glyph, Firefox and LibreWolf: lines in the profile's `user.js`:
+  `network.proxy.type` 1 with `network.proxy.http`, `http_port`, `ssl` and
+  `ssl_port` (the manual proxy, `PROXYCONFIG_MANUAL` in
+  `nsIProtocolProxyService.idl:334`; read at `nsProtocolProxyService.cpp:1014-1060`,
+  defaults at `all.js:1413-1416`), which leaves 127.0.0.1 itself alone
+  (`network.proxy.allow_hijacking_localhost` false,
+  `StaticPrefList.yaml:15636`, read at `nsProtocolProxyService.cpp:1178-1187`);
+  and two of Firefox's defaults that LibreWolf changes with `defaultPref`,
+  so a `user.js` line wins: `security.enterprise_roots.enabled` true
+  (`StaticPrefList.yaml:19620`), which imports certificates an administrator
+  added to Windows' machine-wide `ROOT` store
+  (`EnterpriseRoots.cpp:147-216`), and
+  `security.cert_pinning.enforcement_level` 1 (`StaticPrefList.yaml:19543`),
+  under which key pinning does not apply to a chain ending at such a root
+  (`PublicKeyPinningService.cpp:31-35`, "AllowUserCAMITM";
+  `NSSCertDBTrustDomain.cpp:1311-1332`). Glyph locks
+  `network.proxy.failover_direct` and `network.proxy.allow_bypass` off
+  (`settings/glyph.cfg`), so none of its requests leave the proxy; Firefox
+  and LibreWolf keep their own values, and the replay refuses whatever is
+  not in the recording either way.
+
+No other setting changes. The same proxy, recording and page script serve
+every browser.
+
+What the proxy changes, the same for every browser, recording or replaying:
+
+- it adds one inline script to each top-level document (a request with
+  `Sec-Fetch-Dest: document`), after the `<meta charset>` if one is in the
+  first 2048 bytes, so the charset stays where a browser looks for it, else
+  after `<head>`. The script reports to the page's own origin, on a path the
+  proxy answers itself (`/__glyph__/r/`), so no browser treats the reports
+  as requests to another site or to the local network;
+- it drops `Content-Security-Policy` (which would refuse that script) and
+  `Content-Security-Policy-Report-Only`, `Alt-Svc`, `NEL`, `Report-To` and
+  `Reporting-Endpoints` (which point at endpoints a replay cannot answer);
+- it speaks HTTP/1.1 only, to the browser and to the sites, where a site
+  would offer HTTP/2 or HTTP/3, and with almost no latency: a replay
+  measures what the browser does with the pages, not the network;
+- while recording, it asks the sites for gzip at most (identity for a
+  document), so it can read every document it adds the script to; a replay
+  serves the bodies as recorded;
+- WebSockets and long-lived streams are not recorded: a page's WebSocket
+  gets the proxy's 404.
+
+The pages' own JavaScript still runs: what a page picks at random or by the
+clock (an ad rotation, an experiment) can differ between launches, and a
+request for something the recording does not have gets 404. The summary
+counts, per browser, the requests not in the recording, the hosts refused
+and the outbound connections of the browser's processes to other machines
+(read from Windows' TCP table, as for `idle`, when the memory is read and
+during playback): a replay has none.
+
+### Readings
+
+Per site and browser, one sample per round:
+
+- **DOMContentLoaded** and **load**: `domContentLoadedEventEnd` and
+  `loadEventEnd` of the page's `PerformanceNavigationTiming` entry,
+  milliseconds from the start of the navigation the start page makes, as the
+  page reports them once its load event is over. Firefox keeps these timings
+  under Resist Fingerprinting but coarsens them (`ReduceTimePrecisionAsMSecs`,
+  `PerformanceNavigationTiming.cpp:26`), as it coarsens every clock
+  (LibreWolf's own defaults, Glyph's Strict mode: 16.667 ms). `results.json`
+  also has the same two readings on the script's own clock: from the moment
+  the proxy served the document to the moment the page's report reached it
+  (`clock`), which no browser setting coarsens;
+- **LCP**: the `startTime` of the last `largest-contentful-paint` entry the
+  page's `PerformanceObserver` saw by the end of the **settle** seconds.
+  Firefox has it on by default (`dom.enable_largest_contentful_paint`,
+  `StaticPrefList.yaml:3001`). A page that loaded but reported none leaves
+  this row empty without failing the job;
+- **memory**: the private working set of the browser's whole process tree
+  after the **settle** seconds, read as for memory (the median of three
+  readings two seconds apart);
+- **requests**: the requests the proxy served the browser by then, its
+  reports not counted. This is where uBlock Origin shows (below);
+- **YouTube playback CPU**: the script plays the watch page's video, muted
+  (no browser plays sound without a user's gesture) and calls `play()` as
+  soon as the page has loaded, so every browser plays it from the same
+  moment. After the memory readings, the CPU time of the browser's process
+  tree over 10 seconds of playback, measured as for `video`; the page
+  reports how far the video moved in that time and its frame counts
+  (`results.json`, `on_demand_detail`). The row is empty, and the run
+  fails, if the video does not move by at least 5 seconds, with one
+  exception: LibreWolf's own defaults refuse every page-started playback
+  (`media.autoplay.default` 5, above), so a refused `play()` there leaves
+  the row empty without failing the job (`SITE_MAY_FAIL`). "LibreWolf
+  matched" plays it.
+
+`results.json` (`on_demand_detail`, kind `site`) has, per launch, the
+navigation timing, the page's title and address, the requests and bytes
+served, the first requests not in the recording, the hosts refused, the
+outbound connections and the playback report. The summary's "Real sites"
+table has the medians.
+
+### uBlock Origin changes what is loaded
+
+uBlock Origin blocks ads and trackers, so a browser with it loads fewer
+requests, less script and fewer frames than one without, on the same
+recording. That is part of what each browser costs on a real page, not
+noise to correct for: Glyph and LibreWolf ship uBlock Origin, Firefox and
+Chrome do not. To see how much of a gap comes from it, measure a copy of the
+same browser with only that changed, on the same recording: `Glyph
+no-ubo=Glyph+no-ubo` beside Glyph, or `Firefox uBO=Firefox+ubo` beside
+Firefox. The requests column shows the blocking; the other columns its
+effect. The proof run below measured Glyph and `Glyph no-ubo` side by side.
+A recording is made by browsers with and without uBlock Origin, so it has
+the requests either kind makes.
+
+%PROOF%
+
+## Feature cost map
+
+What each of Glyph's own features costs: Glyph as shipped, then a copy of it
+with one feature changed, each measured the same way. `--measure @features`
+(the workflow's **measure** input, `@features`) stands for all of them
+(`FEATURE_MAP` in `bench.py`); with **settings** `own`, so no matched copies
+are added. A run with **metrics** `startup,memory,speedometer,sites` (and a
+**sites-recording**) gives each feature's cost in startup, memory,
+Speedometer and every real-site reading: compare each row's medians with
+Glyph's. The switches come from `patches/`, `settings/glyph.cfg`,
+`settings/policies.json` and `docs/DECISIONS.md`; each changed
+preference's Firefox default is from Firefox 162.0's source.
+
+| Feature | Glyph ships | Browser in the run | Toggled by | Measured |
+|---|---|---|---|---|
+| uBlock Origin | bundled in `distribution/extensions/`, installed by the `ExtensionSettings` policy (`settings/policies.json`) | `Glyph no-ubo` | `no-ubo`: the file and its policies removed | every chosen metric; the sites' requests show the blocking |
+| Glyph's filter lists | uBlock Origin's lists chosen by the `3rdparty` policy (`settings/policies.json`) | `Glyph ubo-default-lists` | `ubo-default-lists`: that policy removed, so uBlock Origin uses its own defaults | every chosen metric |
+| Strict mode | off; the switch in Settings (`patches/ui/040-strict-mode-module.patch`, `080-strict-mode-settings.patch`) writes `browser.contentblocking.category` "strict" and `privacy.resistFingerprinting` true | `Glyph strict` | `pref:browser.contentblocking.category=strict` and `pref:privacy.resistFingerprinting=true`: the two values the switch writes. With a user value for the category, Firefox applies the strict list at startup (`ContentBlockingPrefs.sys.mjs:413-424`; the list, `firefox.js:2843`). The switch's own record (`glyph.strict.saved`) is not written, so the Strict module changes nothing more, as with the switch on and its letterboxing left off (Glyph's default) | every chosen metric; Resist Fingerprinting coarsens the pages' clocks (Real sites, Readings) |
+| Fingerprinting Protection in all windows | `defaultPref("privacy.fingerprintingProtection", true)` (`settings/glyph.cfg`) | `Glyph no-fpp` | `lock:privacy.fingerprintingProtection=false`: locked, through the `Preferences` policy, because Firefox clears its user value when it applies the standard category (as for the matched settings above). Firefox's baseline protections stay (`privacy.baselineFingerprintingProtection` true, `StaticPrefList.yaml:18827`; `nsRFPService.cpp:279-292`), as in Firefox, their canvas noise target among them (`RFPTargetsDefaultBaseline.inc`) | every chosen metric |
+| Canvas noise | Fingerprinting Protection's `CanvasRandomization` and `EfficientCanvasRandomization` targets (`RFPTargetsDefault.inc`), which Glyph's patches extend to every readback (`patches/fingerprinting/canvas-randomize-readback.patch`, `canvas-randomize-webgl-todataurl.patch`) | `Glyph no-canvas-noise` | `pref:privacy.fingerprintingProtection.overrides=-CanvasRandomization,-EfficientCanvasRandomization`: both targets removed from Fingerprinting Protection's set (`all.js:795`; `nsRFPService.cpp:356-376`, `:2690-2746`), the set Glyph uses in every window (`nsRFPService.cpp:279-292`, `:314-319`) | every chosen metric; only pages that read a canvas back can differ |
+| No prefetch or speculative connections | off (`settings/glyph.cfg`, "Off: link prefetch and speculative connections") | `Glyph speculative` | Firefox's defaults again: `pref:network.prefetch-next=true` (`all.js:1336`), `pref:network.dns.disablePrefetch=false` (`StaticPrefList.yaml:16199`), `pref:network.dns.disablePrefetchFromHTTPS=false` (`:16030`), `pref:network.http.speculative-parallel-limit=20` (`all.js:1216`), `pref:network.preconnect=true` (`StaticPrefList.yaml:15926`), `pref:network.early-hints.preconnect.enabled=true` (`:15958`), `pref:browser.urlbar.speculativeConnect.enabled=true` (`firefox.js:458`), `pref:browser.places.speculativeConnect.enabled=true` (`firefox.js:1688`) | every chosen metric; on the real sites a speculative connection goes to the proxy like any other |
+| DNS over HTTPS | `defaultPref("doh-rollout.mode", 2)` with Quad9 (`settings/glyph.cfg`) | `Glyph no-doh` | `pref:network.trr.mode=5`: off by choice. Any `network.trr.mode` other than 0 is used instead of `doh-rollout.mode` (`TRRServiceBase.cpp:115-145`) | every chosen metric. The benchmark's own pages use 127.0.0.1 and the real sites go through the proxy; whether a proxied load still looks names up was not checked, so read this row as DNS over HTTPS's start-up and background cost |
+| All of `glyph.cfg` | every preference in `settings/glyph.cfg` | `Glyph no-cfg` | `no-cfg`: `glyph.cfg` and the file that loads it removed | every chosen metric: the whole of Glyph's preferences at once, for reference |
+
+Not in the map: Safe Browsing (off in Glyph) and the background
+connections Glyph removes, which need the network to matter; telemetry,
+compiled out (no setting brings it back); the size of each feature (the
+size report measures each browser as shipped, not the copies).
 
 ## Size
 

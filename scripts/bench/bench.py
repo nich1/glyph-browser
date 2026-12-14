@@ -837,8 +837,6 @@ class Archive:
         if data.get("version") != 1 or not isinstance(data.get("entries"), list):
             raise ValueError(f"{folder}/archive.json is not a version 1 recording")
         for digest in sorted({e["body"] for e in data["entries"]}):
-            if not re.fullmatch(r"[0-9a-f]{64}", digest):
-                raise ValueError(f"a body is named {digest!r}, not by its SHA-256")
             try:
                 got = sha256_hex((folder / "bodies" / digest).read_bytes())
             except OSError:
@@ -1273,7 +1271,8 @@ class SiteProxy:
 
 # Written into the user.js of a Firefox-family profile for the real sites
 # only, with the proxy's port: the proxy for http and https
-# (network.proxy.type 1, manual, nsProtocolProxyService.cpp:1014-1060; all.js:1413-1416),
+# (network.proxy.type 1, PROXYCONFIG_MANUAL in nsIProtocolProxyService.idl:334, read at
+# nsProtocolProxyService.cpp:1014-1060; all.js:1413-1416),
 # which leaves 127.0.0.1 alone (network.proxy.allow_hijacking_localhost false,
 # StaticPrefList.yaml:15636, nsProtocolProxyService.cpp:1178-1187). The other two
 # are Firefox's defaults, which LibreWolf's librewolf.cfg changes with
@@ -3927,12 +3926,14 @@ def selftest():
         moved = SITE_BY_ID["cnn"]._replace(url="https://edition.cnn.com/")
         expect(got.missing_sites([moved]) == [moved], "a site recorded at another URL is missing")
         for bad, why in ((sha[:-1] + ("0" if sha[-1] != "0" else "1"), "another SHA-256"), ("", "no SHA-256"),
-                         ("xyz", "not a SHA-256")):
+                         (None, "no SHA-256 at all"), ("xyz", "not a SHA-256")):
             try:
                 Archive.load(tmp / "rec", bad)
                 failures.append(f"Archive.load accepted {why}")
             except ValueError:
                 pass
+            except Exception as e:  # noqa: BLE001 - any other error is a failure of the check
+                failures.append(f"Archive.load with {why}: {e!r}, not ValueError")
         (tmp / "rec" / "bodies" / sha256_hex(b"hello")).write_bytes(b"hellO")
         try:
             Archive.load(tmp / "rec", sha)
@@ -3956,6 +3957,14 @@ def selftest():
         # recording with that server gone.
         ca = CertAuthority(tmp / "ca")
         upstream_ca = CertAuthority(tmp / "upstream-ca")
+        for bad in ("a b", "x/../y", "", "-x", "a.test:443"):
+            try:
+                ca.context(bad)
+                failures.append(f"a certificate for {bad!r}")
+            except ValueError:
+                pass
+            except Exception as e:  # noqa: BLE001 - any other error is a failure of the check
+                failures.append(f"a certificate for {bad!r}: {e!r}, not ValueError")
         seen = []
 
         class Site(http.server.BaseHTTPRequestHandler):
@@ -4040,7 +4049,7 @@ def selftest():
             status, _, _ = via(proxy, "GET", netloc, "/new.js")
             expect(status == 404, f"replay: a request not in the recording: {status}")
             status, _, _ = via(proxy, "GET", "elsewhere.test", "/")
-            expect(status != 200, f"replay: a host not in the recording is refused: {status}")
+            expect("403" in str(status), f"replay: a CONNECT to a host not in the recording is refused: {status}")
             status, _, _ = via(proxy, "POST", netloc, BEACON_PATH + "tokP-load", body=b'{"nav": {"load": 5}}')
             got = results.wait("tokP-load", 5)
             expect(status == 204 and got and got[1] == {"nav": {"load": 5}}, f"beacon report: {status} {got}")

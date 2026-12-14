@@ -7,8 +7,11 @@
 # SHA512SUMS; LibreWolf, measured only when run by hand, from
 # dl.librewolf.net, checked against a pinned SHA-256 and LibreWolf's
 # signature (scripts/bench/fetch-librewolf.sh); Chrome is the runner's own.
-# Results go to the job summary and the bench-results artifact.
-# Informational: nothing gates on the numbers.
+# The real sites (metrics `sites`, manual runs only) are replayed from a
+# recording on 127.0.0.1: made in this run by "Record the real sites", the one
+# step that loads them from the internet, or an earlier run's, pinned by its
+# SHA-256 (sites-recording). Results go to the job summary and the
+# bench-results artifact. Informational: nothing gates on the numbers.
 name: Benchmark (Windows)
 
 on:
