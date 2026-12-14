@@ -74,39 +74,30 @@ VIDEO_SECONDS = 60
 # The real sites (on demand: --metrics sites; docs/BENCHMARKS.md, "Real
 # sites"). Ten, YouTube among them (owner's choice). Measured runs serve each
 # from a recording made beforehand by `bench.py record` (SiteProxy, Archive),
-# never from the internet. PLAY: the page's first <video> is played, muted,
-# and the tree's CPU time measured over PLAYBACK_SECONDS. An id is letters
-# only: it is part of the row names.
-Site = collections.namedtuple("Site", "id label url play")
+# never from the internet. An id is letters only: it is part of the row names.
+Site = collections.namedtuple("Site", "id label url")
 # reddit.com, nytimes.com and stackoverflow.com, first chosen, answered the
 # recording from a GitHub runner with 403 for every browser (run 49267809122):
 # espn, guardian and mdn stand in (docs/BENCHMARKS.md, Real sites). YouTube's
 # video does not play from a runner: the watch page's player response says
 # LOGIN_REQUIRED, "Sign in to confirm you're not a bot", in every browser
 # (run 49276587622), so no media is ever requested and none can be replayed.
-# The watch page's load is measured; no site plays (PLAY), so there is no
-# playback row. The video metric (video.html, local) measures playback CPU.
+# The watch page's load is measured, and no site's video is played; the video
+# metric (video.html, local) measures playback CPU.
 SITES = [
-    Site("youtube", "youtube.com watch page", "https://www.youtube.com/watch?v=aqz-KE-bpKQ", False),
-    Site("wikipedia", "en.wikipedia.org article", "https://en.wikipedia.org/wiki/Web_browser", False),
-    Site("espn", "espn.com front page", "https://www.espn.com/", False),
-    Site("amazon", "amazon.com product page", "https://www.amazon.com/dp/0131103628", False),
-    Site("cnn", "cnn.com front page", "https://www.cnn.com/", False),
-    Site("guardian", "theguardian.com front page", "https://www.theguardian.com/international", False),
-    Site("github", "github.com repository page", "https://github.com/python/cpython", False),
-    Site("mdn", "developer.mozilla.org article", "https://developer.mozilla.org/en-US/docs/Web/JavaScript",
-         False),
-    Site("bbc", "bbc.com/news", "https://www.bbc.com/news", False),
-    Site("imdb", "imdb.com title page", "https://www.imdb.com/title/tt0111161/", False),
+    Site("youtube", "youtube.com watch page", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
+    Site("wikipedia", "en.wikipedia.org article", "https://en.wikipedia.org/wiki/Web_browser"),
+    Site("espn", "espn.com front page", "https://www.espn.com/"),
+    Site("amazon", "amazon.com product page", "https://www.amazon.com/dp/0131103628"),
+    Site("cnn", "cnn.com front page", "https://www.cnn.com/"),
+    Site("guardian", "theguardian.com front page", "https://www.theguardian.com/international"),
+    Site("github", "github.com repository page", "https://github.com/python/cpython"),
+    Site("mdn", "developer.mozilla.org article", "https://developer.mozilla.org/en-US/docs/Web/JavaScript"),
+    Site("bbc", "bbc.com/news", "https://www.bbc.com/news"),
+    Site("imdb", "imdb.com title page", "https://www.imdb.com/title/tt0111161/"),
 ]
 SITE_BY_ID = {s.id: s for s in SITES}
 SITE_TIMEOUT = 120  # launch to the page's load event, the start page's wait included
-PLAYBACK_SECONDS = 10
-# The page looks for the video for up to 20 s, then calls play() again while
-# it is paused for up to 40 s (a player that sets its source after the load
-# event aborts an earlier play()); the harness waits a little longer.
-PLAYING_TIMEOUT = 75
-RECORD_PLAYBACK_EXTRA = 20  # a recording plays on this long, so a replay does not run out of video
 RECORD_LINGER = 10  # a recording waits this long after the page settles, for late requests
 
 # Speedometer's own web apps, as listed in its resources/tests.mjs, used as a
@@ -152,8 +143,6 @@ for _s in SITES:
         f"site-{_s.id}-memory": (f"{_s.label}: private working set after settling", "MB", False),
         f"site-{_s.id}-requests": (f"{_s.label}: requests served", "count", False),
     })
-    if _s.play:
-        SITE_ROWS[f"site-{_s.id}-cpu"] = (f"{_s.label}: CPU time over {PLAYBACK_SECONDS} s of playback", "ms", False)
 ON_DEMAND_ROWS.update(SITE_ROWS)
 ROWS = {**METRICS, **ON_DEMAND_ROWS}
 
@@ -468,35 +457,17 @@ BEACON_PATH = "/__glyph__/r/"
 # and loadEventEnd, milliseconds from the navigation's start) and the latest
 # largest-contentful-paint entry (-load); %S% seconds later the
 # largest-contentful-paint entry again (-settled), the one the summary uses.
-# With %P% 1 it also plays the page's first <video>, muted (no browser plays
-# sound without a user's gesture), reports when it plays (-playing), waits for
-# the script's go (-go, as the video page does) and %N% seconds later reports
-# how far the video moved and its frame counts (-played).
 SITE_SCRIPT = """(()=>{const B="%B%",q=(k,b)=>fetch(B+k,{method:"POST",body:JSON.stringify(b),keepalive:true}).catch(()=>0);
 let lcp=null;try{new PerformanceObserver(l=>{for(const e of l.getEntries())lcp=e.startTime}).observe({type:"largest-contentful-paint",buffered:true})}catch(e){}
 const nav=()=>{const n=performance.getEntriesByType("navigation")[0];return n?{dcl:n.domContentLoadedEventEnd,load:n.loadEventEnd,ttfb:n.responseStart,redirects:n.redirectCount}:null};
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
 addEventListener("DOMContentLoaded",()=>q("-dcl",{}));
 addEventListener("load",()=>setTimeout(()=>{
 q("-load",{nav:nav(),lcp,title:document.title,url:location.href,visibility:document.visibilityState,ua:navigator.userAgent});
-if(%P%)play();
-setTimeout(()=>q("-settled",{lcp,resources:performance.getEntriesByType("resource").length}),%S%*1000)},0));
-async function play(){let v=null;for(let i=0;i<100&&!(v=document.querySelector("video"));i++)await wait(200);
-if(!v){q("-playing",{error:"no video element"});return}
-let err=null;for(let i=0;i<80&&!(v.currentTime>0&&!v.paused);i++){if(v.paused){v.muted=true;
-try{await v.play();err=null}catch(e){err="play() refused: "+e.name+": "+e.message;if(e.name==="NotAllowedError")break}}await wait(500)}
-if(!(v.currentTime>0&&!v.paused)){q("-playing",{error:err||"the video did not move",time:v.currentTime,paused:v.paused});return}
-q("-playing",{time:v.currentTime,paused:v.paused});
-while((await fetch(B+"-go",{cache:"no-store"})).status!==200)await wait(250);
-const t0=v.currentTime,p0=v.getVideoPlaybackQuality(),s0=performance.now();
-setTimeout(()=>{const p=v.getVideoPlaybackQuality();q("-played",{advanced:v.currentTime-t0,seconds:(performance.now()-s0)/1000,
-paused:v.paused,frames:p.totalVideoFrames-p0.totalVideoFrames,dropped:p.droppedVideoFrames-p0.droppedVideoFrames,
-size:[v.videoWidth,v.videoHeight]})},%N%*1000)}})();"""
+setTimeout(()=>q("-settled",{lcp,resources:performance.getEntriesByType("resource").length}),%S%*1000)},0))})();"""
 
 
-def site_script(token, settle, play):
-    return (SITE_SCRIPT.replace("%B%", BEACON_PATH + token).replace("%S%", str(settle))
-            .replace("%P%", "1" if play else "0").replace("%N%", str(PLAYBACK_SECONDS)))
+def site_script(token, settle):
+    return SITE_SCRIPT.replace("%B%", BEACON_PATH + token).replace("%S%", str(settle))
 
 
 JETSTREAM_TAG = '<script src="/bench/jetstream-hook.js"></script>'
@@ -716,12 +687,49 @@ def make_server(speedometer_dir, results, mounts=None):
 HOP_HEADERS = {"connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization",
                "te", "trailer", "transfer-encoding", "upgrade", "content-length"}
 # Response headers the proxy drops from everything it serves, recording or
-# replaying, for every browser: a Content-Security-Policy would refuse the
-# inline script the proxy adds (SITE_SCRIPT); Alt-Svc, NEL, Report-To and
-# Reporting-Endpoints only point the browser at endpoints a replay cannot
-# answer.
-DROPPED_HEADERS = {"content-security-policy", "content-security-policy-report-only", "alt-svc", "nel",
-                   "report-to", "reporting-endpoints"}
+# replaying, for every browser: they only point the browser at endpoints a
+# replay cannot answer (Alt-Svc, NEL, Report-To, Reporting-Endpoints) or send
+# reports there without changing what the page does
+# (Content-Security-Policy-Report-Only).
+DROPPED_HEADERS = {"content-security-policy-report-only", "alt-svc", "nel", "report-to", "reporting-endpoints"}
+# Dropped too, only from a document given the script (SiteProxy.serve): its
+# policy would refuse the inline script. Every other response keeps its own.
+CSP_HEADER = "content-security-policy"
+# Never written into a recording: the sites' cookies, which may identify the
+# runner's session (the browser still gets them while recording). The
+# recording keeps no request headers at all.
+UNRECORDED_HEADERS = {"set-cookie", "set-cookie2"}
+# The browsers' own services, not the sites: updates, Safe Browsing,
+# telemetry, settings sync, captive-portal checks, add-on and component
+# downloads, Glyph's DNS over HTTPS and uBlock Origin's filter lists. Their
+# hosts are refused (403) while recording and replaying, so a recording holds
+# only what the sites' pages load (the hosts seen in run 49276587622's
+# recording on every site, from the browsers alone; docs/BENCHMARKS.md, Real
+# sites). Exact names, and names ending in SERVICE_SUFFIXES.
+SERVICE_HOSTS = {
+    # Firefox, Glyph and LibreWolf
+    "aus5.mozilla.org", "ads.mozilla.org", "ads-img.mozilla.org", "incoming.telemetry.mozilla.org",
+    "archive.mozilla.org", "addons.mozilla.org", "services.addons.mozilla.org",
+    "versioncheck-bg.addons.mozilla.org", "content-signature-2.cdn.mozilla.net",
+    "firefox-settings-attachments.cdn.mozilla.net", "prod.ohttp-gateway.prod.webservices.mozgcp.net",
+    "mozilla-ohttp.fastly-edge.com", "firefox-portal-detection.com", "detectportal.firefox.com",
+    "ciscobinary.openh264.org",
+    # Chrome
+    "update.googleapis.com", "safebrowsing.googleapis.com", "clientservices.googleapis.com",
+    "optimizationguide-pa.googleapis.com", "content-autofill.googleapis.com", "www.googleapis.com",
+    "clients1.google.com", "clients2.google.com", "clients2.googleusercontent.com", "dl.google.com",
+    # Glyph: DNS over HTTPS (settings/glyph.cfg) and uBlock Origin's lists (settings/policies.json)
+    "dns.quad9.net", "malware-filter.gitlab.io", "pgl.yoyo.org", "ublockorigin.pages.dev",
+    "ublockorigin.github.io", "curbengh.github.io", "publicsuffix.org", "nich1.github.io",
+}
+SERVICE_SUFFIXES = (".services.mozilla.com", ".gvt1.com")
+
+
+def is_service_host(netloc):
+    """Whether NETLOC (host or host:port) is one of the browsers' own services."""
+    host = netloc.rpartition(":")[0] if netloc.count(":") == 1 else netloc
+    host = host.lower()
+    return host in SERVICE_HOSTS or host.endswith(SERVICE_SUFFIXES)
 # A host name the proxy makes a certificate for: letters, digits, dots and
 # hyphens, or an IPv4 address.
 HOST_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
@@ -732,26 +740,34 @@ BLOCKED_TITLE = re.compile(r"captcha|robot|are you a human|verify you are|access
 
 
 def inject_site_script(body, encoding, script):
-    """(BODY with SCRIPT in a <script> element, True), BODY being an HTML
-    document sent with Content-Encoding ENCODING; (BODY, False) when the
-    encoding is one this script cannot read (only identity and gzip). The
-    element goes after a <meta charset> found in the first 2048 bytes, so the
-    charset stays where a browser's prescan finds it (it reads the first 1024
-    bytes); else after <head>, else after <html>, else first."""
+    """(BODY with SCRIPT in a <script> element, None), BODY being an HTML
+    document sent with Content-Encoding ENCODING; (BODY, why) when it is left
+    alone: an encoding this cannot read (only identity and gzip), or a
+    Content-Security-Policy in a <meta> element, which would refuse the
+    script and which the proxy does not rewrite. The element goes after a
+    <meta charset> found in the first 2048 bytes, so the charset stays where a
+    browser's prescan finds it (it reads the first 1024 bytes); else after
+    <head>, else after <html>, else after a leading doctype, else first."""
     enc = (encoding or "").strip().lower()
     if enc not in ("", "identity", "gzip", "x-gzip"):
-        return body, False
+        return body, f"content-encoding {enc}"
     zipped = enc in ("gzip", "x-gzip")
     try:
         raw = gzip.decompress(body) if zipped else body
     except (OSError, EOFError):
-        return body, False
+        return body, "unreadable gzip"
+    if META_CSP.search(raw):
+        return body, "a Content-Security-Policy <meta> element"
     m = re.search(rb"<meta[^>]*charset[^>]*>", raw[:2048], re.I)
     if not m:
-        m = re.search(rb"<head(?:\s[^>]*)?>", raw, re.I) or re.search(rb"<html(?:\s[^>]*)?>", raw, re.I)
+        m = (re.search(rb"<head(?:\s[^>]*)?>", raw, re.I) or re.search(rb"<html(?:\s[^>]*)?>", raw, re.I)
+             or re.match(rb"(?:\xef\xbb\xbf)?\s*<!doctype[^>]*>", raw, re.I) or re.match(rb"\xef\xbb\xbf", raw))
     at = m.end() if m else 0
     out = raw[:at] + b"<script>" + script.encode("utf-8") + b"</script>" + raw[at:]
-    return (gzip.compress(out, mtime=0) if zipped else out), True
+    return (gzip.compress(out, mtime=0) if zipped else out), None
+
+
+META_CSP = re.compile(rb"<meta[^>]*http-equiv\s*=\s*[\"']?content-security-policy", re.I)
 
 
 def served_headers(headers):
@@ -769,7 +785,9 @@ def sha256_hex(data):
 
 def looks_blocked(info):
     """Why a recording of a site for one browser looks like something other
-    than the site (an error, a bot check), or None."""
+    than the site (an error, a bot check), or None. A first document with a
+    2xx status other than 200 (a bot challenge answers 202) is named even
+    when the site's page followed it."""
     if info.get("error"):
         return info["error"]
     status = info.get("document_status")
@@ -777,8 +795,36 @@ def looks_blocked(info):
         return "no document was served"
     if status >= 400:
         return f"the document's status was {status}"
+    if status != 200 and 200 <= status < 300:
+        if info.get("title") and info.get("injected"):
+            return f"the first document's status was {status} (a challenge page); the site's page followed"
+        return f"the first document's status was {status} (a challenge page) and no page followed"
     if BLOCKED_TITLE.search(info.get("title") or ""):
         return f"the page's title is {info.get('title')!r}"
+    return None
+
+
+# The recording's format and procedure: a recording of another version is
+# refused (Archive.load). 2: no Set-Cookie, the browsers' services refused,
+# no video played.
+ARCHIVE_VERSION = 2
+ENTRY_KEYS = {"method", "url", "request", "range", "family", "browser", "site", "status", "reason", "headers",
+              "body", "size"}
+
+
+def check_entry(e):
+    """Why entry E of archive.json is not one Recorder writes, or None."""
+    if not isinstance(e, dict) or set(e) != ENTRY_KEYS:
+        return f"keys {sorted(e) if isinstance(e, dict) else type(e).__name__}"
+    if not (isinstance(e["body"], str) and re.fullmatch(r"[0-9a-f]{64}", e["body"])):
+        return f"body {e['body']!r} is not a SHA-256 (64 lowercase hex digits)"
+    if not (isinstance(e["url"], str) and re.match(r"https?://", e["url"])) or not isinstance(e["method"], str):
+        return f"method and URL {e['method']!r} {e['url']!r}"
+    if e["family"] not in ("gecko", "chromium") or not isinstance(e["status"], int):
+        return f"family {e['family']!r}, status {e['status']!r}"
+    if not (isinstance(e["headers"], list) and all(isinstance(h, list) and len(h) == 2
+                                                   and all(isinstance(x, str) for x in h) for h in e["headers"])):
+        return "headers"
     return None
 
 
@@ -806,12 +852,13 @@ class Recorder:
                 "range": response.get("range"),
                 "family": session["family"], "browser": session["browser"], "site": session["site"],
                 "status": response["status"], "reason": response["reason"],
-                "headers": [list(h) for h in response["headers"]], "body": digest, "size": len(body)})
+                "headers": [list(h) for h in response["headers"] if h[0].lower() not in UNRECORDED_HEADERS],
+                "body": digest, "size": len(body)})
 
     def save(self, meta):
         """Writes archive.json; returns its SHA-256."""
         with self.lock:
-            data = {"version": 1, **meta, "entries": self.entries}
+            data = {"version": ARCHIVE_VERSION, **meta, "entries": self.entries}
         raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
         (self.folder / "archive.json").write_bytes(raw)
         return sha256_hex(raw)
@@ -846,8 +893,13 @@ class Archive:
         if sha256_hex(raw) != sha256.lower():
             raise ValueError(f"{folder}/archive.json has SHA-256 {sha256_hex(raw)}, not the {sha256.lower()} pinned")
         data = json.loads(raw.decode("utf-8"))
-        if data.get("version") != 1 or not isinstance(data.get("entries"), list):
-            raise ValueError(f"{folder}/archive.json is not a version 1 recording")
+        if data.get("version") != ARCHIVE_VERSION or not isinstance(data.get("entries"), list):
+            raise ValueError(f"{folder}/archive.json is not a version {ARCHIVE_VERSION} recording "
+                             f"(version {data.get('version')!r}): record the sites again")
+        for i, e in enumerate(data["entries"]):
+            why = check_entry(e)
+            if why:
+                raise ValueError(f"{folder}/archive.json entry {i}: {why}")
         for digest in sorted({e["body"] for e in data["entries"]}):
             try:
                 got = sha256_hex((folder / "bodies" / digest).read_bytes())
@@ -1051,9 +1103,9 @@ class SiteProxy:
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def begin(self, token, site, family, browser, play, settle):
+    def begin(self, token, site, family, browser, settle):
         with self.lock:
-            self.session = {"token": token, "site": site, "family": family, "browser": browser, "play": play,
+            self.session = {"token": token, "site": site, "family": family, "browser": browser,
                             "settle": settle, "used": set(), "requests": 0, "bytes": 0, "misses": 0,
                             "missed": [], "refused": [], "document": None, "document_status": None,
                             "injected": 0, "not_injected": []}
@@ -1076,6 +1128,16 @@ class SiteProxy:
         s.pop("used", None)
         return {k: (list(v) if isinstance(v, list) else v) for k, v in s.items()}
 
+    def launch_problem(self):
+        """What the proxy saw of a launch whose page gave no load event."""
+        s = self.snapshot()
+        if s.get("document_status") is None:
+            return "no top-level document was served"
+        if not s.get("injected"):
+            return (f"the first document had status {s['document_status']} and none got the script "
+                    f"(a challenge page, or not HTML: {s.get('not_injected')})")
+        return "a document got the script, but its load event did not come"
+
     def progress(self):
         with self.lock:
             s = self.session or {}
@@ -1087,6 +1149,8 @@ class SiteProxy:
         self.server.server_close()
 
     def allows(self, netloc):
+        if is_service_host(netloc):
+            return False
         return self.recorder is not None or netloc in self.archive.hosts
 
     # The handlers call these.
@@ -1107,6 +1171,9 @@ class SiteProxy:
             session = self.session
         if session is None:
             return self.reply(h, 503, b"no launch in progress")
+        if is_service_host(netloc):
+            self.refuse(netloc)
+            return self.reply(h, 403, b"a browser service, not the site")
         if self.recorder is not None:
             response = self.fetch(h, scheme, netloc, target, body, document)
             if response is None:
@@ -1165,17 +1232,21 @@ class SiteProxy:
         headers = served_headers(response["headers"])
         body = response["body"]
         status = response["status"]
+        # Only a top-level document with status 200 is given the script: a
+        # challenge page (202) or a redirect is served as recorded.
         if (document and status == 200
                 and (header(headers, "content-type") or "").lower().startswith("text/html")):
-            body, ok = inject_site_script(body, header(headers, "content-encoding"),
-                                          site_script(session["token"], session["settle"], session["play"]))
+            body, why = inject_site_script(body, header(headers, "content-encoding"),
+                                           site_script(session["token"], session["settle"]))
             with self.lock:
-                if ok:
+                if why is None:
                     session["injected"] += 1
                     if session["document"] is None:
                         session["document"] = time.perf_counter()
                 elif len(session["not_injected"]) < 5:
-                    session["not_injected"].append(header(headers, "content-encoding"))
+                    session["not_injected"].append(why)
+            if why is None:
+                headers = [(k, v) for k, v in headers if k.lower() != CSP_HEADER]
         if document:
             with self.lock:
                 if session["document_status"] is None:
@@ -1194,16 +1265,14 @@ class SiteProxy:
             session["bytes"] += len(body)
 
     def beacon(self, h, token, body):
-        """A site page's report (POST) or its question for the go (GET)."""
-        if h.command == "POST":
-            try:
-                report = json.loads(body.decode("utf-8") or "{}")
-            except ValueError:
-                report = {"error": "unreadable report"}
-            self.results.add(token, report)
-            return self.reply(h, 204)
-        if self.results.signalled(token):
-            return self.reply(h, 200, b"go")
+        """A site page's report (POST)."""
+        if h.command != "POST":
+            return self.reply(h, 405, b"POST only")
+        try:
+            report = json.loads(body.decode("utf-8") or "{}")
+        except ValueError:
+            report = {"error": "unreadable report"}
+        self.results.add(token, report)
         return self.reply(h, 204)
 
     @staticmethod
@@ -1428,24 +1497,19 @@ def sites_table(summary, names, detail):
     if not any(r in summary for r in SITE_ROWS):
         return []
     med = lambda row, n: summary.get(row, {}).get(n, {}).get("median")
-    plays = any(s.play for s in SITES)
     out = ["### Real sites", "",
            "Medians over the rounds, each page served from the recording (docs/BENCHMARKS.md, Real sites). "
            "DOMContentLoaded and load: the page's navigation timing, from the start of the navigation. "
            "LCP: its largest contentful paint. Memory: the tree's private working set after the settle "
            "seconds. Requests: what the proxy served it by then; uBlock Origin's blocking shows here.", "",
-           "| Site | Browser | DOMContentLoaded (ms) | Load (ms) | LCP (ms) | Memory (MB) | Requests |"
-           + (" Playback CPU (ms) |" if plays else ""),
-           "|---|---|---:|---:|---:|---:|---:|" + ("---:|" if plays else "")]
+           "| Site | Browser | DOMContentLoaded (ms) | Load (ms) | LCP (ms) | Memory (MB) | Requests |",
+           "|---|---|---:|---:|---:|---:|---:|"]
     for site in SITES:
-        rows = [f"site-{site.id}-{k}" for k in ("dcl", "load", "lcp", "memory", "requests")] + (
-            [f"site-{site.id}-cpu"] if plays else [])
+        rows = [f"site-{site.id}-{k}" for k in ("dcl", "load", "lcp", "memory", "requests")]
         if not any(r in summary for r in rows):
             continue
         for n in names:
             cells = [fmt(med(r, n), ROWS[r][1]) if r in ROWS else "" for r in rows]
-            if plays and not site.play:
-                cells[-1] = ""
             out.append(f"| {site.label} | {n} | " + " | ".join(cells) + " |")
     out.append("")
     totals = {}
@@ -2308,59 +2372,24 @@ class OnDemand:
                 meter.close()
             self.finish(proc, profile, since)
 
-    def take_soft(self):
-        """Problems noted since the last call that do not fail a run by
-        themselves, such as a video that did not play: run() lists them with
-        the errors, and missing_results decides about the rows they leave
-        empty."""
-        out, self.soft = self.soft, []
-        return out
-
     def _site_start(self, name, site):
         token = f"site-{self.count}-{os.urandom(4).hex()}"
-        self.sites.begin(token, site.id, browser_kind(self.browsers[name]), name, site.play, self.settle)
+        self.sites.begin(token, site.id, browser_kind(self.browsers[name]), name, self.settle)
         proc, profile, _, since, report = self.launch(name, "site.html", SITE_TIMEOUT, token=token, wait="-load",
                                                       proxy=True, u=site.url)
         return token, proc, profile, since, report
 
-    def _playback(self, token, proc, since, seconds):
-        """Once the page reports its video playing: the tree's CPU time while
-        the page counts SECONDS of playback (Activity, as for video). Returns
-        (Activity result, the page's report) or raises RuntimeError."""
-        alive = self._alive(proc, since)
-        got = self.results.wait(token + "-playing", PLAYING_TIMEOUT, alive)
-        if got is None:
-            raise RuntimeError(f"the video did not start within {PLAYING_TIMEOUT} s")
-        if got[1].get("error") or got[1].get("paused"):
-            raise RuntimeError(f"the video did not play: {got[1].get('error') or got[1]}")
-        meter = Activity(self.win, proc.pid, since)
-        try:
-            meter.sample()
-            self.results.signal(token + "-go")
-            meter.watch(seconds)
-            end = self.results.wait(token + "-played", 30, alive)
-            r = meter.result()
-        finally:
-            meter.close()
-        if end is None:
-            raise RuntimeError("no playback report within 30 s of the end")
-        q = end[1]
-        if q.get("paused") or not isinstance(q.get("advanced"), (int, float)) or q["advanced"] < seconds / 2:
-            raise RuntimeError(f"the video stopped: {q}")
-        return r, q
-
     def site(self, name, sid):
         """A real site from the recording: the navigation timing and largest
         contentful paint its page reports, the tree's memory after the
-        settle seconds, the requests served and, for a site that plays, the
-        CPU time of PLAYBACK_SECONDS of playback. {row: value}."""
+        settle seconds and the requests served. {row: value}."""
         site = SITE_BY_ID[sid]
         token, proc, profile, since, report = self._site_start(name, site)
         rows, detail = {}, {"browser": name, "kind": "site", "site": sid}
         try:
             if report is None:
-                raise RuntimeError(f"{sid}: no load event within {SITE_TIMEOUT} s (exit code {proc.poll()}); "
-                                   f"{self.sites.progress()}")
+                raise RuntimeError(f"{sid}: no load event within {SITE_TIMEOUT} s (exit code {proc.poll()}): "
+                                   f"{self.sites.launch_problem()}; {self.sites.progress()}")
             arrived, load = report
             nav = load.get("nav") or {}
             if not all(isinstance(nav.get(k), (int, float)) and nav[k] > 0 for k in ("dcl", "load")):
@@ -2390,15 +2419,6 @@ class OnDemand:
                 detail["tcp"] = probe.result()["tcp"]
             finally:
                 probe.close()
-            if site.play:
-                try:
-                    r, q = self._playback(token, proc, since, PLAYBACK_SECONDS)
-                    rows[f"site-{sid}-cpu"] = r["cpu_ms"]
-                    detail["playback"] = {**q, "cpu_ms_by_exe": r["by_exe"]}
-                    detail["tcp"] = max(detail["tcp"], r["tcp"])
-                except RuntimeError as e:
-                    self.soft.append(f"{sid}: playback: {e}")
-                    detail["playback"] = {"error": str(e)}
             return rows
         finally:
             self.finish(proc, profile, since)
@@ -2409,26 +2429,20 @@ class OnDemand:
 
     def record_site(self, name, sid):
         """Loads a real site through the recording proxy as site() would,
-        playback included and longer, then waits RECORD_LINGER seconds for
-        late requests. Returns what happened, for the recording's report."""
+        then waits RECORD_LINGER seconds for late requests. Returns what
+        happened, for the recording's report."""
         site = SITE_BY_ID[sid]
         token, proc, profile, since, report = self._site_start(name, site)
         info = {"site": sid, "browser": name}
         try:
             if report is None:
-                info["error"] = f"no load event within {SITE_TIMEOUT} s; {self.sites.progress()}"
+                info["error"] = (f"no load event within {SITE_TIMEOUT} s: {self.sites.launch_problem()}; "
+                                 f"{self.sites.progress()}")
                 return info
             load = report[1]
             info.update(title=load.get("title"), url=load.get("url"), nav=load.get("nav"))
             settled = self.results.wait(token + "-settled", self.settle + 60, self._alive(proc, since))
             info["settled"] = settled is not None
-            if site.play:
-                try:
-                    _, q = self._playback(token, proc, since, PLAYBACK_SECONDS)
-                    info["playback"] = q
-                    time.sleep(RECORD_PLAYBACK_EXTRA)
-                except RuntimeError as e:
-                    info["playback"] = {"error": str(e)}
             time.sleep(RECORD_LINGER)
             return info
         finally:
@@ -2659,13 +2673,13 @@ MAY_FAIL = {("speedometer", "LibreWolf"): (
     "play() refused: NotAllowedError", "LibreWolf's own defaults block every page-started playback "
     "(media.autoplay.default 5); the matched copy allows it (docs/BENCHMARKS.md, Video)")}
 # The same for one row of a site (SITE_ROWS): every problem noted for that
-# site and browser must contain the text. A site's page that loaded may have
-# no largest-contentful-paint entry (LCP_REASON): that row alone may be empty.
-ESPN_CHROME = ("no load event within", "espn.com answers Chrome from a GitHub runner with CloudFront's "
-               "202 bot challenge and then 403, so the recording has no ESPN page for Chrome and its replay "
-               "never fires a load event (docs/BENCHMARKS.md, Real sites)")
+# site and browser must contain the text, which names the cause (the launch
+# got the 202 challenge page and no page), not only the symptom.
+ESPN_CHROME = ("the first document had status 202 and none got the script",
+               "espn.com answers every browser from a GitHub runner with CloudFront's 202 bot challenge, "
+               "which the Firefox-family browsers pass and Chrome does not (403), so Chrome's ESPN page never "
+               "comes and gives no load event (docs/BENCHMARKS.md, Real sites)")
 SITE_MAY_FAIL = {(f"site-espn-{k}", "Chrome"): ESPN_CHROME for k in ("dcl", "load", "lcp", "memory", "requests")}
-LCP_REASON = "the page loaded but reported no largest-contentful-paint entry"
 
 
 def sample_rows(metrics, names):
@@ -2698,9 +2712,6 @@ def missing_results(samples, errors, specs):
                 sid = m.split("-")[1]
                 rule = SITE_MAY_FAIL.get((m, base))
                 own = [e for e in errors if e.startswith(f"{group} {n}: {sid}: ")]
-                if m.endswith("-lcp") and samples.get(f"site-{sid}-load", {}).get(n):
-                    allowed.append(f"{m} {n}: {LCP_REASON}")
-                    continue
             else:
                 rule = MAY_FAIL.get((group, base))
                 own = [e for e in errors if e.startswith(f"{group} {n}: ")]
@@ -2898,7 +2909,6 @@ class Bench(OnDemand):
         self.win = Win32()
         self.count = 0
         self.sites = None  # SiteProxy, for the real sites
-        self.soft = []  # problems that do not fail a run (take_soft)
         self.observed = {}  # name: last report with window sizes
         self.details = []  # one per memory sample: its processes
 
@@ -3177,21 +3187,23 @@ def run(args):
     bench.idle_seconds = data["settings"]["idle (s)"] = args.idle
     names = list(browsers)
     untrust = None
-    if archive:
-        # The proxy's certificates are made before the first launch, so no
-        # page load waits for one.
-        ca = CertAuthority(work / "ca")
-        for netloc in sorted(archive.hosts):
-            ca.context(netloc.partition(":")[0])
-        untrust = trust_ca(ca.pem, ca.serial)
-        bench.sites = SiteProxy(bench.results, ca, archive=archive)
     try:
+        if archive:
+            # The proxy's certificates are made before the first launch, so no
+            # page load waits for one.
+            ca = CertAuthority(work / "ca")
+            for netloc in sorted(archive.hosts):
+                if not is_service_host(netloc):
+                    ca.context(netloc.partition(":")[0])
+            untrust = trust_ca(ca.pem, ca.serial)
+            bench.sites = SiteProxy(bench.results, ca, archive=archive)
         return measure_rounds(args, data, bench, names, metrics, sites, specs, work)
     finally:
         if bench.sites:
             bench.sites.shutdown()
         if untrust:
             untrust()
+        shutil.rmtree(work / "ca", ignore_errors=True)
 
 
 def measure_rounds(args, data, bench, names, metrics, sites, specs, work):
@@ -3206,9 +3218,6 @@ def measure_rounds(args, data, bench, names, metrics, sites, specs, work):
             print(f"  {label}: FAILED {e}", flush=True)
             return
         finally:
-            for soft in bench.take_soft():
-                data["errors"].append(f"{label}: {soft}")
-                print(f"  {label}: {soft}", flush=True)
             if keep:
                 data["durations"].setdefault(duration or metric, {}).setdefault(name, []).append(
                     time.monotonic() - began)
@@ -3290,7 +3299,7 @@ def record_summary(report, sha, sites):
     for info in report:
         title = (info.get("title") or "").replace("|", "/")[:60]
         mb = (info.get("bytes") or 0) / 2**20
-        problem = looks_blocked(info) or (info.get("playback") or {}).get("error") or ""
+        problem = looks_blocked(info) or ""
         out.append(f"| {SITE_BY_ID[info['site']].label} | {info['browser']} | {info.get('document_status')} "
                    f"| {title} | {info.get('requests')} | {mb:.1f} | {problem} |")
     unloaded = [s.id for s in sites if not any(i["site"] == s.id and not i.get("error") for i in report)]
@@ -3316,10 +3325,11 @@ def record_sites(args):
     (work / "empty").mkdir()
     recorder = Recorder(out)
     bench = Bench(bases, work / "empty", work, 1, settle=args.settle)
-    ca = CertAuthority(work / "ca")
-    untrust = trust_ca(ca.pem, ca.serial)
+    untrust = None
     report = []
     try:
+        ca = CertAuthority(work / "ca")
+        untrust = trust_ca(ca.pem, ca.serial)
         bench.sites = SiteProxy(bench.results, ca, recorder=recorder)
         for site in sites:
             for name in record_order(list(bases)):
@@ -3334,7 +3344,9 @@ def record_sites(args):
         if bench.sites:
             bench.sites.shutdown()
         bench.server.shutdown()
-        untrust()
+        if untrust:
+            untrust()
+        shutil.rmtree(work / "ca", ignore_errors=True)
     versions = {n: (chrome_version(e) if browser_kind(e) == "chromium" else ini_version(e)) for n, e in bases.items()}
     sha = recorder.save({"sites": [s._asdict() for s in sites], "browsers": versions, "report": report,
                          "recorded": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
@@ -3862,39 +3874,57 @@ def selftest():
     # ------------------------------------------------ real sites
     expect("sites" in SELECTABLE and GROUPS["sites"] == list(SITE_ROWS) and "sites" not in METRICS,
            "sites is on demand only")
-    expect(len(SITES) == 10 and "youtube" in SITE_BY_ID and not any(s.play for s in SITES),
-           "ten sites, YouTube among them; none plays (YouTube refuses a runner's playback)")
+    expect(len(SITES) == 10 and "youtube" in SITE_BY_ID, "ten sites, YouTube among them")
     expect(all(re.fullmatch(r"[a-z]+", s.id) and s.url.startswith("https://") for s in SITES), "site ids and URLs")
     expect(not any(r.endswith("-cpu") for r in SITE_ROWS)
            and all(f"site-{s.id}-{k}" in SITE_ROWS for s in SITES for k in ("dcl", "load", "lcp", "memory", "requests")),
            "site rows")
-    script = site_script("tok-1", 15, True)
-    expect(f'"{BEACON_PATH}tok-1"' in script and "%" not in script and "*1000)}})();" in script
-           and "if(1)play()" in script and "if(0)play()" in site_script("t", 15, False),
-           "the site script's placeholders")
+    script = site_script("tok-1", 15)
+    expect(f'"{BEACON_PATH}tok-1"' in script and "%" not in script and "15*1000)},0))})();" in script
+           and "play" not in script, "the site script's placeholders")
     expect("location.replace(u)" in pages["site.html"] and "%" not in pages["site.html"], "site start page")
 
     html = b'<!DOCTYPE html><html lang="en"><head><title>x</title></head><body>b</body></html>'
-    got, ok = inject_site_script(html, None, "S")
-    expect(ok and got == html.replace(b"<head>", b"<head><script>S</script>"), f"after <head>: {got}")
+    got, why = inject_site_script(html, None, "S")
+    expect(why is None and got == html.replace(b"<head>", b"<head><script>S</script>"), f"after <head>: {got}")
     meta = b'<html><head><title>t</title><meta charset="utf-8"><link></head></html>'
     got, _ = inject_site_script(meta, "identity", "S")
     expect(got == meta.replace(b'utf-8">', b'utf-8"><script>S</script>'), f"after <meta charset>: {got}")
     late = b"<html><head>" + b"x" * 3000 + b"<meta charset=utf-8></head>"
     got, _ = inject_site_script(late, "", "S")
     expect(got.startswith(b"<html><head><script>S</script>"), "a <meta charset> past 2048 bytes is not used")
-    got, ok = inject_site_script(gzip.compress(html), "gzip", "S")
-    expect(ok and gzip.decompress(got) == html.replace(b"<head>", b"<head><script>S</script>"), "gzip document")
-    expect(inject_site_script(b"<p>x", "br", "S") == (b"<p>x", False), "an encoding it cannot read is left alone")
+    got, why = inject_site_script(gzip.compress(html), "gzip", "S")
+    expect(why is None and gzip.decompress(got) == html.replace(b"<head>", b"<head><script>S</script>"),
+           "gzip document")
+    expect(inject_site_script(b"<p>x", "br", "S") == (b"<p>x", "content-encoding br"),
+           "an encoding it cannot read is left alone")
+    meta_csp = b'<html><head><meta http-equiv="Content-Security-Policy" content="script-src \'self\'"></head>'
+    expect(inject_site_script(meta_csp, None, "S") == (meta_csp, "a Content-Security-Policy <meta> element"),
+           "a document with a CSP <meta> element is left alone")
+    expect(inject_site_script(b"<!DOCTYPE html>\n<p>x", None, "S")[0] == b"<!DOCTYPE html><script>S</script>\n<p>x"
+           and inject_site_script(b"\xef\xbb\xbf<!doctype html><p>", None, "S")[0]
+           == b"\xef\xbb\xbf<!doctype html><script>S</script><p>", "after a leading doctype, never before it")
     expect(inject_site_script(b"<HTML class=a><p>", None, "S")[0] == b"<HTML class=a><script>S</script><p>",
            "after <html>")
     expect(inject_site_script(b"<p>x", None, "S")[0] == b"<script>S</script><p>x", "first, with neither")
     got = served_headers([("Content-Security-Policy", "script-src 'none'"), ("Content-Type", "text/html"),
                           ("Transfer-Encoding", "chunked"), ("content-length", "5"), ("Set-Cookie", "a=1"),
                           ("Alt-Svc", 'h3=":443"'), ("content-security-policy-report-only", "x")])
-    expect(got == [("Content-Type", "text/html"), ("Set-Cookie", "a=1")], f"served headers: {got}")
+    expect(got == [("Content-Security-Policy", "script-src 'none'"), ("Content-Type", "text/html"),
+                   ("Set-Cookie", "a=1")], f"served headers: {got}")
+    expect(all(is_service_host(h) for h in ("update.googleapis.com", "firefox.settings.services.mozilla.com",
+                                            "incoming.telemetry.mozilla.org", "rr1---sn-x.gvt1.com",
+                                            "dns.quad9.net", "detectportal.firefox.com:80"))
+           and not any(is_service_host(h) for h in ("developer.mozilla.org", "www.gstatic.com", "www.youtube.com",
+                                                    "github.com", "accounts.google.com", "cdn.jsdelivr.net",
+                                                    "evil.gvt1.com.example")),
+           "browser services and sites")
 
     blocked = {"site": "cnn", "browser": "Glyph", "document_status": 200, "title": "Just a moment..."}
+    expect("followed" in (looks_blocked({"document_status": 202, "title": "IMDb", "injected": 1}) or "")
+           and "no page followed" in (looks_blocked({"document_status": 202, "title": None, "injected": 0}) or "")
+           and looks_blocked({"document_status": 204, "title": "x", "injected": 1}),
+           "a first document with a 2xx status other than 200 is named")
     expect(looks_blocked(blocked) and looks_blocked({**blocked, "title": "CNN", "document_status": 403})
            and looks_blocked({"error": "boom"}) == "boom" and looks_blocked({"title": "x"})
            and looks_blocked({**blocked, "title": "Breaking News, Latest News and Videos | CNN"}) is None,
@@ -3954,7 +3984,8 @@ def selftest():
         tmp = Path(tmp)
         rec = Recorder(tmp / "rec")
         session = {"family": "gecko", "browser": "Firefox", "site": "cnn"}
-        rec.add(session, "GET", "https://a.test/", b"", {"status": 200, "reason": "OK", "headers": [("A", "1")],
+        rec.add(session, "GET", "https://a.test/", b"", {"status": 200, "reason": "OK",
+                                                       "headers": [("A", "1"), ("Set-Cookie", "sid=secret")],
                                                        "body": b"hello"})
         rec.add(session, "POST", "https://a.test/p", b"q=1", {"status": 204, "reason": "No Content", "headers": [],
                                                              "body": b""})
@@ -3963,6 +3994,8 @@ def selftest():
         expect(len(got.entries) == 2 and got.body(got.entries[0]) == b"hello"
                and got.entries[1]["request"] == sha256_hex(b"q=1") and got.entries[0]["request"] is None,
                f"a recording read back: {got.entries}")
+        expect(got.entries[0]["headers"] == [["A", "1"]] and got.data["version"] == ARCHIVE_VERSION,
+               f"a recording keeps no Set-Cookie: {got.entries[0]['headers']}")
         expect([s.id for s in got.missing_sites([SITE_BY_ID["cnn"], SITE_BY_ID["bbc"]])] == ["bbc"], "missing sites")
         moved = SITE_BY_ID["cnn"]._replace(url="https://edition.cnn.com/")
         expect(got.missing_sites([moved]) == [moved], "a site recorded at another URL is missing")
@@ -3975,6 +4008,25 @@ def selftest():
                 pass
             except Exception as e:  # noqa: BLE001 - any other error is a failure of the check
                 failures.append(f"Archive.load with {why}: {e!r}, not ValueError")
+        good = json.loads((tmp / "rec" / "archive.json").read_text(encoding="utf-8"))
+        for change, why in ((lambda d: d.update(version=1), "an earlier version"),
+                            (lambda d: d["entries"][0].update(body="../../x"), "a body that is not a SHA-256"),
+                            (lambda d: d["entries"][0].update(body=d["entries"][0]["body"].upper()), "an upper-case body"),
+                            (lambda d: d["entries"][0].update(extra=1), "an entry with another key"),
+                            (lambda d: d["entries"][0].pop("family"), "an entry without a key"),
+                            (lambda d: d["entries"][0].update(url="file:///etc"), "a URL that is not http(s)")):
+            d = json.loads(json.dumps(good))
+            change(d)
+            raw = json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            (tmp / "rec" / "archive.json").write_bytes(raw)
+            try:
+                Archive.load(tmp / "rec", sha256_hex(raw))
+                failures.append(f"Archive.load accepted {why}")
+            except ValueError:
+                pass
+            except Exception as e:  # noqa: BLE001 - any other error is a failure of the check
+                failures.append(f"Archive.load with {why}: {e!r}, not ValueError")
+        (tmp / "rec" / "archive.json").write_bytes(json.dumps(good, sort_keys=True, separators=(",", ":")).encode())
         (tmp / "rec" / "bodies" / sha256_hex(b"hello")).write_bytes(b"hellO")
         try:
             Archive.load(tmp / "rec", sha)
@@ -4019,11 +4071,17 @@ def selftest():
                 if self.path == "/":
                     body = b"<html><head><title>Site</title></head><body>hi</body></html>"
                     headers = [("Content-Type", "text/html; charset=utf-8"),
-                               ("Content-Security-Policy", "script-src 'self'")]
+                               ("Content-Security-Policy", "script-src 'self'"), ("Set-Cookie", "sid=secret")]
+                elif self.path == "/challenge":
+                    body = b"<html><head><title>Checking</title></head></html>"
+                    headers = [("Content-Type", "text/html")]
+                elif self.path == "/metacsp":
+                    body = b'<html><head><meta http-equiv="content-security-policy" content="x"></head></html>'
+                    headers = [("Content-Type", "text/html")]
                 else:
                     body, headers = gzip.compress(b"x = 1;"), [("Content-Type", "text/javascript"),
                                                                ("Content-Encoding", "gzip")]
-                self.send_response(200)
+                self.send_response(202 if self.path == "/challenge" else 200)
                 for k, v in headers:
                     self.send_header(k, v)
                 self.send_header("Content-Length", str(len(body)))
@@ -4057,34 +4115,46 @@ def selftest():
         rec = Recorder(tmp / "site-rec")
         proxy = SiteProxy(results, ca, recorder=rec, upstream=trust_upstream)
         try:
-            proxy.begin("tokR", "cnn", "gecko", "Firefox", False, 15)
+            proxy.begin("tokR", "cnn", "gecko", "Firefox", 15)
             status, h, body = via(proxy, "GET", netloc, "/", doc)
             expect(status == 200 and b'<head><script>(()=>{const B="/__glyph__/r/tokR"' in body
-                   and "Content-Security-Policy" not in h, f"record: the document, given the script: {status} {h}")
+                   and "Content-Security-Policy" not in h and h.get("Set-Cookie") == "sid=secret",
+                   f"record: the document, given the script, its cookie still set: {status} {h}")
+            status, _, _ = via(proxy, "GET", "update.googleapis.com", "/")
+            expect("403" in str(status), f"record: a browser service is refused: {status}")
             status, h, body = via(proxy, "GET", netloc, "/app.js", {"Accept-Encoding": "br"})
             expect(status == 200 and h.get("Content-Encoding") == "gzip" and gzip.decompress(body) == b"x = 1;",
                    f"record: a script as the site sent it: {status} {h}")
-            expect(seen == [("/", "identity"), ("/app.js", "gzip")], f"what the site was asked for: {seen}")
+            status, h, body = via(proxy, "GET", netloc, "/challenge", doc)
+            expect(status == 202 and b"<script>" not in body, f"record: a 202 document gets no script: {status}")
+            status, h, body = via(proxy, "GET", netloc, "/metacsp", doc)
+            expect(status == 200 and b"<script>" not in body, "record: a document with a CSP <meta> gets no script")
+            expect(seen == [("/", "identity"), ("/app.js", "gzip"), ("/challenge", "identity"), ("/metacsp", "identity")],
+                   f"what the site was asked for: {seen}")
             counts = proxy.end()
-            expect(counts["requests"] == 2 and counts["document_status"] == 200 and counts["injected"] == 1,
-                   f"record counts: {counts}")
+            expect(counts["requests"] == 4 and counts["document_status"] == 200 and counts["injected"] == 1
+                   and counts["not_injected"] == ["a Content-Security-Policy <meta> element"]
+                   and counts["refused"] == ["update.googleapis.com"], f"record counts: {counts}")
         finally:
             proxy.shutdown()
         sha = rec.save({"sites": [SITE_BY_ID["cnn"]._asdict()]})
         origin.shutdown()
         origin.server_close()
         arc = Archive.load(tmp / "site-rec", sha)
-        expect([e["url"] for e in arc.entries] == [f"https://{netloc}/", f"https://{netloc}/app.js"]
-               and ["Content-Security-Policy", "script-src 'self'"] in arc.entries[0]["headers"],
-               f"the recording keeps what the site sent: {arc.entries}")
+        expect([e["url"] for e in arc.entries][:2] == [f"https://{netloc}/", f"https://{netloc}/app.js"]
+               and ["Content-Security-Policy", "script-src 'self'"] in arc.entries[0]["headers"]
+               and not any(k.lower() == "set-cookie" for k, _ in arc.entries[0]["headers"]),
+               f"the recording keeps what the site sent, but no cookie: {arc.entries}")
         proxy = SiteProxy(results, ca, archive=arc)
         try:
-            proxy.begin("tokP", "cnn", "chromium", "Chrome", True, 15)
+            proxy.begin("tokP", "cnn", "chromium", "Chrome", 15)
             status, h, body = via(proxy, "GET", netloc, "/", doc)
-            expect(status == 200 and b'const B="/__glyph__/r/tokP"' in body and b"if(1)play()" in body
-                   and "Content-Security-Policy" not in h, f"replay: the document: {status} {h} {body[:80]}")
+            expect(status == 200 and b'const B="/__glyph__/r/tokP"' in body
+                   and "Content-Security-Policy" not in h and "Set-Cookie" not in h,
+                   f"replay: the document: {status} {h} {body[:80]}")
             status, h, body = via(proxy, "GET", netloc, "/", {"Sec-Fetch-Dest": "iframe"})
-            expect(status == 200 and b"<script>" not in body, "replay: a frame's document is left alone")
+            expect(status == 200 and b"<script>" not in body and h.get("Content-Security-Policy") == "script-src 'self'",
+                   f"replay: a frame's document is left alone, its CSP kept: {h}")
             status, h, body = via(proxy, "GET", netloc, "/app.js")
             expect(status == 200 and gzip.decompress(body) == b"x = 1;", f"replay: the script: {status}")
             status, _, _ = via(proxy, "GET", netloc, "/new.js")
@@ -4094,9 +4164,6 @@ def selftest():
             status, _, _ = via(proxy, "POST", netloc, BEACON_PATH + "tokP-load", body=b'{"nav": {"load": 5}}')
             got = results.wait("tokP-load", 5)
             expect(status == 204 and got and got[1] == {"nav": {"load": 5}}, f"beacon report: {status} {got}")
-            expect(via(proxy, "GET", netloc, BEACON_PATH + "tokP-go")[0] == 204, "no go before the signal")
-            results.signal("tokP-go")
-            expect(via(proxy, "GET", netloc, BEACON_PATH + "tokP-go")[0] == 200, "go after the signal")
             snap = proxy.snapshot()
             counts = proxy.end()
             expect(counts["requests"] == 3 and counts["misses"] == 1 and counts["missed"] == [f"GET https://{netloc}/new.js"]
@@ -4151,19 +4218,23 @@ def selftest():
     # Which empty site rows fail the job.
     specs_s = {"LibreWolf": ("LibreWolf", []), "LibreWolf matched": ("LibreWolf", ["matched"]), "Glyph": ("Glyph", [])}
     specs_s["Chrome"] = ("Chrome", [])
-    stall = "sites Chrome: espn: no load event within 120 s (exit code None); proxy: 31 requests served"
+    stall = ("sites Chrome: espn: no load event within 120 s (exit code None): the first document had status 202 "
+             "and none got the script (a challenge page, or not HTML: []); proxy: 31 requests served")
+    other = "sites Chrome: espn: no load event within 120 s (exit code None): a document got the script, but its load"
     samples = {"site-espn-load": {"Chrome": [], "Glyph": [1.0], "LibreWolf": []},
                "site-espn-lcp": {"Chrome": [], "Glyph": [], "LibreWolf": []},
                "site-cnn-load": {"Chrome": [], "Glyph": [800.0], "LibreWolf": [1.0]},
-               "site-cnn-lcp": {"Chrome": [], "Glyph": [], "LibreWolf": [1.0]}}
-    got = missing_results(samples, [stall, stall, "sites LibreWolf: espn: no load event within 120 s",
-                                    "sites Chrome: cnn: no load event within 120 s"], specs_s)
-    expect(got == (["site-espn-load LibreWolf", "site-espn-lcp LibreWolf", "site-cnn-load Chrome", "site-cnn-lcp Chrome"],
-                   [f"site-espn-load Chrome: {ESPN_CHROME[1]}", f"site-espn-lcp Chrome: {ESPN_CHROME[1]}",
-                    f"site-espn-lcp Glyph: {LCP_REASON}", f"site-cnn-lcp Glyph: {LCP_REASON}"]),
-           f"site rows: ESPN's stall for Chrome alone, LCP for a page that loaded: {got}")
-    got = missing_results({"site-espn-load": {"Chrome": []}}, [stall, "sites Chrome: espn: something else"], specs_s)
+               "site-cnn-lcp": {"Chrome": [], "Glyph": [5.0], "LibreWolf": [1.0]}}
+    got = missing_results(samples, [stall, stall, stall.replace("Chrome:", "LibreWolf:"),
+                                    stall.replace("espn", "cnn")], specs_s)
+    expect(got == (["site-espn-load LibreWolf", "site-espn-lcp Glyph", "site-espn-lcp LibreWolf",
+                    "site-cnn-load Chrome", "site-cnn-lcp Chrome"],
+                   [f"site-espn-load Chrome: {ESPN_CHROME[1]}", f"site-espn-lcp Chrome: {ESPN_CHROME[1]}"]),
+           f"site rows: ESPN's challenge for Chrome alone; a page with no LCP fails: {got}")
+    got = missing_results({"site-espn-load": {"Chrome": []}}, [stall, other], specs_s)
     expect(got == (["site-espn-load Chrome"], []), f"another ESPN problem in Chrome still fails: {got}")
+    got = missing_results({"site-espn-load": {"Chrome": []}}, [other], specs_s)
+    expect(got == (["site-espn-load Chrome"], []), f"ESPN in Chrome without the challenge page fails: {got}")
     got = missing_results({"site-espn-load": {"Chrome uBO": []}}, [stall.replace("Chrome:", "Chrome uBO:")],
                           {"Chrome uBO": ("Chrome", ["ubo"])})
     expect(got == (["site-espn-load Chrome uBO"], []), f"only Chrome's own pass may miss ESPN: {got}")
