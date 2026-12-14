@@ -474,7 +474,7 @@ recording, and no measured load reaches the internet.
 
 | Id | Page | URL |
 |---|---|---|
-| `youtube` | youtube.com watch page (plays its video) | https://www.youtube.com/watch?v=aqz-KE-bpKQ |
+| `youtube` | youtube.com watch page | https://www.youtube.com/watch?v=aqz-KE-bpKQ |
 | `wikipedia` | en.wikipedia.org article | https://en.wikipedia.org/wiki/Web_browser |
 | `espn` | espn.com front page | https://www.espn.com/ |
 | `amazon` | amazon.com product page | https://www.amazon.com/dp/0131103628 |
@@ -497,6 +497,28 @@ site that starts refusing later shows up in the recording's table (an error
 status, no load event, a title such as "Just a moment...") and fails the
 recording step.
 
+Two refusals remain, measured as they are rather than worked around:
+
+- **YouTube does not play its video to a runner.** The watch page loads in
+  every browser, but its player response (in the page, `playabilityStatus`)
+  is `LOGIN_REQUIRED`, "Sign in to confirm you're not a bot", in all four
+  browsers' recordings (run 49276587622): the player shows that message
+  instead of the video and never requests any media, so there is nothing to
+  record or replay, and a live load would get the same answer. The YouTube
+  rows are therefore the watch page's load, with that message where the
+  player would be, and there is no YouTube playback row. Playback CPU is
+  measured by `video` (above), on a local file. `bench.py` keeps the means
+  to play a site's video (`Site.play`) for a site that plays to a runner;
+  no site in the list does.
+- **espn.com refuses Chrome.** It answers Chrome's load from a runner with
+  CloudFront's bot challenge (status 202, then 403), while the three
+  Firefox-family browsers get the page. Chrome's recording therefore has no
+  ESPN page, and its replay never fires a load event. ESPN's rows for
+  Chrome's own pass may stay empty without failing the job, and only when
+  every problem noted for that pair is "no load event within"
+  (`SITE_MAY_FAIL`); Glyph, Firefox and LibreWolf are measured on ESPN as
+  on every other site.
+
 ### Recording
 
 A manual run whose metrics name `sites` and whose **sites-recording** input
@@ -507,9 +529,7 @@ run (Firefox and Chrome first, then Glyph, then LibreWolf if it is
 measured), each on a new profile, through the benchmark's proxy in
 recording mode. The proxy fetches every request from the site and keeps the
 response. Each load waits for the page's load event, then the **settle**
-seconds, then 10 more for late requests; on YouTube it also plays the video
-for the 10 seconds a measurement plays it and 20 more, so a replay does not
-run out of video. The recording is a folder: each response body once, named
+seconds, then 10 more for late requests. The recording is a folder: each response body once, named
 by its SHA-256, under `bodies/`, and `archive.json`, which lists every
 request with its response's status, headers and body hash, and which browser
 and site it came from. The SHA-256 of `archive.json` therefore pins the
@@ -519,8 +539,8 @@ bytes, and anything that looks like a block rather than the site (an error
 status, a title such as "Just a moment..."). The folder is uploaded as the
 run's `sites-recording` artifact, kept 7 days. The recordings are copies
 of third-party pages (their text, images and scripts), kept as GitHub
-Actions artifacts of this public repository, so their retention is short;
-how long to keep them, if at all, is the owner's to decide.
+Actions artifacts of this public repository; keeping them 7 days was the
+owner's choice of 2026-12-14.
 
 A later manual run replays that recording with **sites-recording** set to
 `RUNID:SHA256`: the workflow downloads the artifact, and `bench.py` refuses
@@ -626,8 +646,7 @@ clock (an ad rotation, an experiment) can differ between launches, and a
 request for something the recording does not have gets 404. The summary
 counts, per browser, the requests not in the recording, the hosts refused
 and the outbound connections of the browser's processes to other machines
-(read from Windows' TCP table, as for `idle`, when the memory is read and
-during playback): a replay has none.
+(read from Windows' TCP table, as for `idle`, when the memory is read): a replay has none.
 
 ### Readings
 
@@ -653,25 +672,12 @@ Per site and browser, one sample per round:
   readings two seconds apart);
 - **requests**: the requests the proxy served the browser by then, its
   reports not counted. This is where uBlock Origin shows (below);
-- **YouTube playback CPU**: the script plays the watch page's video, muted
-  (no browser plays sound without a user's gesture) and calls `play()` as
-  soon as the page has loaded, so every browser plays it from the same
-  moment; while the video stays paused it calls `play()` again every half
-  second for up to 40 seconds, because YouTube's player sets the video's
-  source after the load event, which aborts a `play()` made before it. After the memory readings, the CPU time of the browser's process
-  tree over 10 seconds of playback, measured as for `video`; the page
-  reports how far the video moved in that time and its frame counts
-  (`results.json`, `on_demand_detail`). The row is empty, and the run
-  fails, if the video does not move by at least 5 seconds, with one
-  exception: LibreWolf's own defaults refuse every page-started playback
-  (`media.autoplay.default` 5, above), so a refused `play()` there leaves
-  the row empty without failing the job (`SITE_MAY_FAIL`). "LibreWolf
-  matched" plays it.
+- no playback row: YouTube does not play to a runner (above).
 
 `results.json` (`on_demand_detail`, kind `site`) has, per launch, the
 navigation timing, the page's title and address, the requests and bytes
-served, the first requests not in the recording, the hosts refused, the
-outbound connections and the playback report. The summary's "Real sites"
+served, the first requests not in the recording, the hosts refused and the
+outbound connections. The summary's "Real sites"
 table has the medians.
 
 ### uBlock Origin changes what is loaded
@@ -687,6 +693,16 @@ Firefox. The requests column shows the blocking; the other columns its
 effect. The proof run below measured Glyph and `Glyph no-ubo` side by side.
 A recording is made by browsers with and without uBlock Origin, so it has
 the requests either kind makes.
+
+Observation, without a claim of its cause: in the proof runs Glyph with
+uBlock Origin was far slower than `Glyph no-ubo` on every site, and used
+more memory. On the Wikipedia article its DOMContentLoaded median was
+1960 ms against 250 ms, and its memory was about 300 to 600 MB higher
+across the sites (run 49276587622). LibreWolf, which also ships uBlock
+Origin, did not show the gap. Each launch is a new profile, so this
+includes uBlock Origin's first start on that profile; it matches the
+earlier finding (#109) that uBlock Origin's first filter-list load costs
+startup time.
 
 %PROOF%
 

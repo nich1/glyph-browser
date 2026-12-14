@@ -80,9 +80,14 @@ VIDEO_SECONDS = 60
 Site = collections.namedtuple("Site", "id label url play")
 # reddit.com, nytimes.com and stackoverflow.com, first chosen, answered the
 # recording from a GitHub runner with 403 for every browser (run 49267809122):
-# espn, guardian and mdn stand in (docs/BENCHMARKS.md, Real sites).
+# espn, guardian and mdn stand in (docs/BENCHMARKS.md, Real sites). YouTube's
+# video does not play from a runner: the watch page's player response says
+# LOGIN_REQUIRED, "Sign in to confirm you're not a bot", in every browser
+# (run 49276587622), so no media is ever requested and none can be replayed.
+# The watch page's load is measured; no site plays (PLAY), so there is no
+# playback row. The video metric (video.html, local) measures playback CPU.
 SITES = [
-    Site("youtube", "youtube.com watch page", "https://www.youtube.com/watch?v=aqz-KE-bpKQ", True),
+    Site("youtube", "youtube.com watch page", "https://www.youtube.com/watch?v=aqz-KE-bpKQ", False),
     Site("wikipedia", "en.wikipedia.org article", "https://en.wikipedia.org/wiki/Web_browser", False),
     Site("espn", "espn.com front page", "https://www.espn.com/", False),
     Site("amazon", "amazon.com product page", "https://www.amazon.com/dp/0131103628", False),
@@ -1423,20 +1428,23 @@ def sites_table(summary, names, detail):
     if not any(r in summary for r in SITE_ROWS):
         return []
     med = lambda row, n: summary.get(row, {}).get(n, {}).get("median")
+    plays = any(s.play for s in SITES)
     out = ["### Real sites", "",
            "Medians over the rounds, each page served from the recording (docs/BENCHMARKS.md, Real sites). "
            "DOMContentLoaded and load: the page's navigation timing, from the start of the navigation. "
            "LCP: its largest contentful paint. Memory: the tree's private working set after the settle "
            "seconds. Requests: what the proxy served it by then; uBlock Origin's blocking shows here.", "",
-           "| Site | Browser | DOMContentLoaded (ms) | Load (ms) | LCP (ms) | Memory (MB) | Requests | Playback CPU (ms) |",
-           "|---|---|---:|---:|---:|---:|---:|---:|"]
+           "| Site | Browser | DOMContentLoaded (ms) | Load (ms) | LCP (ms) | Memory (MB) | Requests |"
+           + (" Playback CPU (ms) |" if plays else ""),
+           "|---|---|---:|---:|---:|---:|---:|" + ("---:|" if plays else "")]
     for site in SITES:
-        rows = [f"site-{site.id}-{k}" for k in ("dcl", "load", "lcp", "memory", "requests", "cpu")]
+        rows = [f"site-{site.id}-{k}" for k in ("dcl", "load", "lcp", "memory", "requests")] + (
+            [f"site-{site.id}-cpu"] if plays else [])
         if not any(r in summary for r in rows):
             continue
         for n in names:
             cells = [fmt(med(r, n), ROWS[r][1]) if r in ROWS else "" for r in rows]
-            if not site.play:
+            if plays and not site.play:
                 cells[-1] = ""
             out.append(f"| {site.label} | {n} | " + " | ".join(cells) + " |")
     out.append("")
@@ -2653,9 +2661,10 @@ MAY_FAIL = {("speedometer", "LibreWolf"): (
 # The same for one row of a site (SITE_ROWS): every problem noted for that
 # site and browser must contain the text. A site's page that loaded may have
 # no largest-contentful-paint entry (LCP_REASON): that row alone may be empty.
-SITE_MAY_FAIL = {("site-youtube-cpu", "LibreWolf"): (
-    "play() refused: NotAllowedError", "LibreWolf's own defaults block every page-started playback "
-    "(media.autoplay.default 5), so YouTube's video does not play (docs/BENCHMARKS.md, Real sites)")}
+ESPN_CHROME = ("no load event within", "espn.com answers Chrome from a GitHub runner with CloudFront's "
+               "202 bot challenge and then 403, so the recording has no ESPN page for Chrome and its replay "
+               "never fires a load event (docs/BENCHMARKS.md, Real sites)")
+SITE_MAY_FAIL = {(f"site-espn-{k}", "Chrome"): ESPN_CHROME for k in ("dcl", "load", "lcp", "memory", "requests")}
 LCP_REASON = "the page loaded but reported no largest-contentful-paint entry"
 
 
@@ -3853,10 +3862,10 @@ def selftest():
     # ------------------------------------------------ real sites
     expect("sites" in SELECTABLE and GROUPS["sites"] == list(SITE_ROWS) and "sites" not in METRICS,
            "sites is on demand only")
-    expect(len(SITES) == 10 and "youtube" in SITE_BY_ID and SITE_BY_ID["youtube"].play
-           and [s.id for s in SITES if s.play] == ["youtube"], "ten sites, YouTube the one that plays")
+    expect(len(SITES) == 10 and "youtube" in SITE_BY_ID and not any(s.play for s in SITES),
+           "ten sites, YouTube among them; none plays (YouTube refuses a runner's playback)")
     expect(all(re.fullmatch(r"[a-z]+", s.id) and s.url.startswith("https://") for s in SITES), "site ids and URLs")
-    expect("site-youtube-cpu" in SITE_ROWS and "site-cnn-cpu" not in SITE_ROWS
+    expect(not any(r.endswith("-cpu") for r in SITE_ROWS)
            and all(f"site-{s.id}-{k}" in SITE_ROWS for s in SITES for k in ("dcl", "load", "lcp", "memory", "requests")),
            "site rows")
     script = site_script("tok-1", 15, True)
@@ -4141,32 +4150,31 @@ def selftest():
 
     # Which empty site rows fail the job.
     specs_s = {"LibreWolf": ("LibreWolf", []), "LibreWolf matched": ("LibreWolf", ["matched"]), "Glyph": ("Glyph", [])}
-    refused = "sites LibreWolf: youtube: playback: the video did not play: play() refused: NotAllowedError: no"
-    samples = {"site-youtube-load": {"LibreWolf": [900.0], "Glyph": [800.0], "LibreWolf matched": [1.0]},
-               "site-youtube-cpu": {"LibreWolf": [], "Glyph": [], "LibreWolf matched": []},
-               "site-youtube-lcp": {"LibreWolf": [], "Glyph": [5.0], "LibreWolf matched": [1.0]},
-               "site-cnn-load": {"LibreWolf": [], "Glyph": [1.0], "LibreWolf matched": [1.0]},
-               "site-cnn-lcp": {"LibreWolf": [], "Glyph": [1.0], "LibreWolf matched": [1.0]}}
-    got = missing_results(samples, [refused, refused.replace("LibreWolf:", "LibreWolf matched:"),
-                                    "sites Glyph: youtube: playback: the video stopped: {}",
-                                    "sites LibreWolf: cnn: no load event"], specs_s)
-    expect(got == (["site-youtube-cpu Glyph", "site-youtube-cpu LibreWolf matched", "site-cnn-load LibreWolf",
-                    "site-cnn-lcp LibreWolf"],
-                   [f"site-youtube-cpu LibreWolf: {SITE_MAY_FAIL[('site-youtube-cpu', 'LibreWolf')][1]}",
-                    f"site-youtube-lcp LibreWolf: {LCP_REASON}"]),
-           f"site rows: a refused video for LibreWolf's own defaults, LCP for a page that loaded: {got}")
-    got = missing_results({"site-youtube-cpu": {"LibreWolf": []}},
-                          [refused, "sites LibreWolf: youtube: playback: the video stopped: {}"], specs_s)
-    expect(got == (["site-youtube-cpu LibreWolf"], []), f"another playback problem still fails: {got}")
+    specs_s["Chrome"] = ("Chrome", [])
+    stall = "sites Chrome: espn: no load event within 120 s (exit code None); proxy: 31 requests served"
+    samples = {"site-espn-load": {"Chrome": [], "Glyph": [1.0], "LibreWolf": []},
+               "site-espn-lcp": {"Chrome": [], "Glyph": [], "LibreWolf": []},
+               "site-cnn-load": {"Chrome": [], "Glyph": [800.0], "LibreWolf": [1.0]},
+               "site-cnn-lcp": {"Chrome": [], "Glyph": [], "LibreWolf": [1.0]}}
+    got = missing_results(samples, [stall, stall, "sites LibreWolf: espn: no load event within 120 s",
+                                    "sites Chrome: cnn: no load event within 120 s"], specs_s)
+    expect(got == (["site-espn-load LibreWolf", "site-espn-lcp LibreWolf", "site-cnn-load Chrome", "site-cnn-lcp Chrome"],
+                   [f"site-espn-load Chrome: {ESPN_CHROME[1]}", f"site-espn-lcp Chrome: {ESPN_CHROME[1]}",
+                    f"site-espn-lcp Glyph: {LCP_REASON}", f"site-cnn-lcp Glyph: {LCP_REASON}"]),
+           f"site rows: ESPN's stall for Chrome alone, LCP for a page that loaded: {got}")
+    got = missing_results({"site-espn-load": {"Chrome": []}}, [stall, "sites Chrome: espn: something else"], specs_s)
+    expect(got == (["site-espn-load Chrome"], []), f"another ESPN problem in Chrome still fails: {got}")
+    got = missing_results({"site-espn-load": {"Chrome uBO": []}}, [stall.replace("Chrome:", "Chrome uBO:")],
+                          {"Chrome uBO": ("Chrome", ["ubo"])})
+    expect(got == (["site-espn-load Chrome uBO"], []), f"only Chrome's own pass may miss ESPN: {got}")
     data = {"browsers": {"Glyph": {}, "Firefox": {}}, "runner": {}, "settings": {}, "errors": [],
             "summary": {"site-youtube-load": {"Glyph": summarize([1500.0]), "Firefox": summarize([1200.0])},
-                        "site-youtube-cpu": {"Glyph": summarize([4000.0])},
                         "site-cnn-memory": {"Glyph": summarize([700.0])}, "startup": {"Glyph": summarize([1.0])}},
             "on_demand_detail": [{"kind": "site", "browser": "Glyph", "misses": 2, "tcp": 0, "refused": ["x.test"]},
                                  {"kind": "site", "browser": "Glyph", "misses": 1, "tcp": 0, "refused": ["x.test"]}]}
     md = markdown_summary(data)
-    expect("| youtube.com watch page | Glyph | - | 1500 | - | - | - | 4000 |" in md
-           and "| cnn.com front page | Glyph | - | - | - | 700 | - |  |" in md
+    expect("| youtube.com watch page | Glyph | - | 1500 | - | - | - |" in md and "Playback CPU" not in md
+           and "| cnn.com front page | Glyph | - | - | - | 700 | - |" in md
            and "| Glyph | 2 | 3 | 1 | 0 |" in md, f"sites table: {md}")
     expect("youtube.com watch page: load event (ms) | Glyph" not in md and "load event: Glyph's median" not in md,
            "site rows stay out of the main table")
