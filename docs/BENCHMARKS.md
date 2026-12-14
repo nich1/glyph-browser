@@ -49,9 +49,13 @@ choose rounds and metrics that fit the job's `timeout-minutes` (330 for a
 manual run). All six took 13 to 17 minutes per browser and round on
 GitHub runners. A manual run measures seven browsers by default (Glyph,
 Firefox, LibreWolf and Chrome, then the first three again with matched
-settings), so one round of all six is about two hours: two rounds fit in
-330 minutes, three do not; with `settings` set to `own` (four browsers)
-three rounds fit. `results.json` is written after every round, marked
+settings), so one round of all six is about two hours and two rounds come
+close to 330 minutes (run 49180835439, seven browsers and two rounds, lost
+its runner after 264 minutes, cause unknown). With `settings` set to `own`
+(four browsers), two rounds took 3 hours 24 minutes in run 49210940178,
+80 minutes of it two runs that gave no score (see JetStream and
+MotionMark below); three rounds would be about 3.5 hours without such
+runs. `results.json` is written after every round, marked
 `"partial"`, so a run stopped by the limit keeps the rounds it finished in
 the `bench-results` artifact; its summary is not written.
 
@@ -95,7 +99,9 @@ Results are in the run's job summary and in its `bench-results` artifact
 errors, and the size report under `size`). Nothing fails on the numbers: the job fails only when a measurement
 produced no result at all for some browser. One exception, `MAY_FAIL` in
 `bench.py`: LibreWolf's own-defaults Speedometer may give no result when
-every error of it is Speedometer's "0-time total" (see Noise and limits). A
+every error of it is Speedometer's "0-time total" (see Noise and limits),
+and its own-defaults video when every error of it is a refused `play()`
+(see Video under "On demand"). A
 hang or any other error still fails the job, and the summary names the
 allowed one under "Allowed to give no result".
 
@@ -200,7 +206,10 @@ server the script runs on 127.0.0.1.
   and the stage size (`results.json`, `on_demand_detail`). In a 1024 by 768
   window MotionMark picks its 900 by 600 "medium" stage
   (`determineCanvasSize`). About five minutes per run: eight tests of 30
-  seconds each.
+  seconds each. JetStream and MotionMark fail after 15 minutes without a
+  score. In run 49210940178 one of two LibreWolf JetStream runs and one of
+  two Glyph MotionMark runs gave no score within the 40 minutes allowed
+  then; the cause was not found.
 - **Warm startup**: cold startup's measure on a profile that has run once:
   the browser starts on a new profile, idles 15 seconds (the **warm**
   switch's seconds when set), and is closed by its window's close button,
@@ -287,7 +296,10 @@ server the script runs on 127.0.0.1.
   `playing` (with the `autoplay` attribute instead, run 49165146702 once saw
   Firefox not report playback within 90 seconds; a refused `play()` is now
   reported with its reason, and a start that never comes with the page's
-  last visibility and media state). Once playback has started, the script
+  last visibility and media state. In run 49210940178 one Firefox video
+  run failed with no state at all: the page itself never ran in 90
+  seconds, as when a launch of any measurement ends in "no report within
+  90 s", which every Firefox-family browser does now and then). Once playback has started, the script
   begins the CPU window (the tree's CPU time, as for `idle`, over 60
   seconds, with the same split by kind of process in `results.json`) and
   then answers the page, which asks every 100 ms; the page takes its
@@ -305,8 +317,14 @@ server the script runs on 127.0.0.1.
   (`HTMLVideoElement.cpp:452-456`, `nsRFPService.cpp:963-990`): at 1080p it
   gives 0 dropped frames whatever happens
   (`privacy.resistFingerprinting.target_video_res`, 1080). LibreWolf's
-  dropped-frames row means nothing; its CPU row does, and "LibreWolf
-  matched", with Resist Fingerprinting off, has real counts. Glyph's
+  dropped-frames row would mean nothing. On its own defaults LibreWolf does
+  not play the video at all: its `media.autoplay.default` of 5
+  (`defaultPref` in `librewolf.cfg`, line 489 of the 161.0.1-1 build)
+  refuses the page's `play()` with `NotAllowedError`, so the job allows
+  that run to give no result (`MAY_FAIL`). The matched settings set the
+  preference to Firefox's default, 1, under which a muted video plays
+  (`StaticPrefList.yaml:12595-12600`), and turn Resist Fingerprinting off:
+  "LibreWolf matched" has real CPU time and frame counts. Glyph's
   Fingerprinting Protection does not change `getVideoPlaybackQuality`: its
   target, `VideoElementPlaybackQuality` (`RFPTargets.inc:56`), is in neither
   default target list (`RFPTargetsDefault.inc`,
@@ -392,6 +410,7 @@ The list was drawn from Glyph's `settings/glyph.cfg` and
 | Sponsored and recommended new-tab content | off (`FirefoxHome` policy) | on | off (`FirefoxHome` policy) | `FirefoxHome` with `SponsoredTopSites`, `SponsoredStories` and `Stories` false (`Policies.sys.mjs:2059-2099`), merged into each browser's own `FirefoxHome`; `browser.topsites.contile.enabled` false (`firefox.js:1983`) | policy, `user.js` | Firefox can preload a new tab page in the background (`browser.newtab.preload`, `NewTabPagePreloading.sys.mjs`), and these decide what it fetches and draws. The benchmark never opens a new tab itself |
 | Tracking protection level | standard | standard | strict (`pref("browser.contentblocking.category", "strict")`) | standard: `browser.contentblocking.category` set to `standard` and locked through the `Preferences` policy (`Policies.sys.mjs:2959-2964`, `:3021-3022`). LibreWolf's `.cfg` writes `strict` as a user value after `user.js` is read (`Preferences.cpp:5069`, `:5080`; `nsReadConfig.cpp:80-81`), so only a locked default wins: a locked preference reads its default (`Preferences.cpp:1291`) | policy | Strict blocks more trackers and partitions more; each check costs a little on every request |
 | Content blocker | uBlock Origin, bundled, Glyph's filter lists | none | uBlock Origin, installed from addons.mozilla.org on the first start of each profile, LibreWolf's lists | uBlock Origin in all three: Glyph's file, Glyph's policies for it and its filter lists (the `ubo` change) | `distribution/` | An extension and its filter lists cost startup and memory. For LibreWolf this also stops each new profile from downloading uBlock Origin during a measurement |
+| Page-started playback | muted allowed (Firefox's default) | muted allowed: `media.autoplay.default` 1 (`StaticPrefList.yaml:12595-12600`) | all blocked: `defaultPref("media.autoplay.default", 5)` | 1, Firefox's default (`user.js`) | `user.js` | LibreWolf refuses the video measurement's `play()` without it |
 | Resist Fingerprinting | off | off | on (`defaultPref`) | off: `privacy.resistFingerprinting` false (`StaticPrefList.yaml:18781`) | `user.js` | It coarsens the clock pages read to 16.667 ms (`nsRFPService.cpp:538`, `:553-561`; 1 ms otherwise, `StaticPrefList.yaml:18856-18858`), which Speedometer times itself with, and resizes new windows |
 | Fingerprinting Protection | on in all windows (`defaultPref`), with Glyph's canvas noise on every readback | private windows only | not set (Firefox's default) | off: `privacy.fingerprintingProtection` false (`StaticPrefList.yaml:18797`) and locked, through the `Preferences` policy | policy | Canvas readback noise and the other protections cost time on the pages that use them |
 

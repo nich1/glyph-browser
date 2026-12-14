@@ -59,7 +59,7 @@ MEMORY_TIMEOUT = 120
 MEMORY_SETTLE = 15
 SPEEDOMETER_SETTLE = 10
 SPEEDOMETER_TIMEOUT = 40 * 60
-SUITE_TIMEOUT = 40 * 60  # JetStream 2, MotionMark
+SUITE_TIMEOUT = 15 * 60  # JetStream 2, MotionMark: about 2.5 and 5.5 minutes on a runner
 WARM_STARTUP_IDLE = 15  # warm-startup's first launch, when --warm is 0
 IDLE_SECONDS = 300  # tabs: idle before the idle reading; idle: the window
 TAB_COUNTS = (1, 10, 30)
@@ -1680,18 +1680,26 @@ MATCHED_POLICIES = {
 # Not allowed in the Preferences policy (Policies.sys.mjs, Preferences,
 # allowedPrefixes), and set with defaultPref() or not at all by each browser,
 # so a user.js line decides them.
-MATCHED_PREFS = ("pref:privacy.resistFingerprinting=false", "pref:browser.topsites.contile.enabled=false")
+# media.autoplay.default: Firefox's default, 1, lets a muted video play
+# (StaticPrefList.yaml:12595-12600); LibreWolf's defaultPref sets 5, which
+# blocks every page-started playback (librewolf.cfg:489 in 161.0.1-1).
+MATCHED_PREFS = ("pref:privacy.resistFingerprinting=false", "pref:browser.topsites.contile.enabled=false",
+                 "pref:media.autoplay.default=1")
 SETTINGS = ("own", "matched", "both")
 # Runs that may give no result without failing the job: (metric, base
 # browser) -> (text every error of the run must contain, reason). Only a
 # browser measured as its base with no changes is covered. On its own
 # defaults LibreWolf has Resist Fingerprinting on, whose clock is 16.667 ms
 # (nsRFPService.cpp:538, :553-561): Speedometer can then measure a suite as
-# 0 ms and stop with "Got invalid 0-time total". A hang or any other error
-# still fails the job.
+# 0 ms and stop with "Got invalid 0-time total". Its media.autoplay.default
+# of 5 refuses the video page's play(). A hang or any other error still
+# fails the job. A group (GROUPS) is named by the metric, not its rows.
 MAY_FAIL = {("speedometer", "LibreWolf"): (
     "0-time total", "LibreWolf's own defaults turn on Resist Fingerprinting, whose 16.667 ms clock "
-    "makes Speedometer measure a suite as 0 ms and stop (docs/BENCHMARKS.md, Noise and limits)")}
+    "makes Speedometer measure a suite as 0 ms and stop (docs/BENCHMARKS.md, Noise and limits)"),
+    ("video", "LibreWolf"): (
+    "play() refused: NotAllowedError", "LibreWolf's own defaults block every page-started playback "
+    "(media.autoplay.default 5); the matched copy allows it (docs/BENCHMARKS.md, Video)")}
 
 
 def sample_rows(metrics, names):
@@ -1715,12 +1723,13 @@ def missing_results(samples, errors, specs):
     each browser to (base, changes)."""
     failing, allowed = [], []
     for m, per in samples.items():
+        group = next((g for g, rows in GROUPS.items() if m in rows), m)
         for n, v in per.items():
             if v:
                 continue
             base, mods = specs.get(n, (n, []))
-            rule = MAY_FAIL.get((m, base))
-            own = [e for e in errors if e.startswith(f"{m} {n}: ")]
+            rule = MAY_FAIL.get((group, base))
+            own = [e for e in errors if e.startswith(f"{group} {n}: ")]
             if rule and not mods and own and all(rule[0] in e for e in own):
                 allowed.append(f"{m} {n}: {rule[1]}")
             else:
@@ -2424,7 +2433,8 @@ def selftest():
                "matched locks the category and Fingerprinting Protection")
         expect(pol["DisableTelemetry"] is True and pol["HttpsOnlyMode"] == "enabled", "matched keeps the others")
         expect(prefs == 'user_pref("privacy.resistFingerprinting", false);\n'
-                        'user_pref("browser.topsites.contile.enabled", false);\n', f"matched prefs: {prefs!r}")
+                        'user_pref("browser.topsites.contile.enabled", false);\n'
+                        'user_pref("media.autoplay.default", 1);\n', f"matched prefs: {prefs!r}")
         exe, _ = prepare_variant("F m", str(f / "firefox.exe"), ["matched"], str(g / "glyph.exe"), work)
         pol = json.loads((Path(exe).parent / "distribution" / "policies.json").read_text())["policies"]
         expect(pol["DisableTelemetry"] is True and pol["FirefoxHome"] == MATCHED_POLICIES["FirefoxHome"]
@@ -2442,6 +2452,14 @@ def selftest():
         specs_lw = {"LibreWolf": ("LibreWolf", []), "LibreWolf matched": ("LibreWolf", ["matched"]),
                     "LW rfp": ("LibreWolf", ["pref:a=b"]), "Glyph": ("Glyph", [])}
         reason = MAY_FAIL[("speedometer", "LibreWolf")][1]
+        refused = "video LibreWolf: playback: {'error': 'play() refused: NotAllowedError: not allowed'}"
+        vreason = MAY_FAIL[("video", "LibreWolf")][1]
+        got = missing_results({"video-cpu": {"LibreWolf": [], "LibreWolf matched": []},
+                               "video-dropped": {"LibreWolf": [], "LibreWolf matched": []}},
+                              [refused, refused.replace("LibreWolf:", "LibreWolf matched:")], specs_lw)
+        expect(got == (["video-cpu LibreWolf matched", "video-dropped LibreWolf matched"],
+                       [f"video-cpu LibreWolf: {vreason}", f"video-dropped LibreWolf: {vreason}"]),
+               f"a refused play() is allowed for LibreWolf's own defaults only, by its group's errors: {got}")
         expect(missing_results({"speedometer": {"LibreWolf": [], "Glyph": [1.0]}}, [zero, zero], specs_lw)
                == ([], ["speedometer LibreWolf: " + reason]),
                "LibreWolf's own-defaults Speedometer may fail with the 0-time error")
