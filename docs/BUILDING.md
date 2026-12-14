@@ -28,8 +28,9 @@ on), run in name order, and its header says what a stage may define. Likewise
 checks for each feature are modules in `scripts/checks/`. A new feature adds a
 stage or a module instead of editing the middle of a shared script.
 
-`build/mozconfig` in brief: release, optimised, thin link-time optimisation,
-no debug build, **no debug symbols**, no tests, no crash reporter, sccache as
+`build/mozconfig` in brief: release, optimised, link-time optimisation
+(cross-language Rust and C++ on Windows, see "Optimisation flags"), SIMD in
+Rust's text decoder, no debug build, **no debug symbols**, no tests, no crash reporter, sccache as
 the compiler cache, object directory `obj-glyph`. The nightly and release
 builds of Linux and Windows add profile-guided optimisation, which
 `build/mozconfig` turns on from `GLYPH_PGO`: see "Profile-guided
@@ -449,6 +450,31 @@ between jobs; it uses cross-language PGO and LTO
 (`assets/<platform>.profdata`, Git LFS), and its source does not say how they
 are made. Glyph trains on every nightly instead, so the profile always
 matches the code it is used for.
+
+## Optimisation flags
+
+How Glyph's Windows build compares with Mozilla's own Windows x64 release
+build of the same Firefox (`win64-shippable/opt`,
+`taskcluster/kinds/build/windows.yml:577-633`, whose mozconfig is
+`browser/config/mozconfigs/win64/release` and the files it reads):
+
+| | Mozilla's release | Glyph (Windows) |
+|---|---|---|
+| Compilers | clang 22 (`linux64-clang`, `taskcluster/kinds/toolchain/clang.yml:174-188`), Rust 1.95.0 (`linux64-rust-cross`, `taskcluster/kinds/toolchain/rust.yml:133-157`) | the same clang, bootstrapped; Rust 1.95.0 from rustup (`GLYPH_RUST`, `scripts/ci/rust-toolchain.sh`) |
+| LTO | `MOZ_LTO=cross` (`build/mozconfig.common:25-30`), which becomes `cross,full` for a PGO build in automation on Windows and Linux x64 (`build/moz.configure/lto-pgo.configure:325-334`) | `cross` in pull-request and push builds, `cross,full` in PGO builds (`GLYPH_CROSS_LTO=1`) |
+| PGO | C++ and Rust, `--enable-profile-use=cross` (`build/mozconfig.common:27`) | the same in PGO builds (nightly, release, by hand); none in pull-request and push builds |
+| `--enable-rust-simd` | yes (`build/mozconfig.rust:1`) | yes |
+| `--enable-release`, optimise level, Rust opt-level 2 and `codegen-units=1` | defaults of a release build | the same defaults |
+
+Rust's version is what makes cross-language LTO and Rust PGO possible: the
+bootstrapped clang reads the bitcode and profile data rustc's LLVM writes,
+so rustc's LLVM must not be newer than clang's. `scripts/ci/rust-toolchain.sh
+check-llvm` fails the build after configure when it is. Linux and macOS
+keep thin C++-only LTO and rustup's stable Rust.
+
+What is left different, and does not change the code that runs in a page:
+Mozilla builds with debug symbols, the crash reporter, tests, the clang
+static-analysis plugin and `MOZILLA_OFFICIAL`; Glyph builds without them.
 
 ## Getting a build without building
 
