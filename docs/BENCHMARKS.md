@@ -33,6 +33,32 @@ matched-settings pass, runs by hand: those are the manual run's defaults
 (owner's decision of 2026-12-13). Every run, automatic or not, ends with the
 size report.
 
+The automatic runs measure cold startup, memory and Speedometer. The
+measurements under "On demand" below (`jetstream`, `motionmark`,
+`warm-startup`, `tabs`, `idle`, `video`) run only when a manual run's
+**metrics** input names them, so the run after each build stays as long as
+it was. They use the switches below too: **warm** applies to `idle`, and
+sets the first launch's seconds for `warm-startup`; **settle** is the wait
+before each `tabs` reading and before `idle` starts measuring. One more
+input, **idle**, is the seconds `tabs` idles before its idle reading and
+`idle` measures: `bench.py` defaults to 300 (five minutes), the workflow to
+120, because five minutes in each of the two, per browser and round, add
+half an hour to a three-round run with three browsers. The section
+"Seconds per run" of a run's summary gives what each measurement costs, to
+choose rounds and metrics that fit the job's `timeout-minutes` (330 for a
+manual run). All six took 13 to 17 minutes per browser and round on
+GitHub runners. A manual run measures seven browsers by default (Glyph,
+Firefox, LibreWolf and Chrome, then the first three again with matched
+settings), so one round of all six is about two hours and two rounds come
+close to 330 minutes (run 49180835439, seven browsers and two rounds, lost
+its runner after 264 minutes, cause unknown). With `settings` set to `own`
+(four browsers), two rounds took 3 hours 24 minutes in run 49210940178,
+80 minutes of it two runs that gave no score (see JetStream and
+MotionMark below); three rounds would be about 3.5 hours without such
+runs. `results.json` is written after every round, marked
+`"partial"`, so a run stopped by the limit keeps the rounds it finished in
+the `bench-results` artifact; its summary is not written.
+
 ### Diagnostic switches
 
 Run by hand, the workflow also takes (all passed to `bench.py run`):
@@ -73,7 +99,9 @@ Results are in the run's job summary and in its `bench-results` artifact
 errors, and the size report under `size`). Nothing fails on the numbers: the job fails only when a measurement
 produced no result at all for some browser. One exception, `MAY_FAIL` in
 `bench.py`: LibreWolf's own-defaults Speedometer may give no result when
-every error of it is Speedometer's "0-time total" (see Noise and limits). A
+every error of it is Speedometer's "0-time total" (see Noise and limits),
+and its own-defaults video when every error of it is a refused `play()`
+(see Video under "On demand"). A
 hang or any other error still fails the job, and the summary names the
 allowed one under "Allowed to give no result".
 
@@ -103,6 +131,21 @@ Speedometer 3.1 comes from WebKit's repository at a pinned commit
 (`scripts/bench/fetch-speedometer.sh`) and is served from 127.0.0.1 by the
 benchmark itself, never from browserbench.org.
 
+The on-demand measurements' files come from `scripts/bench/fetch-benchmark.sh`,
+also served from 127.0.0.1, each fetched only when a run asks for it:
+
+| What | Source | Licence |
+|---|---|---|
+| JetStream 2.2 | github.com/WebKit/JetStream, commit `332d8ee1e4d5`, the head of its `JetStream2.2` branch | Apple's BSD-style licence in `index.html` and `JetStreamDriver.js`; each test's files carry their authors' licence headers (`web-tooling-benchmark/` a `LICENSE` file) |
+| MotionMark 1.3.3 | github.com/WebKit/MotionMark, commit `1836c190e3a6`, the head of its `motionmark-release-1.3.3` branch | Apple's BSD-style licence (`LICENSE`) |
+| Video | "Artemis I Core Stage Arrival - Full Timelapse" from Wikimedia Commons, checked against its SHA-256: 1920 by 1080 VP9 with an Opus audio track, WebM, 124 seconds, 56 MB | Public domain (a NASA work) |
+
+Git checks each repository's commit hash over its whole tree. Nothing is
+committed to this repository or passed on: CI fetches the files and serves
+them, unchanged on disk, to a browser on the same machine, which the BSD
+licences allow without conditions (their conditions are for
+redistribution).
+
 ## Method
 
 Each measurement starts the browser as a user would: its executable, a new
@@ -131,7 +174,168 @@ server the script runs on 127.0.0.1.
   `resources/benchmark-runner.mjs`), the number its results page shows, and
   posts it to the local server.
 
-Fairness:
+### On demand
+
+- **JetStream 2.2**: as Speedometer: a local page waits 10 seconds, then
+  opens JetStream with `?report=true`, which makes `Driver.initialize` start
+  the run by itself (`JetStreamDriver.js`, `initialize`). The score is the one
+  the page shows, `geomean()` of every benchmark's score, which `Driver.start`
+  computes and then passes on by calling `reportScoreToRunBenchmarkRunner`
+  (`JetStreamDriver.js`, `start`). A small script the server adds to
+  JetStream's `index.html` replaces that call and posts the same number. A
+  benchmark that throws, or a file that cannot be loaded, is reported as a
+  failure.
+- **MotionMark 1.3.3**: a local page waits 10 seconds, then opens MotionMark.
+  MotionMark has no parameter to start by itself, so the script the server
+  adds to its `index.html` starts it as the "Run Benchmark" button does
+  (`benchmarkController.startBenchmark()`, the button's `onclick`), once
+  MotionMark has measured the display's frame rate
+  (`frameRateDeterminationComplete`, `resources/runner/motionmark.js`).
+  MotionMark targets the common rate nearest the one it measures over 300
+  animation frames (`determineFrameRate`), and a score at another target is
+  not comparable: in run 49138429385 it chose 45 for Glyph and 60 for
+  Firefox and Chrome. So the script passes 60 on for every browser, and
+  records the common rate MotionMark would have targeted (`results.json`,
+  `on_demand_detail`, `would_target`; `null` when detection failed, which
+  MotionMark reports by passing no rate: `detectFrameRate`). It is that
+  rounded rate, not the rate measured. At
+  the end the runner calls `didFinishLastIteration`
+  (`resources/runner/benchmark-runner.js`, `runMultipleIterations`), whose
+  `showResults` shows `scoreCalculator.score` (`motionmark.js`); the script
+  posts the same number, with the confidence bounds, the frame rate used
+  and the stage size (`results.json`, `on_demand_detail`). In a 1024 by 768
+  window MotionMark picks its 900 by 600 "medium" stage
+  (`determineCanvasSize`). About five minutes per run: eight tests of 30
+  seconds each. JetStream and MotionMark fail after 15 minutes without a
+  score. In run 49210940178 one of two LibreWolf JetStream runs and one of
+  two Glyph MotionMark runs gave no score within the 40 minutes allowed
+  then; the cause was not found.
+- **Warm startup**: cold startup's measure on a profile that has run once:
+  the browser starts on a new profile, idles 15 seconds (the **warm**
+  switch's seconds when set), and is closed by its window's close button,
+  as for warm memory; then the measured launch starts on that profile.
+  Three launches per browser per round, each with its own profile.
+- **Memory with 1, 10 and 30 tabs** (`tabs`): the browser starts on a local
+  page that holds one of Speedometer's apps in an iframe, the same apps as
+  the memory measurement, taken in turn. More tabs are opened one at a time
+  the way another program opens a link: the browser's executable is started
+  again with the same profile and one URL, hands the URL to the running
+  browser and exits. Firefox and Glyph find the running browser by the
+  profile's path (`toolkit/xre/nsAppRunner.cpp:5729-5780`) and open one
+  such URL in the existing window (`BrowserContentHandler.sys.mjs:1803-1819`)
+  as a new tab (`browser.link.open_newwindow`, 3, `firefox.js:1124`, read in
+  `BrowserDOMWindow.sys.mjs:286-295`, unless a Nimbus experiment sets the
+  `externalLinkHandling` feature's `openBehavior`); with two URLs or more they would open
+  a new window, hence one at a time. Chrome started on a profile already
+  in use passes its URL to the browser running on it as well (this source
+  was not read; the runs show it: every tab reports its load to the same
+  server while one process tree is measured). Each tab reports its load
+  event (which waits for its iframe) before the next is opened. The private
+  working set of the tree is read as for memory, after the **settle**
+  seconds: at 1, 10 and 30 tabs; after the **idle** seconds more at 30
+  tabs; and after closing back to 1 tab. That last reading is one to
+  compare, not a leak test: the summary gives, per browser, its median
+  back at 1 tab minus its median with 1 tab at the start, in MB and as a
+  share of its median at 30 tabs (caches a browser keeps on purpose count
+  as much as a leak would). It is often below zero: the first reading
+  includes start-up work that the browser has since released. To close, one more
+  tab is opened on a local page that sends "close" on a `BroadcastChannel`;
+  every tab but the first then reports that it is closing, calls
+  `window.close()`, and reports again if it is still open three seconds
+  later (a report sent from `pagehide` did not arrive from Edge's closing
+  tabs in a local trial). A page may close its own tab when that
+  tab has a single history entry, which a tab opened from the command line
+  and never navigated has: in Firefox and Glyph `BrowsingContext::IsScriptClosable`
+  (`docshell/base/BrowsingContext.cpp:357-360`), checked in
+  `nsGlobalWindowOuter::CloseOuter` (`dom/base/nsGlobalWindowOuter.cpp:6090-6101`);
+  in Chrome `DOMWindow::Close` refuses only when the page was not opened by
+  a script and its history has more than one entry
+  (`third_party/blink/renderer/core/frame/dom_window.cc:653-654` on
+  Chromium's main branch, read on 2026-12-13). Each tab reports its history length, and the
+  measurement fails if a tab has more than one entry, is not told to close
+  within 60 seconds, or is still open. No setting of any browser changes. The other
+  way, a page opening tabs with `window.open`, meets each browser's popup
+  blocker, since no user has clicked: it would need Firefox's
+  `dom.disable_open_during_load` (true, `firefox.js:1342`) turned off, its
+  `dom.popup_maximum` (`StaticPrefList.yaml:2717`) raised, and Chrome's
+  `--disable-popup-blocking` switch: three different changes to the
+  browsers under test, so it was not used.
+- **Idle background work** (`idle`): the browser starts on a blank local
+  page (the startup page); from **settle** seconds after its load event, for
+  the **idle** seconds, the benchmark samples the browser's process tree
+  once a second and reports:
+  - the CPU time (kernel plus user, `GetProcessTimes`) the tree used in
+    that time. A handle to each process is kept from the first sample that
+    sees it, so a process that exits before the end still counts; one that
+    starts and ends between two samples is missed;
+  - context switches onto the tree's threads, the nearest per-process count
+    of wake-ups Windows gives without administrator rights or a trace
+    session: each thread's count from `NtQuerySystemInformation`
+    (`SystemProcessInformation`). A thread's last second before it exits is
+    missed;
+  - outbound TCP connections: the distinct (local address and port, remote
+    address and port) of the tree's processes in `GetExtendedTcpTable`,
+    neither listening nor to a loopback address (so not to the benchmark's
+    own 127.0.0.1 server). A connection opened and closed between two
+    samples is missed;
+  - UDP endpoints: the tree's UDP sockets in `GetExtendedUdpTable` bound to
+    a non-loopback address. UDP keeps no remote end, so these count
+    sockets, not destinations.
+
+  `results.json` (`on_demand_detail`) also has the CPU time per kind of
+  process (Chrome's `--type`, the last argument of a Firefox or Glyph
+  child process, "main" for the process started without one), read from
+  each process's command line.
+
+  This measures background work, not privacy: the summary gives counts,
+  not where connections went. DNS lookups the browser hands to Windows are
+  made by Windows' DNS client service, not a browser process, and do not
+  appear; DNS over HTTPS does, as a TCP connection.
+- **Video** (`video`): a local page plays the clip muted (no browser plays
+  sound by itself without a user's gesture), looped, in a 960 by 540
+  element, started by the page's own `play()` call once it listens for
+  `playing` (with the `autoplay` attribute instead, run 49165146702 once saw
+  Firefox not report playback within 90 seconds; a refused `play()` is now
+  reported with its reason, and a start that never comes with the page's
+  last visibility and media state. In run 49210940178 one Firefox video
+  run failed with no state at all: the page itself never ran in 90
+  seconds, as when a launch of any measurement ends in "no report within
+  90 s", which every Firefox-family browser does now and then). Once playback has started, the script
+  begins the CPU window (the tree's CPU time, as for `idle`, over 60
+  seconds, with the same split by kind of process in `results.json`) and
+  then answers the page, which asks every 100 ms; the page takes its
+  first `getVideoPlaybackQuality()` reading then and its second 60 seconds
+  later, and reports the difference, since the counts run from the
+  element's load. The frame window so starts up to about 0.1 s after the
+  CPU window. Dropped frames are a row of their own: a browser that drops
+  frames does less work. The measurement fails if the video is not
+  1920 by 1080, stops, or the page was hidden. The codec is VP9 in WebM,
+  which Firefox, Glyph and Chrome all decode in software on the runner,
+  which has no GPU (H.264 in Firefox on Windows needs the system's Media
+  Foundation decoder). The muted Opus track may still be decoded. With
+  Resist Fingerprinting on, as in LibreWolf's own settings,
+  `getVideoPlaybackQuality()` is made up from the play time
+  (`HTMLVideoElement.cpp:452-456`, `nsRFPService.cpp:963-990`): at 1080p it
+  gives 0 dropped frames whatever happens
+  (`privacy.resistFingerprinting.target_video_res`, 1080). LibreWolf's
+  dropped-frames row would mean nothing. On its own defaults LibreWolf does
+  not play the video at all: its `media.autoplay.default` of 5
+  (`defaultPref` in `librewolf.cfg`, line 489 of the 161.0.1-1 build)
+  refuses the page's `play()` with `NotAllowedError`, so the job allows
+  that run to give no result (`MAY_FAIL`). The matched settings set the
+  preference to Firefox's default, 1, under which a muted video plays
+  (`StaticPrefList.yaml:12595-12600`), and turn Resist Fingerprinting off:
+  "LibreWolf matched" has real CPU time and frame counts. Glyph's
+  Fingerprinting Protection does not change `getVideoPlaybackQuality`: its
+  target, `VideoElementPlaybackQuality` (`RFPTargets.inc:56`), is in neither
+  default target list (`RFPTargetsDefault.inc`,
+  `RFPTargetsDefaultBaseline.inc`).
+
+The summary has a table of the median seconds one run of each measurement
+took, per browser.
+
+### Fairness
+
 
 - every launch gets a new profile folder, deleted afterwards;
 - browsers take turns: round 1 runs Glyph, Firefox, Chrome; round 2 Firefox,
@@ -207,6 +411,7 @@ The list was drawn from Glyph's `settings/glyph.cfg` and
 | Sponsored and recommended new-tab content | off (`FirefoxHome` policy) | on | off (`FirefoxHome` policy) | `FirefoxHome` with `SponsoredTopSites`, `SponsoredStories` and `Stories` false (`Policies.sys.mjs:2059-2099`), merged into each browser's own `FirefoxHome`; `browser.topsites.contile.enabled` false (`firefox.js:1983`) | policy, `user.js` | Firefox can preload a new tab page in the background (`browser.newtab.preload`, `NewTabPagePreloading.sys.mjs`), and these decide what it fetches and draws. The benchmark never opens a new tab itself |
 | Tracking protection level | standard | standard | strict (`pref("browser.contentblocking.category", "strict")`) | standard: `browser.contentblocking.category` set to `standard` and locked through the `Preferences` policy (`Policies.sys.mjs:2959-2964`, `:3021-3022`). LibreWolf's `.cfg` writes `strict` as a user value after `user.js` is read (`Preferences.cpp:5069`, `:5080`; `nsReadConfig.cpp:80-81`), so only a locked default wins: a locked preference reads its default (`Preferences.cpp:1291`) | policy | Strict blocks more trackers and partitions more; each check costs a little on every request |
 | Content blocker | uBlock Origin, bundled, Glyph's filter lists | none | uBlock Origin, installed from addons.mozilla.org on the first start of each profile, LibreWolf's lists | uBlock Origin in all three: Glyph's file, Glyph's policies for it and its filter lists (the `ubo` change) | `distribution/` | An extension and its filter lists cost startup and memory. For LibreWolf this also stops each new profile from downloading uBlock Origin during a measurement |
+| Page-started playback | muted allowed (Firefox's default) | muted allowed: `media.autoplay.default` 1 (`StaticPrefList.yaml:12595-12600`) | all blocked: `defaultPref("media.autoplay.default", 5)` | 1, Firefox's default (`user.js`) | `user.js` | LibreWolf refuses the video measurement's `play()` without it |
 | Resist Fingerprinting | off | off | on (`defaultPref`) | off: `privacy.resistFingerprinting` false (`StaticPrefList.yaml:18781`) | `user.js` | It coarsens the clock pages read to 16.667 ms (`nsRFPService.cpp:538`, `:553-561`; 1 ms otherwise, `StaticPrefList.yaml:18856-18858`), which Speedometer times itself with, and resizes new windows |
 | Fingerprinting Protection | on in all windows (`defaultPref`), with Glyph's canvas noise on every readback | private windows only | not set (Firefox's default) | off: `privacy.fingerprintingProtection` false (`StaticPrefList.yaml:18797`) and locked, through the `Preferences` policy | policy | Canvas readback noise and the other protections cost time on the pages that use them |
 
@@ -350,7 +555,7 @@ Mozilla's in other ways, among them thin LTO for C++ only and no
   speed and CPU model vary between runs; the CPU is in the summary. Compare
   runs on the same CPU model when it matters.
 - The runners have no GPU. Browsers fall back to software rendering, so
-  there are no graphics benchmarks (MotionMark and the like would measure
+  MotionMark, run on demand, measures software drawing (that is, it measures
   the fallback, not the browser). Speedometer's score is lower than on a
   desktop for every browser.
 - "Cold" startup is cold for the profile, not for the disk: Windows keeps

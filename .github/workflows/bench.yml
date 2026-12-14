@@ -26,6 +26,9 @@ on:
     paths:
       - .github/workflows/bench.yml
       - scripts/bench/**
+  # By hand. More measurements (JetStream 2, MotionMark, warm startup, memory
+  # with many tabs, idle background work, video CPU) run only when the
+  # metrics input names them.
   workflow_dispatch:
     inputs:
       run-id:
@@ -37,7 +40,7 @@ on:
         required: false
         default: "3"
       metrics:
-        description: "Comma-separated: startup, memory, speedometer."
+        description: "Comma-separated: startup, memory, speedometer; on demand also jetstream, motionmark, warm-startup, tabs, idle, video (docs/BENCHMARKS.md)."
         required: false
         default: "startup,memory,speedometer"
       measure:
@@ -58,6 +61,10 @@ on:
         description: "Memory: seconds a first launch runs on the profile before the measured launch. 0: a new profile."
         required: false
         default: "0"
+      idle:
+        description: "tabs: seconds idle before the idle reading; idle: seconds measured. 10 to 1800 (bench.py's own default is 300)."
+        required: false
+        default: "120"
       procinfo:
         description: "Memory: record each Firefox-family process's type and about:memory totals, through Marionette."
         type: boolean
@@ -208,6 +215,22 @@ jobs:
           bash scripts/bench/fetch-speedometer.sh "$dir"
           echo "dir=$(cygpath -w "$dir")" >> "$GITHUB_OUTPUT"
 
+      # Only for a manual run whose metrics name them; empty otherwise.
+      - name: Download the on-demand benchmarks
+        id: ondemand
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          METRICS: ${{ inputs.metrics }}
+        run: |
+          set -euo pipefail
+          for name in jetstream motionmark video; do
+            if [[ ",${METRICS// /}," == *",$name,"* ]]; then
+              dir="$(cygpath -u "$RUNNER_TEMP")/$name"
+              bash scripts/bench/fetch-benchmark.sh "$name" "$dir"
+              echo "$name=$(cygpath -w "$dir")" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
       # The runner image's Chrome, wherever its installer put it.
       - name: Find Chrome
         id: chrome
@@ -234,6 +257,10 @@ jobs:
           SETTINGS: ${{ inputs.settings || 'own' }}
           SETTLE: ${{ inputs.settle || '15' }}
           WARM: ${{ inputs.warm || '0' }}
+          IDLE: ${{ inputs.idle || '120' }}
+          JETSTREAM: ${{ steps.ondemand.outputs.jetstream }}
+          MOTIONMARK: ${{ steps.ondemand.outputs.motionmark }}
+          VIDEO: ${{ steps.ondemand.outputs.video }}
           PROCINFO: ${{ inputs.procinfo && 'yes' || '' }}
           SOURCE: >-
             ${{ steps.unpack.outputs.package }} from
@@ -247,6 +274,12 @@ jobs:
           fi
           # bench.py checks the other inputs.
           extra=()
+          # Only the measurements that use it get --idle; others keep their
+          # command line as it was.
+          case ",$METRICS," in *,tabs,*|*,idle,*) extra+=(--idle "$IDLE") ;; esac
+          if [ -n "$JETSTREAM" ]; then extra+=(--jetstream "$JETSTREAM"); fi
+          if [ -n "$MOTIONMARK" ]; then extra+=(--motionmark "$MOTIONMARK"); fi
+          if [ -n "$VIDEO" ]; then extra+=(--video "$VIDEO"); fi
           if [ -n "$PROCINFO" ]; then extra+=(--procinfo); fi
           if [ -n "$LIBREWOLF" ]; then extra+=(--browser "LibreWolf=$LIBREWOLF"); fi
           python -I scripts/bench/bench.py run \
