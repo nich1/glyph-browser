@@ -527,6 +527,12 @@ check_bench_size() {
   run_selftest scripts/bench/size.py
 }
 
+# scripts/bench/profile.py, the startup and idle profiler, still sums each
+# sample's CPU time in its window and walks nested process profiles.
+check_bench_profile() {
+  run_selftest scripts/bench/profile.py
+}
+
 # scripts/bench/fetch-librewolf.sh, which downloads LibreWolf for the
 # benchmark, still refuses a file that does not match the pinned SHA-256,
 # the release's published .sha256sum, or a signature by the pinned key. Its
@@ -955,6 +961,7 @@ check_check_package
 check_fetch_extensions
 check_bench
 check_bench_size
+check_bench_profile
 check_fetch_librewolf
 check_canvas_noise
 check_runtime_load
