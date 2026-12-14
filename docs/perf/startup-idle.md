@@ -28,8 +28,8 @@ LibreWolf bundles uBlock Origin too, which is what the two share.
   once per profile.
 
 **Recommendation.** No patch. Measure uBlock Origin browsers on a profile
-that uBlock Origin has finished setting up (the **warm** switch at 90
-seconds or more), and against Firefox with the same uBlock Origin
+that uBlock Origin has finished setting up (the **warm** switch at 120
+seconds or more; 90 was not always enough, below), and against Firefox with the same uBlock Origin
 (`Firefox uBO=Firefox+ubo`), as `docs/perf/memory.md` recommends for
 memory. Settings that would shorten the first-start work are listed under
 [Options](#options).
@@ -54,6 +54,29 @@ processes are as quiet. Firefox given Glyph's uBlock Origin and policy is
 as slow as Glyph. Removing `glyph.cfg` changes nothing. The `main` process's
 idle CPU (11 to 19 s) is about the same in all five and is not part of the
 gap.
+
+### Benchmark: on a profile that has run 90 seconds
+
+Run 49323123960, the same build, two rounds, **warm** 90 (the first launch
+idles 90 s before it is closed; for idle and memory as well):
+
+| Browser | Warm startup (ms) | Idle CPU, all (ms) | Idle CPU, `tab` processes, each round (ms) | Memory (MB) |
+|---|---|---|---|---|
+| Glyph | 1812 (n 6) | 3773 | 5048, 94 | 546 |
+| Glyph without uBlock Origin | 812 (n 5) | 180 | 31, 16 | 403 |
+| Glyph, uBlock Origin's default lists (`ubo-default-lists`) | 1683 (n 2) | 3164 | 4110, 62 | 523 |
+| Firefox | 926 (n 4) | 805 | 47, 110 | 459 (n 1) |
+
+With 90 seconds of first launch the warm-startup gap falls from 4.6 s to
+0.9 s, and Glyph without uBlock Origin is again faster than Firefox. One
+of Glyph's two idle rounds is still busy: on a profile's second launch
+uBlock Origin schedules its list update `autoUpdateDelayAfterLaunch`, 37
+s, after it is ready (`js/background.js:52`, `js/start.js:461-479`), and an
+updated list is compiled again and invalidates the selfie, so the 90-second
+first launch may also have closed before its selfie was written. uBlock
+Origin's default lists behave the same, so this is not the choice of
+lists. Eight launches across all browsers gave no report within 90 s and
+are left out of the medians (the run's `errors`).
 
 ### Profiles: where the time goes
 
@@ -92,7 +115,11 @@ filtering from the first request, the feature itself.
   for every Firefox-family browser) was not profiled; it is the same with
   and without Glyph's changes.
 - How long a first launch must last before the next starts fast was not
-  measured between 15 and 120 seconds.
+  measured beyond 15, 90 (CI) and 120 seconds (local).
+- Whether the busy idle round of run 49323123960 was uBlock Origin's list
+  update was inferred from its code, not profiled.
+- With the selfie in place Glyph's warm startup is still about 0.4 s
+  (local) to 0.9 s (CI, possibly without a selfie) behind Firefox's.
 
 ## Options
 
