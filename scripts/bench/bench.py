@@ -701,11 +701,14 @@ CSP_HEADER = "content-security-policy"
 UNRECORDED_HEADERS = {"set-cookie", "set-cookie2"}
 # The browsers' own services, not the sites: updates, Safe Browsing,
 # telemetry, settings sync, captive-portal checks, add-on and component
-# downloads, Glyph's DNS over HTTPS and uBlock Origin's filter lists. Their
-# hosts are refused (403) while recording and replaying, so a recording holds
-# only what the sites' pages load (the hosts seen in run 49276587622's
-# recording on every site, from the browsers alone; docs/BENCHMARKS.md, Real
-# sites). Exact names, and names ending in SERVICE_SUFFIXES.
+# downloads, Glyph's DNS over HTTPS and uBlock Origin's filter lists. While
+# recording, their requests are passed to them but never written into the
+# recording; while replaying, they are refused (403). So a recording holds only
+# what the sites' pages load (the hosts seen in run 49276587622's recording on
+# every site, from the browsers alone; docs/BENCHMARKS.md, Real sites).
+# Refusing them while recording changed how the browsers started: in run
+# 49348532601, 5 of LibreWolf's 10 recording loads never got the site's page.
+# Exact names, and names ending in SERVICE_SUFFIXES.
 SERVICE_HOSTS = {
     # Firefox, Glyph and LibreWolf
     "aus5.mozilla.org", "ads.mozilla.org", "ads-img.mozilla.org", "incoming.telemetry.mozilla.org",
@@ -1092,10 +1095,11 @@ class SiteProxy:
 
     One launch at a time: begin() before it, end() after."""
 
-    def __init__(self, results, ca, archive=None, recorder=None, upstream=None):
+    def __init__(self, results, ca, archive=None, recorder=None, upstream=None, services=None):
         if (archive is None) == (recorder is None):
             raise ValueError("SiteProxy needs an archive (replay) or a recorder (record), not both")
         self.results, self.ca, self.archive, self.recorder = results, ca, archive, recorder
+        self.services = services or is_service_host
         self.upstream = upstream or ssl.create_default_context()
         self.lock = threading.Lock()
         self.session = None
@@ -1107,8 +1111,8 @@ class SiteProxy:
         with self.lock:
             self.session = {"token": token, "site": site, "family": family, "browser": browser,
                             "settle": settle, "used": set(), "requests": 0, "bytes": 0, "misses": 0,
-                            "missed": [], "refused": [], "document": None, "document_status": None,
-                            "injected": 0, "not_injected": []}
+                            "missed": [], "refused": [], "unrecorded": [], "document": None,
+                            "document_status": None, "injected": 0, "not_injected": []}
 
     def end(self):
         """The launch's counts: requests served, bytes, misses and the first
@@ -1149,9 +1153,9 @@ class SiteProxy:
         self.server.server_close()
 
     def allows(self, netloc):
-        if is_service_host(netloc):
-            return False
-        return self.recorder is not None or netloc in self.archive.hosts
+        if self.recorder is not None:
+            return True
+        return netloc in self.archive.hosts
 
     # The handlers call these.
 
@@ -1171,14 +1175,20 @@ class SiteProxy:
             session = self.session
         if session is None:
             return self.reply(h, 503, b"no launch in progress")
-        if is_service_host(netloc):
+        service = self.services(netloc)
+        if service and self.recorder is None:
             self.refuse(netloc)
             return self.reply(h, 403, b"a browser service, not the site")
         if self.recorder is not None:
             response = self.fetch(h, scheme, netloc, target, body, document)
             if response is None:
                 return self.reply(h, 502, b"the site did not answer")
-            self.recorder.add(session, h.command, url, body, response)
+            if service:
+                with self.lock:
+                    if netloc not in session["unrecorded"]:
+                        session["unrecorded"].append(netloc)
+            else:
+                self.recorder.add(session, h.command, url, body, response)
         else:
             with self.lock:
                 entry = self.archive.match(h.command, url, sha256_hex(body) if body else None, session["family"],
@@ -2448,8 +2458,8 @@ class OnDemand:
         finally:
             self.finish(proc, profile, since)
             counts = self.sites.end() or {}
-            info.update({k: counts.get(k) for k in ("requests", "bytes", "refused", "injected", "not_injected",
-                                                    "document_status")})
+            info.update({k: counts.get(k) for k in ("requests", "bytes", "refused", "unrecorded", "injected",
+                                                    "not_injected", "document_status")})
 
 
 # ---------------------------------------------------------------- Marionette
@@ -4009,12 +4019,14 @@ def selftest():
             except Exception as e:  # noqa: BLE001 - any other error is a failure of the check
                 failures.append(f"Archive.load with {why}: {e!r}, not ValueError")
         good = json.loads((tmp / "rec" / "archive.json").read_text(encoding="utf-8"))
-        for change, why in ((lambda d: d.update(version=1), "an earlier version"),
-                            (lambda d: d["entries"][0].update(body="../../x"), "a body that is not a SHA-256"),
-                            (lambda d: d["entries"][0].update(body=d["entries"][0]["body"].upper()), "an upper-case body"),
-                            (lambda d: d["entries"][0].update(extra=1), "an entry with another key"),
-                            (lambda d: d["entries"][0].pop("family"), "an entry without a key"),
-                            (lambda d: d["entries"][0].update(url="file:///etc"), "a URL that is not http(s)")):
+        for change, why, said in (
+                (lambda d: d.update(version=1), "an earlier version", "version 1"),
+                (lambda d: d["entries"][0].update(body="../../x"), "a body that is not a SHA-256", "64 lowercase"),
+                (lambda d: d["entries"][0].update(body=d["entries"][0]["body"].upper()), "an upper-case body",
+                 "64 lowercase"),
+                (lambda d: d["entries"][0].update(extra=1), "an entry with another key", "keys"),
+                (lambda d: d["entries"][0].pop("family"), "an entry without a key", "keys"),
+                (lambda d: d["entries"][0].update(url="file:///etc"), "a URL that is not http(s)", "URL")):
             d = json.loads(json.dumps(good))
             change(d)
             raw = json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -4022,8 +4034,8 @@ def selftest():
             try:
                 Archive.load(tmp / "rec", sha256_hex(raw))
                 failures.append(f"Archive.load accepted {why}")
-            except ValueError:
-                pass
+            except ValueError as e:
+                expect(said in str(e), f"Archive.load refuses {why} for that reason: {e}")
             except Exception as e:  # noqa: BLE001 - any other error is a failure of the check
                 failures.append(f"Archive.load with {why}: {e!r}, not ValueError")
         (tmp / "rec" / "archive.json").write_bytes(json.dumps(good, sort_keys=True, separators=(",", ":")).encode())
@@ -4120,8 +4132,6 @@ def selftest():
             expect(status == 200 and b'<head><script>(()=>{const B="/__glyph__/r/tokR"' in body
                    and "Content-Security-Policy" not in h and h.get("Set-Cookie") == "sid=secret",
                    f"record: the document, given the script, its cookie still set: {status} {h}")
-            status, _, _ = via(proxy, "GET", "update.googleapis.com", "/")
-            expect("403" in str(status), f"record: a browser service is refused: {status}")
             status, h, body = via(proxy, "GET", netloc, "/app.js", {"Accept-Encoding": "br"})
             expect(status == 200 and h.get("Content-Encoding") == "gzip" and gzip.decompress(body) == b"x = 1;",
                    f"record: a script as the site sent it: {status} {h}")
@@ -4134,7 +4144,18 @@ def selftest():
             counts = proxy.end()
             expect(counts["requests"] == 4 and counts["document_status"] == 200 and counts["injected"] == 1
                    and counts["not_injected"] == ["a Content-Security-Policy <meta> element"]
-                   and counts["refused"] == ["update.googleapis.com"], f"record counts: {counts}")
+                   and counts["refused"] == [] and counts["unrecorded"] == [], f"record counts: {counts}")
+        finally:
+            proxy.shutdown()
+        # A browser service, while recording: passed to it, never recorded.
+        kept = len(rec.entries)
+        proxy = SiteProxy(results, ca, recorder=rec, upstream=trust_upstream, services=lambda n: n == netloc)
+        try:
+            proxy.begin("tokS", "cnn", "gecko", "Firefox", 15)
+            status, _, body = via(proxy, "GET", netloc, "/app.js")
+            counts = proxy.end()
+            expect(status == 200 and len(rec.entries) == kept and counts["unrecorded"] == [netloc],
+                   f"record: a browser service is passed through, not recorded: {status} {counts}")
         finally:
             proxy.shutdown()
         sha = rec.save({"sites": [SITE_BY_ID["cnn"]._asdict()]})
@@ -4161,13 +4182,20 @@ def selftest():
             expect(status == 404, f"replay: a request not in the recording: {status}")
             status, _, _ = via(proxy, "GET", "elsewhere.test", "/")
             expect("403" in str(status), f"replay: a CONNECT to a host not in the recording is refused: {status}")
+            plain = http.client.HTTPConnection("127.0.0.1", proxy.port, timeout=10)
+            try:
+                plain.request("GET", "http://detectportal.firefox.com/success.txt")
+                status = plain.getresponse().status
+            finally:
+                plain.close()
+            expect(status == 403, f"replay: a plain-HTTP request to a browser service is refused: {status}")
             status, _, _ = via(proxy, "POST", netloc, BEACON_PATH + "tokP-load", body=b'{"nav": {"load": 5}}')
             got = results.wait("tokP-load", 5)
             expect(status == 204 and got and got[1] == {"nav": {"load": 5}}, f"beacon report: {status} {got}")
             snap = proxy.snapshot()
             counts = proxy.end()
             expect(counts["requests"] == 3 and counts["misses"] == 1 and counts["missed"] == [f"GET https://{netloc}/new.js"]
-                   and counts["refused"] == ["elsewhere.test"] and counts["injected"] == 1
+                   and counts["refused"] == ["elsewhere.test", "detectportal.firefox.com"] and counts["injected"] == 1
                    and snap["requests"] == 3 and isinstance(counts["document"], float), f"replay counts: {counts}")
             status, _, _ = via(proxy, "GET", netloc, "/app.js")
             expect(status == 503, f"between launches nothing is served: {status}")
@@ -4233,6 +4261,8 @@ def selftest():
            f"site rows: ESPN's challenge for Chrome alone; a page with no LCP fails: {got}")
     got = missing_results({"site-espn-load": {"Chrome": []}}, [stall, other], specs_s)
     expect(got == (["site-espn-load Chrome"], []), f"another ESPN problem in Chrome still fails: {got}")
+    got = missing_results({"site-espn-load": {"Chrome": []}}, [stall.replace("espn", "cnn")], specs_s)
+    expect(got == (["site-espn-load Chrome"], []), f"another site's challenge does not excuse ESPN: {got}")
     got = missing_results({"site-espn-load": {"Chrome": []}}, [other], specs_s)
     expect(got == (["site-espn-load Chrome"], []), f"ESPN in Chrome without the challenge page fails: {got}")
     got = missing_results({"site-espn-load": {"Chrome uBO": []}}, [stall.replace("Chrome:", "Chrome uBO:")],
