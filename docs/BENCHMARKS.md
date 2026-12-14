@@ -476,16 +476,26 @@ recording, and no measured load reaches the internet.
 |---|---|---|
 | `youtube` | youtube.com watch page (plays its video) | https://www.youtube.com/watch?v=aqz-KE-bpKQ |
 | `wikipedia` | en.wikipedia.org article | https://en.wikipedia.org/wiki/Web_browser |
-| `reddit` | reddit.com front page | https://www.reddit.com/ |
+| `espn` | espn.com front page | https://www.espn.com/ |
 | `amazon` | amazon.com product page | https://www.amazon.com/dp/0131103628 |
 | `cnn` | cnn.com front page | https://www.cnn.com/ |
-| `nytimes` | nytimes.com front page | https://www.nytimes.com/ |
+| `guardian` | theguardian.com front page | https://www.theguardian.com/international |
 | `github` | github.com repository page | https://github.com/python/cpython |
-| `stackoverflow` | stackoverflow.com question | https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster-than-processing-an-unsorted-array |
+| `mdn` | developer.mozilla.org article | https://developer.mozilla.org/en-US/docs/Web/JavaScript |
 | `bbc` | bbc.com/news | https://www.bbc.com/news |
 | `imdb` | imdb.com title page | https://www.imdb.com/title/tt0111161/ |
 
-%SWAPS%
+Three sites first proposed were swapped: reddit.com's front page,
+nytimes.com's front page and a stackoverflow.com question answered every
+browser's recording load from a GitHub runner with 403 and no page (run
+49267809122), though they load from a home connection: they refuse the
+runners' data-centre addresses. The benchmark does not try to get past such
+a block. espn.com's front page (a large, ad-heavy front page, for reddit's),
+theguardian.com's front page (a newspaper, for The New York Times') and an
+MDN article (a developer reference page, for Stack Overflow's) stand in. A
+site that starts refusing later shows up in the recording's table (an error
+status, no load event, a title such as "Just a moment...") and fails the
+recording step.
 
 ### Recording
 
@@ -646,7 +656,9 @@ Per site and browser, one sample per round:
 - **YouTube playback CPU**: the script plays the watch page's video, muted
   (no browser plays sound without a user's gesture) and calls `play()` as
   soon as the page has loaded, so every browser plays it from the same
-  moment. After the memory readings, the CPU time of the browser's process
+  moment; while the video stays paused it calls `play()` again every half
+  second for up to 40 seconds, because YouTube's player sets the video's
+  source after the load event, which aborts a `play()` made before it. After the memory readings, the CPU time of the browser's process
   tree over 10 seconds of playback, measured as for `video`; the page
   reports how far the video moved in that time and its frame counts
   (`results.json`, `on_demand_detail`). The row is empty, and the run

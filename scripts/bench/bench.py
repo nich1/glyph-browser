@@ -78,16 +78,18 @@ VIDEO_SECONDS = 60
 # and the tree's CPU time measured over PLAYBACK_SECONDS. An id is letters
 # only: it is part of the row names.
 Site = collections.namedtuple("Site", "id label url play")
+# reddit.com, nytimes.com and stackoverflow.com, first chosen, answered the
+# recording from a GitHub runner with 403 for every browser (run 49267809122):
+# espn, guardian and mdn stand in (docs/BENCHMARKS.md, Real sites).
 SITES = [
     Site("youtube", "youtube.com watch page", "https://www.youtube.com/watch?v=aqz-KE-bpKQ", True),
     Site("wikipedia", "en.wikipedia.org article", "https://en.wikipedia.org/wiki/Web_browser", False),
-    Site("reddit", "reddit.com front page", "https://www.reddit.com/", False),
+    Site("espn", "espn.com front page", "https://www.espn.com/", False),
     Site("amazon", "amazon.com product page", "https://www.amazon.com/dp/0131103628", False),
     Site("cnn", "cnn.com front page", "https://www.cnn.com/", False),
-    Site("nytimes", "nytimes.com front page", "https://www.nytimes.com/", False),
+    Site("guardian", "theguardian.com front page", "https://www.theguardian.com/international", False),
     Site("github", "github.com repository page", "https://github.com/python/cpython", False),
-    Site("stackoverflow", "stackoverflow.com question",
-         "https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster-than-processing-an-unsorted-array",
+    Site("mdn", "developer.mozilla.org article", "https://developer.mozilla.org/en-US/docs/Web/JavaScript",
          False),
     Site("bbc", "bbc.com/news", "https://www.bbc.com/news", False),
     Site("imdb", "imdb.com title page", "https://www.imdb.com/title/tt0111161/", False),
@@ -95,6 +97,10 @@ SITES = [
 SITE_BY_ID = {s.id: s for s in SITES}
 SITE_TIMEOUT = 120  # launch to the page's load event, the start page's wait included
 PLAYBACK_SECONDS = 10
+# The page looks for the video for up to 20 s, then calls play() again while
+# it is paused for up to 40 s (a player that sets its source after the load
+# event aborts an earlier play()); the harness waits a little longer.
+PLAYING_TIMEOUT = 75
 RECORD_PLAYBACK_EXTRA = 20  # a recording plays on this long, so a replay does not run out of video
 RECORD_LINGER = 10  # a recording waits this long after the page settles, for late requests
 
@@ -472,8 +478,9 @@ if(%P%)play();
 setTimeout(()=>q("-settled",{lcp,resources:performance.getEntriesByType("resource").length}),%S%*1000)},0));
 async function play(){let v=null;for(let i=0;i<100&&!(v=document.querySelector("video"));i++)await wait(200);
 if(!v){q("-playing",{error:"no video element"});return}
-v.muted=true;try{await v.play()}catch(e){q("-playing",{error:"play() refused: "+e.name+": "+e.message});return}
-for(let i=0;i<150&&!(v.currentTime>0&&!v.paused);i++)await wait(200);
+let err=null;for(let i=0;i<80&&!(v.currentTime>0&&!v.paused);i++){if(v.paused){v.muted=true;
+try{await v.play();err=null}catch(e){err="play() refused: "+e.name+": "+e.message;if(e.name==="NotAllowedError")break}}await wait(500)}
+if(!(v.currentTime>0&&!v.paused)){q("-playing",{error:err||"the video did not move",time:v.currentTime,paused:v.paused});return}
 q("-playing",{time:v.currentTime,paused:v.paused});
 while((await fetch(B+"-go",{cache:"no-store"})).status!==200)await wait(250);
 const t0=v.currentTime,p0=v.getVideoPlaybackQuality(),s0=performance.now();
@@ -2313,9 +2320,9 @@ class OnDemand:
         the page counts SECONDS of playback (Activity, as for video). Returns
         (Activity result, the page's report) or raises RuntimeError."""
         alive = self._alive(proc, since)
-        got = self.results.wait(token + "-playing", 45, alive)
+        got = self.results.wait(token + "-playing", PLAYING_TIMEOUT, alive)
         if got is None:
-            raise RuntimeError("the video did not start within 45 s")
+            raise RuntimeError(f"the video did not start within {PLAYING_TIMEOUT} s")
         if got[1].get("error") or got[1].get("paused"):
             raise RuntimeError(f"the video did not play: {got[1].get('error') or got[1]}")
         meter = Activity(self.win, proc.pid, since)
