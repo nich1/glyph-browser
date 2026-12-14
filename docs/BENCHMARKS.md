@@ -694,17 +694,117 @@ effect. The proof run below measured Glyph and `Glyph no-ubo` side by side.
 A recording is made by browsers with and without uBlock Origin, so it has
 the requests either kind makes.
 
-Observation, without a claim of its cause: in the proof runs Glyph with
-uBlock Origin was far slower than `Glyph no-ubo` on every site, and used
-more memory. On the Wikipedia article its DOMContentLoaded median was
-1960 ms against 250 ms, and its memory was about 300 to 600 MB higher
-across the sites (run 49276587622). LibreWolf, which also ships uBlock
-Origin, did not show the gap. Each launch is a new profile, so this
+Observation, without a claim of its cause: Glyph with uBlock Origin was
+slower than `Glyph no-ubo` on most sites and used more memory on every
+site. In run 49276587622 the gap was large everywhere (the Wikipedia
+article's DOMContentLoaded median 1960 ms against 250 ms); in run
+49297388625, on the same recording, it was smaller and varied by site
+(Wikipedia 323 ms against 224 ms, YouTube 2430 ms against 1426 ms), while
+the memory was again about 300 to 700 MB higher. LibreWolf, which also
+ships uBlock Origin, did not show the gap. Each launch is a new profile, so this
 includes uBlock Origin's first start on that profile; it matches the
 earlier finding (#109) that uBlock Origin's first filter-list load costs
 startup time.
 
-%PROOF%
+### Proof runs
+
+- Recording: run 49276587622, `archive.json` SHA-256
+  `bba8499f625014a921fa8291def4146a9b4a0411febf7dc5f8749922e9f7ee09`,
+  made by Glyph, Firefox, Chrome and LibreWolf, each loading each site once.
+- Replay, 2 rounds, settings `own`: run 49297388625, passed. Medians:
+
+| Site | Browser | DOMContentLoaded (ms) | Load (ms) | LCP (ms) | Memory (MB) | Requests |
+|---|---|---:|---:|---:|---:|---:|
+| youtube.com watch page | Glyph | 2430 | 2632 | 2232 | 1195 | 286 |
+| youtube.com watch page | Firefox | 3418 | 3574 | 3599 | 759 | 282 |
+| youtube.com watch page | LibreWolf | 1300 | 1450 | 383 | 626 | 225 |
+| youtube.com watch page | Chrome | 452 | 1511 | 172 | 446 | 198 |
+| youtube.com watch page | Glyph no-ubo | 1426 | 1466 | 349 | 682 | 266 |
+| en.wikipedia.org article | Glyph | 323 | 743 | 685 | 1099 | 152 |
+| en.wikipedia.org article | Firefox | 230 | 330 | 286 | 439 | 110 |
+| en.wikipedia.org article | LibreWolf | 242 | 333 | 275 | 402 | 107 |
+| en.wikipedia.org article | Chrome | 148 | 282 | 236 | 228 | 59 |
+| en.wikipedia.org article | Glyph no-ubo | 224 | 344 | 294 | 380 | 104 |
+| espn.com front page | Glyph | 502 | 1357 | 773 | 1370 | 293 |
+| espn.com front page | Firefox | 315 | 1410 | 506 | 853 | 477 |
+| espn.com front page | LibreWolf | 300 | 1483 | 325 | 627 | 241 |
+| espn.com front page | Chrome | - | - | - | - | - |
+| espn.com front page | Glyph no-ubo | 309 | 1824 | 554 | 716 | 446 |
+| amazon.com product page | Glyph | 1241 | 3362 | 1312 | 1179 | 416 |
+| amazon.com product page | Firefox | 855 | 1792 | 865 | 716 | 584 |
+| amazon.com product page | LibreWolf | 950 | 1400 | 967 | 641 | 418 |
+| amazon.com product page | Chrome | 204 | 286 | 206 | 230 | 143 |
+| amazon.com product page | Glyph no-ubo | 1094 | 1654 | 1184 | 648 | 573 |
+| cnn.com front page | Glyph | 2115 | 12272 | 764 | 964 | 228 |
+| cnn.com front page | Firefox | 1036 | 6828 | 1059 | 979 | 285 |
+| cnn.com front page | LibreWolf | 1100 | 1608 | 1142 | 644 | 217 |
+| cnn.com front page | Chrome | 1998 | 3545 | 2078 | 811 | 259 |
+| cnn.com front page | Glyph no-ubo | 1210 | 6366 | 1240 | 787 | 240 |
+| theguardian.com front page | Glyph | 704 | 2816 | 2770 | 1257 | 242 |
+| theguardian.com front page | Firefox | 466 | 718 | 1786 | 909 | 852 |
+| theguardian.com front page | LibreWolf | 508 | 917 | 1125 | 475 | 222 |
+| theguardian.com front page | Chrome | 348 | 1348 | 644 | 397 | 272 |
+| theguardian.com front page | Glyph no-ubo | 585 | 850 | 1612 | 884 | 834 |
+| github.com repository page | Glyph | 999 | 1316 | 656 | 1206 | 262 |
+| github.com repository page | Firefox | 764 | 1028 | 898 | 488 | 232 |
+| github.com repository page | LibreWolf | 742 | 975 | 1108 | 462 | 218 |
+| github.com repository page | Chrome | 864 | 1998 | 468 | 249 | 174 |
+| github.com repository page | Glyph no-ubo | 768 | 964 | 838 | 461 | 236 |
+| developer.mozilla.org article | Glyph | 290 | 565 | 327 | 888 | 180 |
+| developer.mozilla.org article | Firefox | 209 | 298 | 636 | 405 | 144 |
+| developer.mozilla.org article | LibreWolf | 167 | 258 | 308 | 367 | 112 |
+| developer.mozilla.org article | Chrome | 306 | 525 | 362 | 187 | 94 |
+| developer.mozilla.org article | Glyph no-ubo | 264 | 368 | 436 | 353 | 136 |
+| bbc.com/news | Glyph | 613 | 2648 | 564 | 1072 | 232 |
+| bbc.com/news | Firefox | 434 | 1934 | 312 | 689 | 312 |
+| bbc.com/news | LibreWolf | 442 | 1142 | 308 | 489 | 203 |
+| bbc.com/news | Chrome | 488 | 842 | 350 | 278 | 142 |
+| bbc.com/news | Glyph no-ubo | 455 | 520 | 351 | 537 | 263 |
+| imdb.com title page | Glyph | 2092 | 2890 | 2086 | 931 | 218 |
+| imdb.com title page | Firefox | 944 | 13313 | 760 | 1341 | 1946 |
+| imdb.com title page | LibreWolf | 975 | 1767 | 508 | 677 | 212 |
+| imdb.com title page | Chrome | 1514 | 11137 | 428 | 931 | 1190 |
+| imdb.com title page | Glyph no-ubo | 1006 | 14127 | 818 | 1290 | 1877 |
+
+  Every browser made no outbound connection to another machine during the
+  measurements. The requests not in the recording and the hosts refused are
+  mostly each browser's own background requests (Firefox's telemetry,
+  Chrome's component updates). A few launches gave no load event within
+  120 seconds (Glyph on Wikipedia and ESPN, LibreWolf on YouTube and Amazon,
+  `Glyph no-ubo` on BBC, one round each), and the other round measured each
+  of them. The "Remove the replay certificate authority" step logged
+  `certutil -store Root <serial>` finding nothing (`NTE_NOT_FOUND`) and no
+  replay authority left in `LocalMachine\Root`.
+- Feature cost map, `@features`, metrics `startup,memory,sites`, 2 rounds,
+  settings `own`, on the same recording: run 49297395238, passed. Startup and
+  memory:
+
+| Metric | Browser | Median | Min | Max | Spread | Runs |
+|---|---|---:|---:|---:|---:|---:|
+| Cold startup to page load (ms) | Glyph | 2408 | 2275 | 2470 | 8.1% | 6 |
+| Cold startup to page load (ms) | Glyph no-ubo | 2113 | 1989 | 2159 | 8.1% | 5 |
+| Cold startup to page load (ms) | Glyph ubo-default-lists | 2434 | 2393 | 4560 | 89.1% | 6 |
+| Cold startup to page load (ms) | Glyph strict | 2447 | 2313 | 2512 | 8.1% | 6 |
+| Cold startup to page load (ms) | Glyph no-fpp | 2433 | 2344 | 2469 | 5.2% | 6 |
+| Cold startup to page load (ms) | Glyph no-canvas-noise | 2398 | 2322 | 2511 | 7.9% | 6 |
+| Cold startup to page load (ms) | Glyph speculative | 2357 | 2316 | 2436 | 5.1% | 5 |
+| Cold startup to page load (ms) | Glyph no-doh | 2490 | 2420 | 2628 | 8.3% | 6 |
+| Cold startup to page load (ms) | Glyph no-cfg | 2366 | 2154 | 4313 | 91.2% | 6 |
+| Private working set, whole process tree (MB) | Glyph | 953 | 836 | 1070 | 24.6% | 2 |
+| Private working set, whole process tree (MB) | Glyph no-ubo | 428 | 426 | 431 | 1.2% | 2 |
+| Private working set, whole process tree (MB) | Glyph ubo-default-lists | 915 | 813 | 1017 | 22.3% | 2 |
+| Private working set, whole process tree (MB) | Glyph strict | 846 | 846 | 846 | 0.0% | 1 |
+| Private working set, whole process tree (MB) | Glyph no-fpp | 1042 | 832 | 1251 | 40.3% | 2 |
+| Private working set, whole process tree (MB) | Glyph no-canvas-noise | 904 | 844 | 963 | 13.2% | 2 |
+| Private working set, whole process tree (MB) | Glyph speculative | 902 | 834 | 969 | 15.0% | 2 |
+| Private working set, whole process tree (MB) | Glyph no-doh | 931 | 891 | 971 | 8.7% | 2 |
+| Private working set, whole process tree (MB) | Glyph no-cfg | 873 | 761 | 984 | 25.5% | 2 |
+
+  Its real-site medians per feature are in that run's summary and in the
+  pull request (#133). A few Glyph launches gave no load event within
+  120 seconds (one round each, the other round measured them), as in the
+  replay run; the clean-up step again left no replay authority behind.
+
 
 ## Feature cost map
 
