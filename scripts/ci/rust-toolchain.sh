@@ -1,21 +1,36 @@
 #!/usr/bin/env bash
 # Installs the Rust toolchain a Windows build uses and makes it rustup's
-# default: version GLYPH_RUST (set in .github/workflows/build-windows.yml),
-# with the x86_64-pc-windows-msvc standard library.
+# default: the version in build/rust-version.win64 (GLYPH_RUST overrides it),
+# with the x86_64-pc-windows-msvc standard library. Every workflow that
+# builds or configures with build/mozconfig.win64 runs it after bootstrap:
+# build-windows.yml, preflight.yml (windows-cross) and updater-proof.yml.
 #
 #   scripts/ci/rust-toolchain.sh             install, then print rustc -vV
-#   scripts/ci/rust-toolchain.sh check-llvm  after configure: fail when
+#   scripts/ci/rust-toolchain.sh check-llvm  after configure (which fetches
+#                                            clang): fail when
 #                                            rustc's LLVM is newer than the
 #                                            bootstrapped clang's
 #
-# Why the version matters: with GLYPH_CROSS_LTO=1, build/mozconfig optimises
+# Why the version matters: build/mozconfig.win64 sets GLYPH_CROSS_LTO=1, so
+# build/mozconfig optimises
 # Rust and C++ together (cross-language LTO and PGO). The bootstrapped clang
 # then reads the bitcode and profile data rustc's LLVM wrote, which an older
 # LLVM cannot always do: with rustup's stable rustc (LLVM 23) and clang 22 the
 # libxul link failed with "Not an int attribute" (run 47724731318).
+#
+# The version is the one Mozilla builds this Firefox's Windows release with:
+# win64-shippable/opt fetches linux64-rust-cross
+# (taskcluster/kinds/build/windows.yml:615-618), which is 1.95.0
+# (taskcluster/kinds/toolchain/rust.yml:133-157), also MINIMUM_RUST_VERSION
+# (python/mozboot/mozboot/util.py:18), at 162.0. Its LLVM (22) matches the
+# bootstrapped clang (linux64-clang, clang 22:
+# taskcluster/kinds/toolchain/clang.yml:174-188). Check it with each new
+# Firefox version in `version`.
 set -euo pipefail
 
-: "${GLYPH_RUST:?GLYPH_RUST must name a Rust version, like 1.95.0}"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+GLYPH_RUST="${GLYPH_RUST:-$(tr -d '[:space:]' < "$root/build/rust-version.win64")}"
+[[ "$GLYPH_RUST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "rust-toolchain.sh: bad Rust version '$GLYPH_RUST'" >&2; exit 1; }
 target=x86_64-pc-windows-msvc
 
 llvm_major() { sed -nE 's/.*LLVM version:? ([0-9]+)\..*/\1/p; s/.*clang version ([0-9]+)\..*/\1/p' | head -1; }

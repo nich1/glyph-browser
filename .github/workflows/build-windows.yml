@@ -91,18 +91,6 @@ env:
   # build is cross-compiled from the profile (taskcluster/kinds/
   # generate-profile/kind.yml, win64-shippable/opt, at 162.0).
   GLYPH_PGO_BUILD: ${{ github.event_name == 'schedule' || inputs.pgo == true }}
-  # Rust: the version Mozilla builds this Firefox's Windows release with
-  # (taskcluster/kinds/build/windows.yml:615-618, win64-shippable/opt fetches
-  # linux64-rust-cross; taskcluster/kinds/toolchain/rust.yml:133-157, 1.95.0;
-  # also MINIMUM_RUST_VERSION, python/mozboot/mozboot/util.py:18, at 162.0).
-  # Its LLVM is not newer than the bootstrapped clang's (linux64-clang,
-  # clang 22: taskcluster/kinds/toolchain/clang.yml:174-188), so Rust and
-  # C++ can be optimised together: GLYPH_CROSS_LTO=1 makes build/mozconfig
-  # use cross-language LTO and, in PGO builds, Rust PGO, as Mozilla's
-  # release builds do (build/mozconfig, LTO). Change GLYPH_RUST with
-  # `version`.
-  GLYPH_RUST: "1.95.0"
-  GLYPH_CROSS_LTO: "1"
 
 jobs:
   # Scheduled runs only (the nightly's build): when main has not changed
@@ -207,6 +195,17 @@ jobs:
           ./mach --no-interactive bootstrap --application-choice browser
           export PATH="$HOME/.cargo/bin:$PATH"
           bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh"
+
+      # Configure fetches the bootstrapped clang; a rustc whose LLVM is newer
+      # fails here in minutes, not at the end of the build.
+      - name: Check Rust's LLVM against clang's
+        working-directory: firefox-src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig.win64
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          ./mach configure > /dev/null
+          bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh" check-llvm
 
       - name: "PGO 1/3: instrumented build"
         working-directory: firefox-src
@@ -434,6 +433,14 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          # No browser process may outlive the block: one still running would
+          # reach the network once the rules are gone.
+          $left = @(Get-Process -Name glyph -ErrorAction SilentlyContinue)
+          if ($left.Count -gt 0) {
+            "glyph.exe still running ($($left.Id -join ', ')): stopping it before the rules go"
+            $left | Stop-Process -Force
+            Start-Sleep -Seconds 2
+          }
           Get-NetFirewallRule -DisplayName 'glyph-pgo-block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
           "firewall rules left: $(@(Get-NetFirewallRule -DisplayName 'glyph-pgo-block*' -ErrorAction SilentlyContinue).Count)"
           # Lookups made while port 53 was blocked failed, and Windows keeps
@@ -569,10 +576,23 @@ jobs:
           start=$(date +%s)
           ./mach --no-interactive bootstrap --application-choice browser
           # Configure does not bootstrap Rust outside Mozilla's CI, so Rust
-          # and its Windows standard library come from rustup, at GLYPH_RUST.
+          # and its Windows standard library come from rustup, at the version
+          # in build/rust-version.win64.
           export PATH="$HOME/.cargo/bin:$PATH"
           bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh"
           echo "BOOTSTRAP_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # As in pgo-instrumented: configure fetches the bootstrapped clang
+      # (and its llvm-profdata, which the merge below needs), and a rustc
+      # whose LLVM is newer fails here, before the profile is merged.
+      - name: Check Rust's LLVM against clang's
+        working-directory: firefox-src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig.win64
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          ./mach configure > /dev/null
+          bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh" check-llvm
 
       # PGO, stage 3 of 3, starts here: the Windows job's raw profile merged
       # with the bootstrapped clang's llvm-profdata, the one configure uses
@@ -624,9 +644,6 @@ jobs:
           start=$(date +%s)
           ./mach configure
           echo "CONFIGURE_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
-          if [ "${GLYPH_CROSS_LTO:-}" = 1 ]; then
-            bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh" check-llvm
-          fi
 
       - name: Build
         working-directory: firefox-src
@@ -669,18 +686,18 @@ jobs:
                 and f"/clang:-fprofile-use={prof}" in use and jarlogs == [jarlog])
           if not ok:
               sys.exit("the optimised build was not configured with the profile and the jar log")
-          # With GLYPH_CROSS_LTO=1 (build/mozconfig): Rust PGO from the same
-          # profile (build/moz.configure/rust.configure:967-968, :1114-1119)
-          # and cross-language LTO (lto-pgo.configure:449-453, :459-465).
-          if os.environ.get("GLYPH_CROSS_LTO") == "1":
-              rust = list(substs.get("MOZ_RUSTFLAGS_TARGET_LTOABLE") or [])
-              lto = list(substs.get("MOZ_LTO_CFLAGS") or [])
-              print("MOZ_RUSTFLAGS_TARGET_LTOABLE:", rust)
-              print("MOZ_LTO_RUST_CROSS:", substs.get("MOZ_LTO_RUST_CROSS"))
-              print("MOZ_LTO_CFLAGS:", lto)
-              ok = (f"profile-use={prof}" in rust and "-Clinker-plugin-lto" in rust
-                    and substs.get("MOZ_LTO_RUST_CROSS") == "thin")
-              sys.exit(0 if ok else "the optimised build was not configured with Rust PGO and cross-language LTO")
+          # build/mozconfig.win64 sets GLYPH_CROSS_LTO=1 (build/mozconfig): Rust
+          # PGO from the same profile (build/moz.configure/rust.configure:
+          # 967-968, :1114-1119) and cross-language LTO (lto-pgo.configure:
+          # 449-453, :459-465).
+          rust = list(substs.get("MOZ_RUSTFLAGS_TARGET_LTOABLE") or [])
+          lto = list(substs.get("MOZ_LTO_CFLAGS") or [])
+          print("MOZ_RUSTFLAGS_TARGET_LTOABLE:", rust)
+          print("MOZ_LTO_RUST_CROSS:", substs.get("MOZ_LTO_RUST_CROSS"))
+          print("MOZ_LTO_CFLAGS:", lto)
+          ok = (f"profile-use={prof}" in rust and "-Clinker-plugin-lto" in rust
+                and substs.get("MOZ_LTO_RUST_CROSS") == "thin")
+          sys.exit(0 if ok else "the optimised build was not configured with Rust PGO and cross-language LTO")
           PY
           if "$HOME/.mozbuild/clang/bin/llvm-objdump" -h "$OBJDIR/dist/bin/xul.dll" | grep -E '\.lprf[cd]'; then
             echo "the optimised xul.dll still has profile counters" >&2

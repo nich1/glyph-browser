@@ -7,6 +7,13 @@
 # The host also needs msitools (msiextract) and the Rust target
 # x86_64-pc-windows-msvc; the workflow installs both.
 
+# Rust and C++ optimised together (cross-language LTO, and PGO in PGO builds;
+# build/mozconfig, LTO). It needs a rustc whose LLVM is not newer than the
+# bootstrapped clang's: the Rust in build/rust-version.win64, which
+# scripts/ci/rust-toolchain.sh installs and checks in every workflow that
+# uses this file. For a build with another Rust, set GLYPH_CROSS_LTO=0.
+GLYPH_CROSS_LTO="${GLYPH_CROSS_LTO:-1}"
+
 # firefox-src/ sits inside the Glyph checkout (see scripts/fetch.sh).
 . "$topsrcdir/../build/mozconfig"
 

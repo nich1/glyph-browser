@@ -37,9 +37,9 @@ ac_add_options --disable-debug-symbols
 #   :1103-1105; python/mozbuild/mozbuild/rust_commands.py:450-452).
 # - "cross" (cross-language: Rust and C++ optimised together, Rust built with
 #   -Clinker-plugin-lto, rust.configure:1114-1119) when the build's rustc uses
-#   the bootstrapped clang's LLVM. The workflow says so with GLYPH_CROSS_LTO=1
-#   after it installs Mozilla's Rust for this Firefox (GLYPH_RUST in
-#   .github/workflows/build-windows.yml). With rustup's newer stable rustc
+#   the bootstrapped clang's LLVM. build/mozconfig.win64 sets GLYPH_CROSS_LTO=1;
+#   the Windows workflows install Mozilla's Rust for this Firefox
+#   (build/rust-version.win64, scripts/ci/rust-toolchain.sh). With rustup's newer stable rustc
 #   the libxul link failed with "Not an int attribute" (run 47724731318).
 # - Not "full": Mozilla's own Windows x64 and Linux x64 release builds use
 #   full LTO (MOZ_LTO=cross, build/mozconfig.common:25-30, which
