@@ -28,8 +28,9 @@ on), run in name order, and its header says what a stage may define. Likewise
 checks for each feature are modules in `scripts/checks/`. A new feature adds a
 stage or a module instead of editing the middle of a shared script.
 
-`build/mozconfig` in brief: release, optimised, thin link-time optimisation,
-no debug build, **no debug symbols**, no tests, no crash reporter, sccache as
+`build/mozconfig` in brief: release, optimised, link-time optimisation
+(cross-language Rust and C++ on Windows, see "Optimisation flags"), SIMD in
+Rust's text decoder, no debug build, **no debug symbols**, no tests, no crash reporter, sccache as
 the compiler cache, object directory `obj-glyph`. The nightly and release
 builds of Linux and Windows add profile-guided optimisation, which
 `build/mozconfig` turns on from `GLYPH_PGO`: see "Profile-guided
@@ -342,14 +343,28 @@ and its objects are no use to any other build's cache (see "Costs" below).
    (`toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs:3371` skips
    `installDistributionAddons`), so the training runs without it;
 3. `use`: `--enable-profile-use`, with `--with-pgo-profile-path` set to the
-   merged profile and `--with-pgo-jarlog` to the jar log, and the usual thin
-   LTO. `GLYPH_PGO_PROFILE` and `GLYPH_PGO_JARLOG` give the two files; they
+   merged profile and `--with-pgo-jarlog` to the jar log, and the build's
+   usual LTO (see below). `GLYPH_PGO_PROFILE` and `GLYPH_PGO_JARLOG` give the two files; they
    must stay in place for `./mach package` and the MAR, because those read
    the same mozconfig.
 
-PGO is C++ only (not `cross`): Rust's profile would come from rustc's own
-LLVM, which is newer than the bootstrapped clang's `llvm-profdata` (the same
-mismatch that rules out cross-language LTO, `build/mozconfig`).
+**Windows** builds with Rust 1.95.0 (`build/rust-version.win64`) and
+`GLYPH_CROSS_LTO=1` (set in `build/mozconfig.win64`),
+so its PGO and LTO are `cross`: `--enable-profile-generate=cross` and
+`--enable-profile-use=cross` instrument and optimise the Rust code too, and
+`--enable-lto=cross` (thin) optimises Rust and C++ together, as Mozilla's
+release builds do (see "Optimisation flags"). That works because rustc
+1.95.0's LLVM (22) is not newer than the bootstrapped clang's, whose
+`llvm-profdata` merges both languages' profile data and whose linker reads
+rustc's bitcode; `scripts/ci/rust-toolchain.sh check-llvm` checks it right
+after bootstrap in each job of `build-windows.yml`, and after configure in
+`preflight.yml` (windows-cross) and `updater-proof.yml`.
+
+**Linux** (and macOS) stays C++ only, thin LTO without `cross`: it builds
+with rustup's stable Rust, whose LLVM is newer than the bootstrapped
+clang's, so the profile data and bitcode rustc writes are not readable by
+clang's tools (the "Not an int attribute" link failure of run 47724731318,
+`build/mozconfig`).
 
 **Linux** runs all three stages in its one build job. After the "PGO 1/3"
 step, "PGO 2/3" runs the training under Xvfb (as Firefox's Linux profile
@@ -449,6 +464,33 @@ between jobs; it uses cross-language PGO and LTO
 (`assets/<platform>.profdata`, Git LFS), and its source does not say how they
 are made. Glyph trains on every nightly instead, so the profile always
 matches the code it is used for.
+
+## Optimisation flags
+
+How Glyph's Windows build compares with Mozilla's own Windows x64 release
+build of the same Firefox (`win64-shippable/opt`,
+`taskcluster/kinds/build/windows.yml:577-633`, whose mozconfig is
+`browser/config/mozconfigs/win64/release` and the files it reads):
+
+| | Mozilla's release | Glyph (Windows) |
+|---|---|---|
+| Compilers | clang 22 (`linux64-clang`, `taskcluster/kinds/toolchain/clang.yml:174-188`), Rust 1.95.0 (`linux64-rust-cross`, `taskcluster/kinds/toolchain/rust.yml:133-157`) | the same clang, bootstrapped; Rust 1.95.0 from rustup (`build/rust-version.win64`, `scripts/ci/rust-toolchain.sh`) |
+| LTO | `MOZ_LTO=cross` (`build/mozconfig.common:25-30`), which becomes `cross,full` for a PGO build in automation on Windows and Linux x64 (`build/moz.configure/lto-pgo.configure:325-334`) | `cross` (thin) in every build (`GLYPH_CROSS_LTO=1`, set in `build/mozconfig.win64`). Not full: the build step of a PGO build with `cross,full` ran 2 hours on a free runner, then the runner lost contact (run 49343043346) |
+| PGO | C++ and Rust, `--enable-profile-use=cross` (`build/mozconfig.common:27`) | the same in PGO builds (nightly, release, by hand); none in pull-request and push builds |
+| `--enable-rust-simd` | yes (`build/mozconfig.rust:1`) | yes |
+| `--enable-release`, optimise level, Rust opt-level 2 and `codegen-units=1` | defaults of a release build | the same defaults |
+
+Rust's version is what makes cross-language LTO and Rust PGO possible: the
+bootstrapped clang reads the bitcode and profile data rustc's LLVM writes,
+so rustc's LLVM must not be newer than clang's. `scripts/ci/rust-toolchain.sh
+check-llvm` fails the job when it is, minutes in: right after bootstrap in
+`build-windows.yml`, after configure in `preflight.yml` and
+`updater-proof.yml`. Linux and macOS keep thin C++-only LTO and rustup's
+stable Rust.
+
+What is left different, and does not change the code that runs in a page:
+Mozilla builds with debug symbols, the crash reporter, tests, the clang
+static-analysis plugin and `MOZILLA_OFFICIAL`; Glyph builds without them.
 
 ## Getting a build without building
 

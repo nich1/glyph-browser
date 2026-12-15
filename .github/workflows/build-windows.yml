@@ -194,7 +194,18 @@ jobs:
         run: |
           ./mach --no-interactive bootstrap --application-choice browser
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup target add x86_64-pc-windows-msvc
+          bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh"
+
+      # Configure fetches the bootstrapped clang; a rustc whose LLVM is newer
+      # fails here in minutes, not at the end of the build.
+      - name: Check Rust's LLVM against clang's
+        working-directory: firefox-src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig.win64
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          ./mach configure > /dev/null
+          bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh" check-llvm
 
       - name: "PGO 1/3: instrumented build"
         working-directory: firefox-src
@@ -255,6 +266,11 @@ jobs:
   # built the instrumented code.
   pgo-profile:
     needs: pgo-instrumented
+    # Without an if, a job runs only when every job before it succeeded, and
+    # "changed" is skipped outside the schedule: a PGO build run by hand or
+    # from release.yml skipped this job, and its build job then had no
+    # profile to download (run 49325544632).
+    if: ${{ !cancelled() && needs.pgo-instrumented.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 90
     defaults:
@@ -417,16 +433,59 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          # No browser process may outlive the block: one still running would
+          # reach the network once the rules are gone.
+          $left = @(Get-Process -Name glyph -ErrorAction SilentlyContinue)
+          if ($left.Count -gt 0) {
+            "glyph.exe still running ($($left.Id -join ', ')): stopping it before the rules go"
+            $left | Stop-Process -Force
+            Start-Sleep -Seconds 2
+          }
           Get-NetFirewallRule -DisplayName 'glyph-pgo-block*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
           "firewall rules left: $(@(Get-NetFirewallRule -DisplayName 'glyph-pgo-block*' -ErrorAction SilentlyContinue).Count)"
+          # Lookups made while port 53 was blocked failed, and Windows keeps
+          # failed lookups in its cache for a while: the upload right after
+          # this step failed with "Unable to make request: ENOTFOUND" (run
+          # 49302921584, attempt 1). Empty the cache, then wait until the
+          # artifact service's name resolves again.
+          Clear-DnsClientCache
+          $name = 'results-receiver.actions.githubusercontent.com'
+          if ($env:ACTIONS_RESULTS_URL) { $name = ([uri]$env:ACTIONS_RESULTS_URL).Host }
+          $ok = $false
+          foreach ($i in 1..30) {
+            try { Resolve-DnsName $name -ErrorAction Stop | Out-Null; $ok = $true; break } catch { Start-Sleep -Seconds 2 }
+          }
+          if (-not $ok) { throw "$name still does not resolve" }
+          "$name resolves again"
 
       - name: Upload the profile
+        id: upload-profile
+        # A second try below, a minute later, if name lookups are still
+        # failing after the DNS block (see "Restore the network").
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: glyph-windows-x64-pgo-profile
           path: ${{ runner.temp }}/pgo-profile/
           retention-days: 7
           if-no-files-found: error
+
+      - name: Wait before the second try
+        if: steps.upload-profile.outcome == 'failure'
+        shell: pwsh
+        run: |
+          Clear-DnsClientCache
+          Start-Sleep -Seconds 60
+
+      - name: Upload the profile (second try)
+        if: steps.upload-profile.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-windows-x64-pgo-profile
+          path: ${{ runner.temp }}/pgo-profile/
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
 
   build:
     # After the two PGO jobs when they run; at once when they are skipped
@@ -516,12 +575,24 @@ jobs:
         run: |
           start=$(date +%s)
           ./mach --no-interactive bootstrap --application-choice browser
-          # Configure does not bootstrap Rust outside Mozilla's CI, so the
-          # Windows standard library comes from rustup.
+          # Configure does not bootstrap Rust outside Mozilla's CI, so Rust
+          # and its Windows standard library come from rustup, at the version
+          # in build/rust-version.win64.
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup target add x86_64-pc-windows-msvc
-          rustc --version
+          bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh"
           echo "BOOTSTRAP_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # As in pgo-instrumented: configure fetches the bootstrapped clang
+      # (and its llvm-profdata, which the merge below needs), and a rustc
+      # whose LLVM is newer fails here, before the profile is merged.
+      - name: Check Rust's LLVM against clang's
+        working-directory: firefox-src
+        env:
+          MOZCONFIG: ${{ github.workspace }}/build/mozconfig.win64
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          ./mach configure > /dev/null
+          bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh" check-llvm
 
       # PGO, stage 3 of 3, starts here: the Windows job's raw profile merged
       # with the bootstrapped clang's llvm-profdata, the one configure uses
@@ -613,7 +684,20 @@ jobs:
           print("PGO_JARLOG_PATH:", substs.get("PGO_JARLOG_PATH"))
           ok = (substs.get("MOZ_PROFILE_USE") and not substs.get("MOZ_PROFILE_GENERATE")
                 and f"/clang:-fprofile-use={prof}" in use and jarlogs == [jarlog])
-          sys.exit(0 if ok else "the optimised build was not configured with the profile and the jar log")
+          if not ok:
+              sys.exit("the optimised build was not configured with the profile and the jar log")
+          # build/mozconfig.win64 sets GLYPH_CROSS_LTO=1 (build/mozconfig): Rust
+          # PGO from the same profile (build/moz.configure/rust.configure:
+          # 967-968, :1114-1119) and cross-language LTO (lto-pgo.configure:
+          # 449-453, :459-465).
+          rust = list(substs.get("MOZ_RUSTFLAGS_TARGET_LTOABLE") or [])
+          lto = list(substs.get("MOZ_LTO_CFLAGS") or [])
+          print("MOZ_RUSTFLAGS_TARGET_LTOABLE:", rust)
+          print("MOZ_LTO_RUST_CROSS:", substs.get("MOZ_LTO_RUST_CROSS"))
+          print("MOZ_LTO_CFLAGS:", lto)
+          ok = (f"profile-use={prof}" in rust and "-Clinker-plugin-lto" in rust
+                and substs.get("MOZ_LTO_RUST_CROSS") == "thin")
+          sys.exit(0 if ok else "the optimised build was not configured with Rust PGO and cross-language LTO")
           PY
           if "$HOME/.mozbuild/clang/bin/llvm-objdump" -h "$OBJDIR/dist/bin/xul.dll" | grep -E '\.lprf[cd]'; then
             echo "the optimised xul.dll still has profile counters" >&2

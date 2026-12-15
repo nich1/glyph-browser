@@ -255,7 +255,9 @@ jobs:
         run: |
           ./mach --no-interactive bootstrap --application-choice browser
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup target add x86_64-pc-windows-msvc
+          # The Rust build-windows.yml uses (build/rust-version.win64), which
+          # build/mozconfig.win64's cross-language LTO needs.
+          bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh"
 
       - name: Configure for Windows with the updater
         working-directory: firefox-src
@@ -264,6 +266,7 @@ jobs:
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           ./mach configure || { tail -n 150 obj-glyph-win64/config.log; exit 1; }
+          bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh" check-llvm
           python3 ../scripts/ci/check-updater-config.py obj-glyph-win64 release --windows
 
       - name: Build

@@ -29,13 +29,39 @@ ac_add_options --disable-debug
 # with them, free runners lost contact during the libxul link.
 # Crash reports aren't symbolicated yet, so nothing uses them.
 ac_add_options --disable-debug-symbols
-# Speed: thin link-time optimization of the C++ code
-# (build/moz.configure/lto-pgo.configure:255-258). Not "cross", the Rust and C++
-# LTO Mozilla's release builds use: it needs rustc and clang on the same LLVM,
-# and the bootstrapped clang is older than rustc 1.100's LLVM 23, so the
-# libxul link failed with "Not an int attribute" (run 47724731318). Measured
-# with .github/workflows/bench.yml against the build without it.
-ac_add_options --enable-lto=thin
+# Speed: link-time optimisation (build/moz.configure/lto-pgo.configure:254-260).
+# - Thin, C++ only, by default (lto-pgo.configure:382-389 for clang-cl). The
+#   Rust code (gkrust) still gets rustc's own LTO, -Clto with
+#   -Cembed-bitcode=yes, because --enable-release turns off developer options
+#   (moz.configure:212-223; build/moz.configure/rust.configure:1011-1023,
+#   :1103-1105; python/mozbuild/mozbuild/rust_commands.py:450-452).
+# - "cross" (cross-language: Rust and C++ optimised together, Rust built with
+#   -Clinker-plugin-lto, rust.configure:1114-1119) when the build's rustc uses
+#   the bootstrapped clang's LLVM. build/mozconfig.win64 sets GLYPH_CROSS_LTO=1;
+#   the Windows workflows install Mozilla's Rust for this Firefox
+#   (build/rust-version.win64, scripts/ci/rust-toolchain.sh). With rustup's newer stable rustc
+#   the libxul link failed with "Not an int attribute" (run 47724731318).
+# - Not "full": Mozilla's own Windows x64 and Linux x64 release builds use
+#   full LTO (MOZ_LTO=cross, build/mozconfig.common:25-30, which
+#   lto-pgo.configure:325-334 turns into "cross,full" for a PGO build in
+#   automation). On a free runner (4 vCPU, 16 GB and 16 GB of swap) the
+#   build step of a PGO build with "cross,full" ran 2 hours, then the runner
+#   lost contact (run 49343043346); with "cross" it takes about 90 minutes.
+# Measured with .github/workflows/bench.yml (docs/BUILDING.md, "Optimisation
+# flags").
+if [ "${GLYPH_CROSS_LTO:-}" = 1 ]; then
+  ac_add_options --enable-lto=cross
+else
+  ac_add_options --enable-lto=thin
+fi
+
+# Speed: explicit SIMD in encoding_rs, the text decoder every page, script
+# and stylesheet goes through (js/moz.configure:660-688; the simd-accel
+# feature, js/src/rust/moz.build:7-8 and
+# toolkit/library/rust/gkrust-features.mozbuild:27-28). Off unless asked for;
+# Mozilla's official builds ask (build/mozconfig.rust:1, read by
+# build/mozconfig.common:22).
+ac_add_options --enable-rust-simd
 
 # Profile-guided optimisation, for the builds that publish: the scheduled
 # nightly build and release builds (docs/BUILDING.md, "Profile-guided
@@ -47,15 +73,23 @@ ac_add_options --enable-lto=thin
 #   training run wrote (lto-pgo.configure:26-37, --enable-profile-use;
 #   :66-98, --with-pgo-profile-path, which must be an absolute path to a file;
 #   :217-223, --with-pgo-jarlog).
-# C++ only, not "cross": Rust's profile data comes from rustc's own LLVM,
-# which is newer than the bootstrapped clang's llvm-profdata (see LTO above).
+# C++ only by default. With GLYPH_CROSS_LTO=1 (see LTO above) also Rust,
+# "cross", as Mozilla's release builds do (build/mozconfig.common:27;
+# browser/config/mozconfigs/win64/profile-generate:5): rustc then instruments
+# and optimises the Rust code too (lto-pgo.configure:226-248;
+# rust.configure:925-969). The bootstrapped clang's llvm-profdata merges the
+# Rust and C++ profile data, so rustc's LLVM must not be newer than clang's.
+glyph_pgo_mode=
+if [ "${GLYPH_CROSS_LTO:-}" = 1 ]; then
+  glyph_pgo_mode==cross
+fi
 case "${GLYPH_PGO:-}" in
   "") ;;
   generate)
-    ac_add_options --enable-profile-generate
+    ac_add_options "--enable-profile-generate$glyph_pgo_mode"
     ;;
   use)
-    ac_add_options --enable-profile-use
+    ac_add_options "--enable-profile-use$glyph_pgo_mode"
     ac_add_options "--with-pgo-profile-path=${GLYPH_PGO_PROFILE:?GLYPH_PGO=use needs GLYPH_PGO_PROFILE}"
     ac_add_options "--with-pgo-jarlog=${GLYPH_PGO_JARLOG:?GLYPH_PGO=use needs GLYPH_PGO_JARLOG}"
     ;;
@@ -64,6 +98,7 @@ case "${GLYPH_PGO:-}" in
     exit 1
     ;;
 esac
+unset glyph_pgo_mode
 
 ac_add_options --disable-tests
 ac_add_options --disable-crashreporter

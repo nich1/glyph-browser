@@ -5,9 +5,11 @@ How fast and how big Glyph is next to official Firefox of the same version
 way on Windows. The first use is to know where Glyph stands; the second is to
 see how much of any gap with Firefox comes from how Glyph is built. Mozilla's
 release builds use profile-guided optimisation (PGO) and link-time
-optimisation (LTO). Every Glyph build uses thin LTO; the nightly and release
-builds also use PGO, and pull-request and push builds don't
-(`docs/BUILDING.md`, "Profile-guided optimisation"). For that,
+optimisation (LTO). Every Glyph build uses thin LTO, on Windows
+cross-language (Rust and C++ together); the nightly and release builds also
+use PGO, on Windows for Rust too, and pull-request and push builds don't
+(`docs/BUILDING.md`, "Profile-guided optimisation" and "Optimisation
+flags"). For that,
 repeatability across runs matters more than the absolute numbers. Only
 performance and size are measured: no privacy or compatibility scores
 (owner's decision of 2026-12-13).
@@ -965,9 +967,10 @@ policies that are not what any user gets.
 
 For Glyph against Firefox, the summary also gives Glyph's median as a share
 of Firefox's. The two run the same engine at the same version, so a gap
-there comes from how they are built (a push build of Glyph has thin LTO and
-no PGO; the nightly has thin LTO and PGO; Mozilla's release builds use
-both, with their own LTO settings) or from what Glyph turns on or off (uBlock Origin, its
+there comes from how they are built (a push build of Glyph has thin
+cross-language LTO and no PGO; the nightly has thin cross-language LTO and
+PGO of C++ and Rust; Mozilla's release builds use full cross-language LTO
+and the same PGO) or from what Glyph turns on or off (uBlock Origin, its
 settings). LibreWolf is the competitor: next to Firefox it shows what
 another privacy fork of the same engine costs, on its own defaults and with
 settings matched. Chrome is there as an outside reference.
@@ -1003,9 +1006,28 @@ moves a little in Glyph's favour, by less than the spread between the two
 runs of each build. Memory doesn't change: the two kinds of build overlap,
 and Glyph's spread here (up to 29%) is larger than any difference
 (`docs/perf/memory.md` explains what makes up Glyph's number). The rest of
-the Speedometer gap was not traced; Glyph's builds still differ from
-Mozilla's in other ways, among them thin LTO for C++ only and no
-`MOZILLA_OFFICIAL` (`build/mozconfig`).
+the Speedometer gap was not traced then. Glyph's Windows builds then had
+thin LTO for C++ only and PGO for C++ only.
+
+Since pull request #135, Windows builds use Mozilla's Rust (1.95.0),
+cross-language thin LTO and Rust PGO, and `--enable-rust-simd`
+(`docs/BUILDING.md`, "Optimisation flags"). Speedometer as Glyph's median
+over Firefox's in the same run:
+
+| Run | Build | CPU | Own defaults | Matched |
+|---|---|---|---|---|
+| 49385409967 | main's code with PGO, before #135 (build 49343107576) | AMD EPYC 9V45 | 21.35 / 24.41 = 0.87 | 20.85 / 22.64 = 0.92 |
+| 49409659868 | the same build | AMD EPYC 7763 | 11.67 / 13.83 = 0.84 | 11.64 / 11.98 = 0.97 |
+| 49433575546 | #135 with PGO (build 49387512380) | AMD EPYC 9V45 | 18.87 / 20.81 = 0.91 | 19.71 / 19.76 = 1.00 |
+| 49383222662 | #135's build options with PGO (build 49343114823) | AMD EPYC 9V74 | 15.79 / 18.38 = 0.86 | 15.52 / 15.80 = 0.98 |
+
+#135 adds a few points: about 2 to 3 on own defaults and about 5 matched,
+where Glyph reaches Firefox's score. That is near the noise between runs
+(the same build gave 0.87 and 0.84), so read it as "no worse, probably a
+little better". Full LTO, which Mozilla's release builds also use, did not
+fit a free runner (`docs/BUILDING.md`, "Optimisation flags"). Glyph's
+builds still differ from Mozilla's in having no `MOZILLA_OFFICIAL`, no crash
+reporter and no debug symbols (`build/mozconfig`).
 
 ## Noise and limits
 

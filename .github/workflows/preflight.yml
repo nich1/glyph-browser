@@ -165,10 +165,10 @@ jobs:
           start=$(date +%s)
           ./mach --no-interactive bootstrap --application-choice browser
           if [[ "$PLATFORM" == windows-cross ]]; then
-            # Configure does not bootstrap Rust outside Mozilla's CI, so the
-            # Windows standard library comes from rustup (as in build-windows.yml).
-            rustup target add x86_64-pc-windows-msvc
-            rustc --version
+            # Configure does not bootstrap Rust outside Mozilla's CI, so Rust
+            # and its Windows standard library come from rustup, at the
+            # version build-windows.yml uses (build/rust-version.win64).
+            bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh"
           fi
           echo "BOOTSTRAP_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
 
@@ -196,6 +196,11 @@ jobs:
               echo "No firefox-src/$OBJDIR/config.log: configure stopped before writing it, which usually means the mozconfig itself is wrong."
             fi
             exit "$status"
+          fi
+          # build/mozconfig.win64 asks for cross-language LTO, as the Windows
+          # build does: rustc's LLVM must not be newer than clang's.
+          if [[ "$PLATFORM" == windows-cross ]]; then
+            bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh" check-llvm
           fi
 
       - name: Summary
