@@ -14,7 +14,7 @@ Glyph's own branding and patches come in milestone M1 (`docs/PLAN.md`).
 | 3. Toolchains | `./mach --no-interactive bootstrap --application-choice browser` | Mozilla's pinned clang, sysroot, cbindgen, node, sccache and so on, into `~/.mozbuild` |
 | 4. Build | `MOZCONFIG=<abs path>/build/mozconfig ./mach build` | Compiles with the options in `build/mozconfig` into `firefox-src/obj-glyph/` |
 | 5. Package | `MOZCONFIG=<abs path>/build/mozconfig ./mach package` | Writes `obj-glyph/dist/glyph-*.tar.*` (top folder `glyph/`, executable `glyph`) |
-| 6. Check | `python3 ../scripts/check-package.py obj-glyph/dist/glyph-*.tar.* --run` | Confirms `glyph.cfg`, `defaults/pref/glyph-autoconfig.js` (inside `omni.ja`) and `distribution/policies.json` are in the package, then starts the browser headless and reads back every `lockPref` and policy |
+| 6. Check | `python3 ../scripts/check-package.py obj-glyph/dist/glyph-*.tar.* --run` | Confirms `glyph.cfg`, `defaults/pref/glyph-autoconfig.js` (inside `omni.ja`) and `distribution/policies.json` are in the package, then starts the browser headless and reads back every `lockPref`, every `defaultPref` (from before Marionette's recommended preferences, for the ones it changes) and every policy |
 
 Steps 3 to 6 run inside `firefox-src/`. Step 2 first applies the patches in
 `patches/branding/` (Glyph's names) and then `patches/privacy/` (telemetry
