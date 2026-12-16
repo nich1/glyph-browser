@@ -91,9 +91,11 @@ DEFAULTPREF = re.compile(
     re.M,
 )
 
-# Every line that starts a defaultPref( call, parsed or not, to catch a line
-# DEFAULTPREF cannot read (which would otherwise go unchecked).
-DEFAULTPREF_LINE = re.compile(r"^\s*defaultPref\(", re.M)
+# Every lockPref or defaultPref call outside a // comment line, parsed or not,
+# wherever it sits on a line and with or without a space before "(", to catch a
+# call LOCKPREF or DEFAULTPREF cannot read (which would otherwise go unchecked).
+PREF_CALL = re.compile(r"\b(lockPref|defaultPref)\s*\(")
+COMMENT_LINE = re.compile(r"^\s*//.*$", re.M)
 
 # The pref this check's pass line quotes, so CI logs show its value.
 SHOWN_DEFAULT = "media.videocontrols.picture-in-picture.video-toggle.enabled"
@@ -162,10 +164,12 @@ def read_back_args(core):
         _defaults.extend((m[1], json.loads(m[2])) for m in DEFAULTPREF.finditer(text))
         if not _defaults:
             core.fail("found no defaultPref(\"name\", value); lines in settings/glyph.cfg to check")
-        raw = len(DEFAULTPREF_LINE.findall(text))
-        if raw != len(_defaults):
-            core.fail(f"settings/glyph.cfg has {raw} defaultPref( lines but only {len(_defaults)} "
-                      "parse as defaultPref(\"name\", true|false|integer|\"string\"); the rest would go unchecked")
+        calls = [m[1] for m in PREF_CALL.finditer(COMMENT_LINE.sub("", text))]
+        for kind, parsed in (("lockPref", _locks), ("defaultPref", _defaults)):
+            raw = calls.count(kind)
+            if raw != len(parsed):
+                core.fail(f"settings/glyph.cfg has {raw} {kind}( calls but only {len(parsed)} parse as "
+                          f"one {kind}(\"name\", true|false|integer|\"string\"); per line; the rest would go unchecked")
     return {"locks": [name for name, _ in _locks], "defaults": [name for name, _ in _defaults]}
 
 
