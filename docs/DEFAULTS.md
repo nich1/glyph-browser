@@ -7,7 +7,7 @@ How each line of [DECISIONS.md](DECISIONS.md) maps to Firefox settings, checked 
 
 Every location below is a `path:line` in the Firefox 162.0 source tree. "Upstream" is Firefox 162.0's own default on desktop. Measurements of a Glyph build name the version they were made on. A preference can be defined in more than one place: `StaticPrefList.yaml` sets the compiled-in default, `all.js` applies to all apps, and `browser/app/profile/firefox.js` overrides both for desktop Firefox. Where `firefox.js` defines a value, that value is the upstream default.
 
-Totals: 126 preferences (66 `lockPref`, 60 `defaultPref`) and 14 top-level policies.
+Totals: 127 preferences (66 `lockPref`, 61 `defaultPref`) and 14 top-level policies.
 
 ## Summary by decision
 
@@ -49,6 +49,7 @@ Totals: 126 preferences (66 `lockPref`, 60 `defaultPref`) and 14 top-level polic
 | Usability | Theme: dark | Preference | [Theme](#usability-theme) |
 | Usability | New tab widgets that load from the network: hidden | Preferences | [New tab page](#background-connections-new-tab-page) |
 | Usability | Bookmarks toolbar: always shown | Preference | [Bookmarks toolbar](#usability-bookmarks-toolbar) |
+| Usability | Picture-in-Picture: the button on videos hidden; the right-click menu item stays | Preference | [Picture-in-Picture](#usability-picture-in-picture) |
 | Usability | First-run screen: Glyph's screens in about:welcome | Preferences, branding and a patch | [First-run screen](#usability-first-run-screen) |
 
 ## Philosophy: works by default, stricter on demand
@@ -676,6 +677,18 @@ All three are `defaultPref`, not locked, so the user can still pin, edit or remo
 **Why.** Starring a page saves it to the bookmarks toolbar (`browser.bookmarks.defaultLocation` defaults to `toolbar`, `browser/app/profile/firefox.js:1337`), so with Firefox's default a starred page is out of sight on every page but the new tab. Hiding the toolbar (Ctrl+Shift+B, or the toolbar's context menu) writes a user value that outranks this default (`browser/base/content/browser-places.js:1536-1542`).
 
 **Restore Defaults.** Customize's Restore Defaults sets each toolbar to its area's default visibility, and for the bookmarks toolbar writes it into this pref (`browser/components/customizableui/CustomizableUI.sys.mjs:4752-4760`, `browser/base/content/browser.js:3084-3097`). Firefox writes that default out as `newtab` (`CustomizableUI.sys.mjs:443`); `patches/ui/030-restore-defaults-bookmarks-toolbar.patch` takes it from the default branch of this pref instead, so Restore Defaults keeps the toolbar shown.
+
+## Usability: Picture-in-Picture
+
+| Preference | Glyph | Upstream | Verified at |
+|---|---|---|---|
+| `media.videocontrols.picture-in-picture.video-toggle.enabled` | `defaultPref` `false` | `true` (`all.js` has `false`; `firefox.js` overrides it for desktop) | `browser/app/profile/firefox.js:2700`, `modules/libpref/init/all.js:231` |
+
+**What it hides.** The Picture-in-Picture button Firefox draws over a video when the pointer is on it (owner's decision of 2026-12-16). Both the actor that handles the button and the video controls that draw it show it only while this pref and `media.videocontrols.picture-in-picture.enabled` are both true (`toolkit/actors/PictureInPictureChild.sys.mjs:371-373`, `toolkit/content/widgets/videocontrols.js:2490-2495`, `:653-654`).
+
+**What stays.** Picture-in-Picture itself. The video's right-click menu shows "Picture-in-Picture" when `media.videocontrols.picture-in-picture.enabled` is true and the video is not fullscreen and has loaded (`browser/base/content/nsContextMenu.sys.mjs:1143-1151`); that pref is not set by Glyph and stays `true` (`firefox.js:2697`). The menu item sends `MozTogglePictureInPicture` (`browser/actors/ContextMenuChild.sys.mjs:122-134`), which the launcher actor handles without reading the button's pref (`toolkit/actors/PictureInPictureChild.sys.mjs:169-183`).
+
+**Turning it back on.** Settings > Tabs and browsing > Media > "Use Picture-in-Picture" is bound to this pref (`browser/components/preferences/config/tabs-browsing.mjs:570-582`, `:848-863`; label at `browser/locales/en-US/browser/preferences/preferences.ftl:855-857`), shown while `media.videocontrols.picture-in-picture.enabled` is true. Checking it writes a user value, which outranks this default. The Tabs and browsing section is the one Firefox 162 shows: `browser.settings-redesign.enabled` is `true` and locked (`firefox.js:3965`), which turns on every redesigned section (`browser/components/preferences/preferences.js:157-178`, `:493-507`). The button's own "Hide Picture-in-Picture toggle" menu item writes `false` as a user value the same way (`toolkit/components/pictureinpicture/PictureInPicture.sys.mjs:1779-1782`).
 
 ## Usability: First-run screen
 

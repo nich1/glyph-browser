@@ -11,6 +11,9 @@ In the running browser:
 
   - every lockPref("name", value) line of glyph.cfg: the pref is locked and
     has that value;
+  - every defaultPref("name", value) line of glyph.cfg: the pref's default
+    (the value Settings and "Reset" return to) is that value, so a user's
+    choice can still override it;
   - the enterprise policy engine is active and every top-level policy in
     policies.json was accepted, and if DisableFirefoxStudies is set, studies
     (the "Shield" feature) are disallowed; if DisableSystemAddonUpdate is
@@ -22,6 +25,7 @@ A settings file missing from settings/ is not checked.
 """
 
 import json
+import re
 
 from pathlib import Path
 
@@ -73,21 +77,32 @@ def static_checks(pkg, core):
         print("SKIP  settings/policies.json does not exist")
 
 
-# The lockPref lines of glyph.cfg, worked out by read_back_args.
+# The lockPref and defaultPref lines of glyph.cfg, worked out by read_back_args.
 _locks = []
+_defaults = []
+
+DEFAULTPREF = re.compile(
+    r'^\s*defaultPref\(\s*"([^"]+)"\s*,\s*(true|false|-?\d+|"(?:[^"\\]|\\.)*")\s*\)\s*;',
+    re.M,
+)
 
 READ_BACK = """
-const names = args;
 const P = Services.prefs;
-const read = n => {
-  switch (P.getPrefType(n)) {
-    case P.PREF_BOOL: return P.getBoolPref(n);
-    case P.PREF_INT: return P.getIntPref(n);
-    case P.PREF_STRING: return P.getStringPref(n);
-    default: return null;
+const D = P.getDefaultBranch("");
+const read = (branch, n) => {
+  try {
+    switch (P.getPrefType(n)) {
+      case P.PREF_BOOL: return branch.getBoolPref(n);
+      case P.PREF_INT: return branch.getIntPref(n);
+      case P.PREF_STRING: return branch.getStringPref(n);
+      default: return null;
+    }
+  } catch (e) {
+    return null;  // no value on that branch
   }
 };
-out.prefs = names.map(n => [n, P.prefIsLocked(n), read(n)]);
+out.prefs = args.locks.map(n => [n, P.prefIsLocked(n), read(P, n)]);
+out.defaultPrefs = args.defaults.map(n => [n, read(D, n)]);
 out.policyStatus = Services.policies.status;
 out.policyActive = Services.policies.ACTIVE;
 out.policies = Object.keys(Services.policies.getActivePolicies() || {});
@@ -99,11 +114,16 @@ out.feedbackAllowed = Services.policies.isAllowed("feedbackCommands");
 
 def read_back_args(core):
     _locks.clear()
+    _defaults.clear()
     if CFG.is_file():
-        _locks.extend((m[1], json.loads(m[2])) for m in core.LOCKPREF.finditer(CFG.read_text()))
+        text = CFG.read_text()
+        _locks.extend((m[1], json.loads(m[2])) for m in core.LOCKPREF.finditer(text))
         if not _locks:
             core.fail("found no lockPref(\"name\", value); lines in settings/glyph.cfg to check")
-    return [name for name, _ in _locks]
+        _defaults.extend((m[1], json.loads(m[2])) for m in DEFAULTPREF.finditer(text))
+        if not _defaults:
+            core.fail("found no defaultPref(\"name\", value); lines in settings/glyph.cfg to check")
+    return {"locks": [name for name, _ in _locks], "defaults": [name for name, _ in _defaults]}
 
 
 def check_read_back(got, core):
@@ -121,6 +141,17 @@ def check_read_back(got, core):
         first = locks[0]
         ok(f"all {len(locks)} lockPref values from glyph.cfg are locked and set "
            f"(e.g. {first[0]} = {json.dumps(first[1])})")
+
+    defaults = _defaults
+    bad = [
+        f"{name}: default={value!r}, want {want!r}"
+        for (name, want), (_, value) in zip(defaults, got["defaultPrefs"])
+        if type(value) is not type(want) or value != want
+    ]
+    if bad:
+        fail("defaultPref values from glyph.cfg not the browser's defaults:\n      " + "\n      ".join(bad))
+    elif defaults:
+        ok(f"all {len(defaults)} defaultPref values from glyph.cfg are the browser's defaults")
 
     if POLICIES.is_file():
         wanted = json.loads(POLICIES.read_text())["policies"]
