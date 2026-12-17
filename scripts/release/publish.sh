@@ -286,6 +286,11 @@ EOF
   files
   expect "release: the draft fails" "could not create" fail rel GH_TAG_AT="$sha" GH_CREATE_RC=1
   if grep -qF "release edit" "$t/gh.log"; then bad "release: published after a failed draft"; else ok "release: nothing published after a failed draft"; fi
+  v=1.0.0-161.0.1; files
+  expect "release, 1.0: a pushed tag" "Published Glyph 1.0.0 (Firefox 161.0.1)" pass rel GH_TAG_AT="$sha"
+  if grep -qF -- "--prerelease" "$t/gh.log"; then bad "release, 1.0: marked pre-release" "$(cat "$t/gh.log")"
+  elif grep -qF -- "--draft" "$t/gh.log" && grep -qF "release edit v$v --repo nich1/glyph-browser --draft=false" "$t/gh.log"; then ok "release, 1.0: draft, not pre-release, then published"
+  else bad "release, 1.0: gh calls" "$(cat "$t/gh.log")"; fi
 
   if ((fails)); then echo "publish.sh selftest: $fails failed"; return 1; fi
   echo "publish.sh selftest: all passed"
