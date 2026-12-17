@@ -2,7 +2,7 @@
 
 Glyph is a desktop browser built on Firefox (Gecko). It removes all telemetry, bundles uBlock Origin, and ships defaults that work out of the box, with stricter protection a click away. The decisions behind it are in [DECISIONS.md](DECISIONS.md).
 
-**v1 means:** signed builds for Windows, macOS and Linux that update themselves, follow every Firefox security release within days, and play Netflix. Spotify is not a v1 requirement (DECISIONS, *Works by default*).
+**v1 means:** signed builds for Windows, macOS and Linux that update themselves, follow every Firefox security release within days, and play Netflix. Spotify is not a v1 requirement (DECISIONS, *Works by default*). Glyph 1.0, the version number, ships before this bar is met: without code signing, macOS updates or a Linux distribution package, which stay goals for later releases (DECISIONS, *Versions*, chosen 2026-12-17).
 
 ## How the repository is shaped
 
@@ -78,7 +78,7 @@ Four spikes. Each answers one question within a fixed effort budget before we bu
 - A patch that no longer applies opens an issue naming that patch, for an agent to fix.
 - Security releases take a fast lane, targeting a release within 72 hours of Mozilla's.
 
-**v1 = M1 to M5 complete on all three platforms.**
+**v1 = M1 to M5 complete on all three platforms.** (The plan's v1, not version 1.0; see the top of this page.)
 
 ## Tonight's workstreams (after the weekly reset at 06:00 UTC)
 

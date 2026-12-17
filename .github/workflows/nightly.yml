@@ -462,7 +462,7 @@ jobs:
           {
             echo "Nightly build of Glyph from \`main\` at $SHA, based on Firefox $base."
             echo
-            echo "**For testing, not everyday use.** The Windows installer (\`$exe\`, Windows 10 and 11, 64-bit) installs over a beta or an earlier nightly and keeps your profile. Builds aren't code-signed: if SmartScreen warns, choose More info, then Run anyway. Report what breaks in Issues, with the file name below."
+            echo "**For testing, not everyday use.** The Windows installer (\`$exe\`, Windows 10 and 11, 64-bit) installs over a release or an earlier nightly and keeps your profile. Builds aren't code-signed: if SmartScreen warns, choose More info, then Run anyway. Report what breaks in Issues, with the file name below."
             echo
             echo "**Updates.** An installed nightly checks for the next nightly every 6 hours, downloads it in the background and installs it when you restart Glyph. The \`.complete.mar\` files are those updates, signed with Glyph's key. The Linux tarball updates itself too; macOS doesn't yet."
             echo

@@ -218,6 +218,10 @@ selftest() {
     if grep -qF -- "$want" <<<"$out"; then ok "notes: '$want'"; else bad "notes: no '$want'" "$out"; fi
   done
   if grep -q '@[A-Z_]*@' <<<"$out"; then bad "notes: a placeholder is left" "$out"; else ok "notes: every placeholder filled"; fi
+  out="$(cd "$r" && "${n[@]}" --tag v1.0.0-161.0.1 2>&1)" || true
+  if grep -qF "This is a beta" <<<"$out"; then bad "notes, 1.0: the beta line is left in" "$out"
+  elif grep -qF "Glyph 1.0.0-161.0.1" <<<"$out" && grep -qF "based on Firefox 161.0.1." <<<"$out"; then ok "notes, 1.0: no beta line"
+  else bad "notes, 1.0: not filled in" "$out"; fi
   expect "notes: another Firefox base" "version at" fail env -C "$r" "${n[@]}" --tag v0.1.1-161.0.2
   expect "notes: first release, no previous tag" "- feat: the first beta" pass \
     env -C "$r" bash "$here/publish.sh" notes --sha "$first" --run 1 --repo nich1/glyph-browser --tag v0.1.0-161.0.1
@@ -282,6 +286,11 @@ EOF
   files
   expect "release: the draft fails" "could not create" fail rel GH_TAG_AT="$sha" GH_CREATE_RC=1
   if grep -qF "release edit" "$t/gh.log"; then bad "release: published after a failed draft"; else ok "release: nothing published after a failed draft"; fi
+  v=1.0.0-161.0.1; files
+  expect "release, 1.0: a pushed tag" "Published Glyph 1.0.0 (Firefox 161.0.1)" pass rel GH_TAG_AT="$sha"
+  if grep -qF -- "--prerelease" "$t/gh.log"; then bad "release, 1.0: marked pre-release" "$(cat "$t/gh.log")"
+  elif grep -qF -- "--draft" "$t/gh.log" && grep -qF "release edit v$v --repo nich1/glyph-browser --draft=false" "$t/gh.log"; then ok "release, 1.0: draft, not pre-release, then published"
+  else bad "release, 1.0: gh calls" "$(cat "$t/gh.log")"; fi
 
   if ((fails)); then echo "publish.sh selftest: $fails failed"; return 1; fi
   echo "publish.sh selftest: all passed"
