@@ -218,6 +218,10 @@ selftest() {
     if grep -qF -- "$want" <<<"$out"; then ok "notes: '$want'"; else bad "notes: no '$want'" "$out"; fi
   done
   if grep -q '@[A-Z_]*@' <<<"$out"; then bad "notes: a placeholder is left" "$out"; else ok "notes: every placeholder filled"; fi
+  out="$(cd "$r" && "${n[@]}" --tag v1.0.0-161.0.1 2>&1)" || true
+  if grep -qF "This is a beta" <<<"$out"; then bad "notes, 1.0: the beta line is left in" "$out"
+  elif grep -qF "Glyph 1.0.0-161.0.1" <<<"$out" && grep -qF "based on Firefox 161.0.1." <<<"$out"; then ok "notes, 1.0: no beta line"
+  else bad "notes, 1.0: not filled in" "$out"; fi
   expect "notes: another Firefox base" "version at" fail env -C "$r" "${n[@]}" --tag v0.1.1-161.0.2
   expect "notes: first release, no previous tag" "- feat: the first beta" pass \
     env -C "$r" bash "$here/publish.sh" notes --sha "$first" --run 1 --repo nich1/glyph-browser --tag v0.1.0-161.0.1

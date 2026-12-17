@@ -9,7 +9,7 @@ that build it are listed at the end. Part of M4 (release pipeline) and M5
 
 - [DECISIONS.md](DECISIONS.md): Versions (tags `v<Glyph's number>-<Firefox
   version>`, like `v0.1.1-161.0.1`, since 2026-12-07; the in-browser version
-  stays Firefox's), Channels (beta releases and a nightly),
+  stays Firefox's), Channels (releases, labelled Beta before 1.0, and a nightly),
   Updates (feed at `nich1.github.io/glyph-updates`, release and nightly update
   channels, per-user Windows install, complete MARs only, only the Linux
   tarball updates itself, signing key in a GitHub secret), Code signing
@@ -246,8 +246,9 @@ Names follow `v0.1.0-beta.1`'s pattern, with the version of DECISIONS.md, Versio
 The `publish` job:
 
 1. writes `SHA256SUMS` over the **signed** MARs and the three packages;
-2. fills the notes template: the title "Glyph 0.1.1 Beta (Firefox 161.0.1)"
-   ("Beta" is a label until 1.0, DECISIONS.md, Versions),
+2. fills the notes template: the title "Glyph 1.0.0 (Firefox 162.0)", or
+   "Glyph 0.1.1 Beta (Firefox 161.0.1)" before 1.0 ("Beta" is a label until
+   1.0, DECISIONS.md, Versions),
    what changed since the previous `v*` tag (first lines of the commits),
    install notes per platform (SmartScreen on Windows, the macOS approval
    above, "extract and run `glyph`" on Linux), and how to check
@@ -257,8 +258,9 @@ The `publish` job:
    Files, see [Installing for all users](https://github.com/nich1/glyph-browser#installing-for-all-users);
    every update will then ask for administrator permission.";
 3. creates the release as a **draft** with every asset, then publishes it,
-   so the release page never shows half the files. It is marked pre-release
-   while Glyph is in beta, as `v0.1.0-beta.1` is.
+   so the release page never shows half the files. Before 1.0 it is marked
+   pre-release, as `v0.1.0-beta.1` is; from 1.0 on it is not, and the notes
+   leave out the beta line.
 
 The owner can edit the notes afterwards; nothing reads them back.
 
