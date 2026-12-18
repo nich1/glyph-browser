@@ -17,9 +17,11 @@ which also has a `SHA256SUMS` file to check the download against.
   runs. Click **More info**, then **Run anyway**.
 - **macOS** (Apple silicon; Intel Macs are not supported yet):
   `glyph-1.0.0-162.0-macos-arm64.dmg`. Glyph is not signed by Apple yet, so
-  macOS stops it the first time you open it. Choose **Done**, then open System
-  Settings, Privacy & Security, and choose **Open Anyway** next to the message
-  about Glyph. You do this once per install.
+  macOS stops it the first time. Open the disk image, drag Glyph to
+  Applications and open it. When macOS says it can't verify Glyph, choose
+  **Done**. Open System Settings, then Privacy & Security, scroll down to
+  Security, and choose **Open Anyway** next to the message about Glyph.
+  Confirm with your password. You do this once per install.
 - **Linux** (x86-64): `glyph-1.0.0-162.0-linux-x86_64.tar.xz`. Extract it and
   run `glyph` in the extracted folder. There is no distribution package yet.
 - **Updates:** Glyph on Windows and the Linux tarball check for a new release
@@ -28,8 +30,9 @@ which also has a `SHA256SUMS` file to check the download against.
   release from its disk image. 0.1.0 Beta 1 has no updater, so install 1.0
   over it by hand.
 - **Testers:** nightly pre-releases are under the `nightly` tag: each is the
-  newest nightly build of `main` that passed the Windows test. They update
-  themselves on their own nightly channel and are for testing, not daily use.
+  newest nightly build of `main` that passed the Windows test. On Windows and
+  Linux they update themselves on their own nightly channel. They are for
+  testing, not daily use.
 
 ## Installing for all users
 
@@ -56,8 +59,9 @@ install, which asks to run as administrator when it cannot write there).
 Installers you run later find this copy and install over it, asking for
 permission each time (`patches/updater/020-windows-per-user-install.patch`).
 
-**Every update will then ask for administrator permission too.** Glyph's updater must write to the folder Glyph is
-installed in, and when it cannot, it asks Windows to run it as administrator
+**Every update will then ask for administrator permission too.** Glyph's
+updater must write to the folder Glyph is installed in, and when it cannot,
+it asks Windows to run it as administrator
 (`toolkit/mozapps/update/updater/updater.cpp:4336-4339` and `:4602`). Firefox
 avoids that prompt with the Mozilla Maintenance Service, which it uses only for
 installs in Program Files (`updater.cpp:4341-4347`), but that service runs only
