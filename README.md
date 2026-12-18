@@ -7,31 +7,37 @@ first launch.
 
 ## Download
 
-The current release is **Glyph 0.1.0 Beta, based on Firefox 161.0.1**. It is a
-beta: expect rough edges.
+The current release is **Glyph 1.0, based on Firefox 162.0** (tag
+`v1.0.0-162.0`). Download it from
+[GitHub Releases](https://github.com/nich1/glyph-browser/releases/tag/v1.0.0-162.0),
+which also has a `SHA256SUMS` file to check the download against.
 
-- **Windows:** download the installer from
-  [GitHub Releases](https://github.com/nich1/glyph-browser/releases/tag/v0.1.0-beta.1)
-  (tag `v0.1.0-beta.1`, with a `SHA256SUMS` file) or from
-  <https://www.nicholasrtaylor.com/downloads>.
-  The installer is not signed yet, so Windows SmartScreen warns you before it
+- **Windows** (10 and 11, 64-bit): `glyph-1.0.0-162.0-win64-setup.exe`. The
+  installer is not code-signed yet, so Windows SmartScreen warns you before it
   runs. Click **More info**, then **Run anyway**.
-- **Linux and macOS:** no download yet. Both are planned. Contributors can
-  take a Linux build from CI ([docs/BUILDING.md](docs/BUILDING.md), "Getting a
-  build without building").
-- **Testers:** nightly pre-releases are starting, under the `nightly` tag:
-  each is the newest nightly build of `main` that passed the Windows test,
-  built with profile-guided optimisation. They are for testing, not daily use.
-- **Updates:** Glyph does not update itself yet. Install each new release
-  over the old one; a built-in updater is planned.
+- **macOS** (Apple silicon; Intel Macs are not supported yet):
+  `glyph-1.0.0-162.0-macos-arm64.dmg`. Glyph is not signed by Apple yet, so
+  macOS stops it the first time you open it. Choose **Done**, then open System
+  Settings, Privacy & Security, and choose **Open Anyway** next to the message
+  about Glyph. You do this once per install.
+- **Linux** (x86-64): `glyph-1.0.0-162.0-linux-x86_64.tar.xz`. Extract it and
+  run `glyph` in the extracted folder. There is no distribution package yet.
+- **Updates:** Glyph on Windows and the Linux tarball check for a new release
+  every 6 hours, download it in the background and install it when you
+  restart Glyph. Glyph on macOS does not update itself yet: install each new
+  release from its disk image. 0.1.0 Beta 1 has no updater, so install 1.0
+  over it by hand.
+- **Testers:** nightly pre-releases are under the `nightly` tag: each is the
+  newest nightly build of `main` that passed the Windows test. They update
+  themselves on their own nightly channel and are for testing, not daily use.
 
 ## Installing for all users
 
 The installer installs Glyph for your Windows account only, in
 `%LOCALAPPDATA%\Programs\Glyph`, so it needs no administrator permission. It
-offers no Program Files choice. (This is the installer of the nightlies built
-from 7 December 2026 on and of the next beta; the 0.1.0 Beta 1 installer
-still installs in Program Files.)
+offers no Program Files choice. (This is the installer of 1.0 and of the
+nightlies built from 7 December 2026 on; the 0.1.0 Beta 1 installer still
+installs in Program Files.)
 
 To install for every account on the PC instead, open PowerShell in the folder
 with the installer and run it with the install folder on its command line:
@@ -41,7 +47,7 @@ Start-Process .\glyph-setup.exe -ArgumentList '/InstallDirectoryPath="C:\Program
 ```
 
 where `glyph-setup.exe` is the installer you downloaded (for example
-`glyph-nightly-20261208-1a2b3c4-win64-setup.exe`). With this option the installer
+`glyph-1.0.0-162.0-win64-setup.exe`). With this option the installer
 runs without its window, and Windows asks once for administrator permission,
 because your account cannot write to Program Files
 (`toolkit/mozapps/installer/windows/nsis/common.nsh:5439-5443` and
@@ -50,8 +56,7 @@ install, which asks to run as administrator when it cannot write there).
 Installers you run later find this copy and install over it, asking for
 permission each time (`patches/updater/020-windows-per-user-install.patch`).
 
-**Every update will then ask for administrator permission too,** once Glyph
-updates itself (planned). Glyph's updater must write to the folder Glyph is
+**Every update will then ask for administrator permission too.** Glyph's updater must write to the folder Glyph is
 installed in, and when it cannot, it asks Windows to run it as administrator
 (`toolkit/mozapps/update/updater/updater.cpp:4336-4339` and `:4602`). Firefox
 avoids that prompt with the Mozilla Maintenance Service, which it uses only for
