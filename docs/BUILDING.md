@@ -34,8 +34,8 @@ Rust's text decoder, no debug build, **no debug symbols**, no tests, no crash re
 the compiler cache, object directory `obj-glyph`. The nightly and release
 builds of Linux and Windows add profile-guided optimisation, which
 `build/mozconfig` turns on from `GLYPH_PGO`: see "Profile-guided
-optimisation" below. No updater, until the owner commits Glyph's update
-certificates to `keys/update/`: see "The updater gate" below.
+optimisation" below. The updater is built, because `keys/update/` holds
+Glyph's update certificates: see "The updater gate" below.
 
 ## The updater gate
 
@@ -507,7 +507,8 @@ cd glyph-build && tar -xf glyph-*.tar.* && ./glyph/glyph
 Artifacts expire after 7 days; if the latest green run is older, there is
 nothing to download. Check which commit the run built: a run from before
 `scripts/apply.sh` existed is stock Firefox without Glyph's settings. Builds
-are unsigned and have no updater (see "The updater gate").
+are not code-signed; their updater is on the nightly channel (see "The
+updater gate").
 
 ## CI constraints
 
