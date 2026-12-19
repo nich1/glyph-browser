@@ -139,7 +139,7 @@ http://glyph-stricter.test, with GlyphStrict turned on and off by the script:
 uBlock Origin missing takes the same path as disabled (no WebExtensionPolicy)
 and is not run separately: Glyph's policy does not allow uninstalling it.
 
-Stock Firefox 162.0, or a Glyph build without patch 090, fails "the trust
+Stock Firefox 162.0.1, or a Glyph build without patch 090, fails "the trust
 panel has #glyph-shield-section" (and stock Firefox, with no uBlock Origin
 bundled, "the bundled uBlock Origin is running"), while the harness checks
 pass; tests/runtime/shield.md shows the run. A build without patch
