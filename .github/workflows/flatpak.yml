@@ -10,8 +10,8 @@
 # (scripts/ci/flatpak.sh build), installs it, and tests the installed app:
 # - the files: no updater program, is-packaged-app present, the
 #   DisableAppUpdate policy set (flatpak/disable-updates.py);
-# - it starts, loads a local page into a screenshot and quits, and makes its
-#   profile in its own data folder;
+# - it starts and makes its profile in its own data folder; under
+#   Marionette it loads a local page and quits when asked;
 # - Glyph's updater is off in it and its update feed is never asked, under
 #   Marionette with every request sent to a refusing proxy
 #   (tests/runtime/flatpak_check.py --flatpak);
@@ -135,52 +135,34 @@ jobs:
           test -f "$FILES/share/icons/hicolor/128x128/apps/$APP_ID.png"
           echo "No updater, is-packaged-app, DisableAppUpdate true; desktop file, metainfo and icon in place."
 
-      # Starts, loads a local page into a screenshot, quits. The page and the
-      # screenshot are in ~/Downloads, the one host folder the app may write
-      # (--filesystem=xdg-download). The profile must be in the app's own
-      # data folder.
-      - name: DIAG screenshot variants
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          dpkg -l | grep -i portal || true
-          mkdir -p "$HOME/Downloads"
-          page="$HOME/Downloads/diag.html"
-          echo '<!doctype html><title>diag</title><h1>x</h1>' > "$page"
-          try() { # label args...
-            local label="$1"; shift
-            rm -f "$HOME/Downloads/diag.png"
-            dbus-run-session -- timeout 75 flatpak run --user "$@" "$APP_ID" --headless --screenshot "$HOME/Downloads/diag.png" "file://$page" > "$RUNNER_TEMP/diag-$label.log" 2>&1 &
-            local pid=$!
-            sleep 40
-            echo "=== $label: processes at 40 s"
-            ps -eLo pid,tid,stat,wchan:32,comm,args | grep -E 'glyph|bwrap|flatpak|portal|dbus' | grep -v grep | cut -c1-220 || true
-            wait $pid; echo "=== $label: exit $?"; ls -l "$HOME/Downloads/diag.png" 2>&1
-            tail -40 "$RUNNER_TEMP/diag-$label.log"
-          }
-          try default
-          try log --env=MOZ_LOG=timestamp,sync,Widget:4,WidgetPopup:0,nsHttp:0,ProcessIsolation:0,Dmabuf:0,WidgetWayland:0,LookAndFeel:4,Portal:5,GIO:5
-          try noportalpref --env=GTK_USE_PORTAL=0 --env=MOZ_DBUS_REMOTE=0
-          try nodbus --no-session-bus
-          sudo apt-get remove -y -qq xdg-desktop-portal xdg-desktop-portal-gtk > /dev/null 2>&1 || true
-          try noportalpkg
-          find "$HOME/.var/app/$APP_ID" -maxdepth 5 | head -50
-
+      # Starts with its default profile, which must be made in the app's own
+      # data folder, ~/.var/app/<app ID> (Flatpak points XDG_CONFIG_HOME
+      # there), then is stopped. Loading a page and quitting on its own are
+      # checked in the next step, under Marionette. (A headless --screenshot
+      # run hung inside the Flatpak on the runner with its pages loaded,
+      # runs 50523052829 and 50524373836, so it is not used.)
       - name: Smoke test
-        continue-on-error: true
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/Downloads"
-          page="$HOME/Downloads/glyph-flatpak-smoke.html"
-          shot="$HOME/Downloads/glyph-flatpak-smoke.png"
-          echo '<!doctype html><title>smoke</title><body style="background:#0aa"><h1>Glyph Flatpak</h1>' > "$page"
-          dbus-run-session -- timeout 180 flatpak run --user "$APP_ID" --version
-          dbus-run-session -- timeout 180 flatpak run --user "$APP_ID" --headless --screenshot "$shot" "file://$page"
-          test -s "$shot"
-          ls -l "$shot"
-          times="$(find "$HOME/.var/app/$APP_ID" -name times.json)"
-          [ -n "$times" ] || { echo "No profile under ~/.var/app/$APP_ID." >&2; find "$HOME/.var/app/$APP_ID" -maxdepth 4 >&2 || true; exit 1; }
-          echo "Profile: $(dirname "$times")"
+          dbus-run-session -- timeout 120 flatpak run --user "$APP_ID" --version
+          dbus-run-session -- timeout 150 flatpak run --user "$APP_ID" --headless about:blank > "$RUNNER_TEMP/smoke.log" 2>&1 &
+          pid=$!
+          times=""
+          for _ in $(seq 1 120); do
+            times="$(find "$HOME/.var/app/$APP_ID" -name times.json 2> /dev/null | head -n 1)"
+            [ -z "$times" ] || break
+            kill -0 "$pid" 2> /dev/null || break
+            sleep 1
+          done
+          running=yes
+          kill -0 "$pid" 2> /dev/null || running=no
+          flatpak kill "$APP_ID" || true
+          wait "$pid" || true
+          tail -20 "$RUNNER_TEMP/smoke.log"
+          [ -n "$times" ] || { echo "No profile under ~/.var/app/$APP_ID." >&2; find "$HOME/.var/app/$APP_ID" -maxdepth 5 >&2 || true; exit 1; }
+          [ "$running" = yes ] || { echo "Glyph exited before it was stopped." >&2; exit 1; }
+          echo "Started; profile made at $(dirname "$times")"
+          ls "$(dirname "$times")"
 
       # Glyph's updater is off in the Flatpak; the controls on the plain
       # tarball show the check finds an update request when there is one,

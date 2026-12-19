@@ -35,8 +35,9 @@ updater" when --packaged yes, or "disabled by policy" otherwise
 control that shows this check can fail), the feed's host must be asked.
 
 With --flatpak it also checks that it runs inside a Flatpak (/.flatpak-info
-exists), that a local page in DIR loads, and that the profile was created
-(times.json, written when a profile is first used).
+exists), that a local page in DIR loads, that the profile was created
+(times.json, written when a profile is first used), and that the browser
+quits when Marionette asks it to (exit status 0, not killed).
 
 Test-only prefs, in the profile: app.update.disabledForTesting false, since
 Marionette's recommended prefs set it to true and the update service is
@@ -154,13 +155,15 @@ def run_checks(run, net, args, check):
             while time.time() - start < 30 and not feed_requests(proxy, host):
                 time.sleep(0.5)
             got = feed_requests(proxy, host)
-            check(f"the update check asked {host} (control)", got, proxy.seen)
+            check(f"the update check asked {host} (control)", got,
+                  "hosts asked: " + ", ".join(sorted({s[2] for s in proxy.seen})))
         else:
             while time.time() - start < 20:
                 time.sleep(0.5)
             waited = time.time() - start
             check("watched for an update request for 20 seconds", waited >= 20, f"{waited:.1f} s")
-            check(f"no request to the update feed's host {host}", not feed_requests(proxy, host), proxy.seen)
+            check(f"no request to the update feed's host {host}", not feed_requests(proxy, host),
+                  "hosts asked: " + ", ".join(sorted({s[2] for s in proxy.seen})))
             want_status = "NO_UPDATER" if want_packaged else "UPDATE_DISABLED_BY_POLICY"
             check(f"the About window's check ends at {want_status}", about.get("status") == want_status, about)
 
@@ -168,14 +171,20 @@ def run_checks(run, net, args, check):
             check("runs inside a Flatpak (/.flatpak-info)", state["flatpakInfo"] is True, state["flatpakInfo"])
             page = work / "page.html"
             page.write_text(PAGE, encoding="utf-8")
+            browser.send("Marionette:SetContext", {"value": "content"})
             browser.send("WebDriver:Navigate", {"url": page.as_uri()})
             title = browser.script("content", "return document.title;")
             check("a local page loads", title == "Glyph Flatpak smoke test", title)
         print(f"Requests the proxy saw: {proxy.seen}")
     finally:
+        proc = browser.proc
         browser.stop()
         proxy.shutdown()
     if args.flatpak:
+        # Browser.stop asks Marionette to quit, and kills the browser only
+        # if it has not exited 30 seconds later.
+        check("the browser quits when asked", proc is not None and proc.returncode == 0,
+              None if proc is None else f"exit {proc.returncode}")
         profile = browser.profile
         check("the profile was created (times.json)", (profile / "times.json").is_file(),
               sorted(p.name for p in profile.iterdir()))
