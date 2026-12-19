@@ -22,7 +22,7 @@
 # win64-shippable/opt fetches linux64-rust-cross
 # (taskcluster/kinds/build/windows.yml:615-618), which is 1.95.0
 # (taskcluster/kinds/toolchain/rust.yml:133-157), also MINIMUM_RUST_VERSION
-# (python/mozboot/mozboot/util.py:18), at 162.0. Its LLVM (22) matches the
+# (python/mozboot/mozboot/util.py:18), at 162.0.1. Its LLVM (22) matches the
 # bootstrapped clang (linux64-clang, clang 22:
 # taskcluster/kinds/toolchain/clang.yml:174-188). Check it with each new
 # Firefox version in `version`.

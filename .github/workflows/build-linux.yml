@@ -75,7 +75,7 @@ permissions:
 # mach ends a build with a desktop notification; on a macOS runner
 # terminal-notifier hung for 3.5 hours after a finished build until the job
 # timed out. MOZ_NOSPAM turns the notification off
-# (python/mozbuild/mozbuild/base.py:652 at 162.0).
+# (python/mozbuild/mozbuild/base.py:652 at 162.0.1).
 env:
   MOZ_NOSPAM: "1"
 
@@ -261,7 +261,7 @@ jobs:
 
       # PGO, stage 1 of 3: an instrumented build (GLYPH_PGO=generate in
       # build/mozconfig), packaged as mach's own PGO build packages it
-      # (python/mozbuild/mozbuild/build_commands.py:343-352 at 162.0).
+      # (python/mozbuild/mozbuild/build_commands.py:343-352 at 162.0.1).
       - name: "PGO 1/3: instrumented build"
         id: pgo-instrumented
         if: env.GLYPH_PGO_BUILD == 'true'

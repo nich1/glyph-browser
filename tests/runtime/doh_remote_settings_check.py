@@ -11,7 +11,7 @@ HTTP and HTTPS request is recorded by host and refused, and none may skip the
 proxy (the stop observer of its WATCH; issue #115). It runs twice:
 once with no home region, as a new Glyph profile starts, and once with
 browser.search.region US, the only way a user gets a home region in Glyph
-(the region lookup is off), which in Firefox 162.0 is what lets DoHConfig
+(the region lookup is off), which in Firefox 162.0.1 is what lets DoHConfig
 go on to read its collections (toolkit/components/doh/DoHConfig.sys.mjs:
 183-227, :320-322).
 Then it starts once more for each of EXISTING_PROFILES, a profile folder
@@ -149,7 +149,7 @@ FIRSTRUN_DNS = "messaging-system-action.glyph.firstrun.dns"
 # other host, and no DoH confirmation query is sent (TEST_PREFS).
 CUSTOM = "https://dns.example.invalid/dns-query"
 # No DoH confirmation query to a provider the check switches to
-# (netwerk/dns/TRRService.cpp:851-853 in Firefox 162.0), as in
+# (netwerk/dns/TRRService.cpp:851-853 in Firefox 162.0.1), as in
 # tests/runtime/firstrun_check.py.
 TEST_PREFS = {"network.trr.confirmationNS": "skip"}
 

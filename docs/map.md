@@ -14,7 +14,7 @@ map. Parallel changes that each listed their new file here kept conflicting.
 
 | Path | What it holds | Status |
 |---|---|---|
-| `version` | The pinned Firefox release version | In use: 162.0 |
+| `version` | The pinned Firefox release version | In use: 162.0.1 |
 | `keys/` | Mozilla's release signing key, used to verify the source; LibreWolf's signing key, used to verify the LibreWolf the benchmark compares with (`scripts/bench/fetch-librewolf.sh`); Glyph's update certificates (`update/`) | In use |
 | `scripts/` | Build and check scripts, each described in its header. Entry points: `check.sh`, the one verification command; `fetch.sh` gets the Firefox source; `apply.sh` applies Glyph (a stage per feature in `apply.d`); `check-package.py` checks a package (`checks/`); `ledger.py` checks `docs/ledger/` | In use |
 | `build/` | `mozconfig`, the Firefox build options; `mozconfig.macos` adds the macOS target, Apple silicon or Intel (`GLYPH_MACOS_ARCH`) | In use: Glyph branding, executable `glyph` |

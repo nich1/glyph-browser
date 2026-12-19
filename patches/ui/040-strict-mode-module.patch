@@ -39,7 +39,7 @@ Turning Strict off undoes only what Strict set (Glyph's decision of
   :135, :295) if glyph.strict.letterboxing is true (off by default, Glyph's
   decision), and copies glyph.strict.exemptedDomains into
   privacy.resistFingerprinting.exemptedDomains after Firefox's default entry
-  (modules/libpref/init/all.js:791; read live by
+  (modules/libpref/init/all.js:787; read live by
   nsRFPService::GetExemptedDomainsLowercase,
   toolkit/components/resistfingerprinting/nsRFPService.cpp:3207-3233);
 - available: false while the category or resistFingerprinting is locked, and

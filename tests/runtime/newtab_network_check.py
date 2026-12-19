@@ -169,7 +169,7 @@ ALLOWED_HOSTS = {
     "addons.mozilla.org",
     "addons.cdn.mozilla.net",
     # Keep: the captive portal check (captivedetect.canonicalURL and
-    # network.connectivity-service.IPv4/IPv6.url, all.js:3245-3267).
+    # network.connectivity-service.IPv4/IPv6.url, all.js:3241-3263).
     "firefox-portal-detection.com",
     # Keep: update checks to Glyph's feed (patches/updater/010-update-url.patch).
     "nich1.github.io",
@@ -221,12 +221,12 @@ UBLOCK_HOSTS = {
 # AFTER_STEPS fails the check.
 STARTUP_HOSTS = {
     "push.services.mozilla.com":
-        "push server (dom.push.serverURL, modules/libpref/init/all.js:3189); "
+        "push server (dom.push.serverURL, modules/libpref/init/all.js:3185); "
         "only once a site has a push subscription "
         "(patches/privacy/push-connect-on-subscription.patch)",
     "aus5.mozilla.org":
         "plugin update service, for OpenH264 and Widevine (media.gmp-manager.url, "
-        "all.js:3464); only once a plugin is wanted "
+        "all.js:3460); only once a plugin is wanted "
         "(patches/privacy/gmp-download-when-needed.patch)",
     "ciscobinary.openh264.org":
         "OpenH264 download; only when a site first needs it "
@@ -239,7 +239,7 @@ STARTUP_HOSTS = {
         "Widevine download (toolkit/content/gmp-sources/widevinecdm.json); "
         "only after DRM is turned on",
     "location.services.mozilla.com":
-        "region lookup (browser.region.network.url, all.js:3091); off",
+        "region lookup (browser.region.network.url, all.js:3087); off",
 }
 # Widevine's download also has mirrors on www.google.com, a host this check
 # does not otherwise judge, so it is matched by address.
@@ -333,7 +333,7 @@ def proxy_prefs(port):
     127.0.0.1:port, with no way around it. Every check that runs behind
     RefusingProxy uses these."""
     return {
-        # Manual proxy for HTTP and HTTPS (modules/libpref/init/all.js:1413-1421,
+        # Manual proxy for HTTP and HTTPS (modules/libpref/init/all.js:1409-1417,
         # StaticPrefList.yaml:16354), with no host exempt.
         "network.proxy.type": 1,
         "network.proxy.http": "127.0.0.1",
