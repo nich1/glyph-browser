@@ -44,9 +44,9 @@ link to it; no 27.2. The sha512 below is of the file downloaded over HTTPS
 from swcdn.apple.com on 2026-12-19, cross-checked against the catalog: its
 size is the catalog's Size (72008211 bytes), and the catalog's Digest
 (7f934377464eaa182bf2e2329217db157c6cefef) is the SHA-1 of the package's xar
-table of contents, which matches the checksum stored in the package and
-lists a SHA-1 for each member (Payload, Bom, PackageInfo) that matches its
-data.
+table of contents as stored (compressed), which matches the checksum stored
+in the package and lists a SHA-1 for each member (Payload, Bom, PackageInfo)
+that matches that member's archived bytes.
 
 Portable to the Python on macOS runners; standard library only.
 """

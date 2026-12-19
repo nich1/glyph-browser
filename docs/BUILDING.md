@@ -588,7 +588,7 @@ Mozilla's macOS clang included, and bootstrap could no longer download them
 (the script's header has the lines). To build locally on a Mac, do the same:
 
 ```
-export MACOS_SDK_DIR="$(python3 scripts/macos-sdk.py install firefox-src ~/.mozbuild)"
+sdk="$(python3 scripts/macos-sdk.py install firefox-src ~/.mozbuild)" && export MACOS_SDK_DIR="$sdk"
 (cd firefox-src && ./mach --no-interactive bootstrap --application-choice browser --exclude MacOSX27.2.sdk)
 ```
 
@@ -606,7 +606,8 @@ build/macosx/catalog.py` lists the products in Apple's software catalog;
 the Command Line Tools products hold a `CLTools_macOSNMOS_SDK.pkg`. Download
 it over HTTPS from `swcdn.apple.com`, check its size against the catalog's
 `Size` and its xar table of contents against the catalog's `Digest` (the
-SHA-1 of that table, which lists a SHA-1 for each member), list it with
+SHA-1 of that table as stored, compressed, which lists a SHA-1 of each
+member's archived bytes), list it with
 `catalog.py <product>/<package id>` to see which `MacOSX*.sdk` it holds, and
 take its sha512. The header of `scripts/macos-sdk.py` records how the current
 pin was checked; update it with the new one.
