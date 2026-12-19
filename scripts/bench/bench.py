@@ -2638,7 +2638,7 @@ SETTINGS = ("own", "matched", "both")
 # The feature cost map (docs/BENCHMARKS.md, "Feature cost map"): Glyph as
 # shipped, then a copy of it with one feature changed, each. `--measure
 # @features` measures them all. (name, changes after "Glyph+", feature.)
-# Each preference's Firefox default is from Firefox 162.0's source, cited in
+# Each preference's Firefox default is from Firefox 162.0.1's source, cited in
 # the docs' table.
 FEATURE_MAP = [
     ("Glyph", "", "Glyph as shipped"),
