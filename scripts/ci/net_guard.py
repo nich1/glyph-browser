@@ -251,15 +251,19 @@ def resolver_rule(dns_port, resolver):
     iptables-nft, nf_tables.h:70-73 read that state->out). The nat table's
     REDIRECT re-routes the packet to loopback (nf_nat_proto.c:808-810) but
     leaves that out device as it was. So a query sent to an address beyond
-    loopback reaches this server, yet the last rule counts it as refused, to
+    loopback is redirected to this server's port, then rejected and counted
+    by the last rule before it reaches this server, as refused, to
     127.0.0.1 at this server's port: run 49317914037 counted lookups of five
     checks that way (issue #136), without logging where they were sent,
-    which the nat table's LOG rule now names. The match is on
+    which the nat table's LOG rule now names. (That run's server still
+    recorded every name, so those lookups were most likely glibc's retry to
+    a second nameserver after a loopback stub answered REFUSED.) The match is on
     conntrack's record of where the query was sent, so a query to any other
     DNS server, and any other packet, is still refused. Only the guard's
     REDIRECT sends a packet to 127.0.0.1:dns_port that conntrack records as
     sent elsewhere; a query the redirect missed keeps its destination and
-    is refused."""
+    is refused. Not covered: an IPv6 nameserver in resolv.conf; IPv6 UDP
+    port 53 is never redirected, so a lookup to one is counted."""
     return ["-p", "udp", "-d", "127.0.0.1", "--dport", str(dns_port),
             "-m", "conntrack", "--ctorigdst", resolver, "-j", "RETURN"]
 
@@ -646,7 +650,8 @@ def verdict(fake, tool, pkt):
     table's REDIRECT changes the destination to 127.0.0.1 and the port, and
     conntrack keeps the first destination (origdst), but out stays as it was
     (net/ipv4/ip_output.c:118-120, nf_nat_proto.c:808-810 in Linux 6.8)."""
-    pkt = dict(pkt, origdst=pkt["dst"])
+    pkt = dict(pkt)
+    pkt.setdefault("origdst", pkt["dst"])
     if tool == "iptables" and ("iptables", "nat", DNS_CHAIN) in fake.jumps:
         for rule in fake.rules.get(("iptables", "nat", DNS_CHAIN), []):
             ok, target = matches(rule, pkt)
@@ -686,6 +691,9 @@ def routing_cases(case):
              not sent("iptables", "udp", "127.0.0.1", 10053, "eth0"))
         case("a connection beyond the machine is refused", not sent("iptables", "tcp", "192.0.2.1", 443, "eth0"))
         case("another local port is reachable, as before", sent("iptables", "udp", "127.0.0.1", 9999, "lo"))
+        case("a packet first sent to the resolver, to another loopback port, from beyond loopback, is refused",
+             verdict(fake, "iptables", {"proto": "udp", "dst": "127.0.0.1", "dport": 9999, "out": "eth0",
+                                        "origdst": "10.1.0.2"}) == "refused")
         case("an IPv6 lookup is refused, even to a resolver's port",
              not sent("ip6tables", "udp", "2001:db8::53", 53, "eth0"))
         case("an IPv6 lookup on loopback is refused", not sent("ip6tables", "udp", "::1", 53, "lo"))
