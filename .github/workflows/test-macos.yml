@@ -526,10 +526,14 @@ jobs:
           if [ ! -f tests/runtime/proxy_bypass_check.py ]; then echo "::notice::The build's commit has no tests/runtime/proxy_bypass_check.py; nothing to check."; exit 0; fi
           "$RUNNER_TEMP/guarded" python3 tests/runtime/proxy_bypass_check.py --browser "$EXE"
 
-      # The smoke test below loads real sites.
+      # The smoke test below loads real sites. First, for the record, how
+      # many packets the rule refused in all (the self-test's one included):
+      # a check that saw a refused connection has already failed.
       - name: Unblock the network
         if: always() && steps.firewall.outcome != 'skipped'
-        run: sudo pfctl -a com.apple/glyph-net-guard -F all 2>&1 || true
+        run: |
+          sudo pfctl -a com.apple/glyph-net-guard -v -s rules 2>&1 | grep -vi altq || true
+          sudo pfctl -a com.apple/glyph-net-guard -F all 2>&1 | grep -vi altq || true
 
       - name: Compatibility smoke test (information only)
         if: always() && steps.install.outcome == 'success'
