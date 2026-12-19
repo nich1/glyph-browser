@@ -153,8 +153,9 @@ target that `GLYPH_MACOS_ARCH` picks:
 | `build (macos-x86_64)` | `x86_64` | `x86_64-apple-darwin`, cross-compiled for Intel Macs | `glyph-macos-x86_64`, `glyph-macos-x86_64-update` |
 
 They are two downloads, not one universal app, so neither build waits for
-the other. The Intel build uses the same bootstrapped clang, lld and macOS
-SDK; it adds Rust's `x86_64-apple-darwin` standard library with `rustup
+the other. The macOS SDK comes from `scripts/macos-sdk.py`, not from `mach
+bootstrap` (see Troubleshooting, "mach bootstrap: HTTP Error 403"); the
+Intel build uses the same bootstrapped clang and lld and the same SDK; it adds Rust's `x86_64-apple-darwin` standard library with `rustup
 target add`, because `mach bootstrap` adds Rust targets only for Windows and
 Android. GitHub's only Intel macOS runner, `macos-15-intel`, goes in fall
 2027, which is why the Intel build is cross-compiled instead.
@@ -587,3 +588,41 @@ so git stores patches byte for byte and will not convert CRLF to LF for you.
 
 `fetch.sh` needs `gpg` installed; without it the script stops with a
 command-not-found error before verifying anything.
+
+**mach bootstrap: HTTP Error 403 (the macOS SDK).** Firefox's `mach
+bootstrap` downloads the macOS SDK from an Apple package pinned in
+`taskcluster/kinds/toolchain/macos-sdk.yml`. Apple removes old packages, and
+it stopped serving the one Firefox 162.0 pins (`macosx64-sdk-27.2`) between
+2026-12-17 and 2026-12-19 (#159). The macOS jobs therefore get the SDK from `scripts/macos-sdk.py
+install firefox-src ~/.mozbuild`, which runs Firefox's own `unpack-sdk.py`
+(download, sha512 check, extraction) on a package Apple still serves, and
+prints the SDK's path; the jobs pass it to configure as `MACOS_SDK_DIR` and
+run `mach bootstrap ... --exclude MacOSX27.2.sdk`. Editing Firefox's pin
+instead would change the index of every toolchain built with the SDK,
+Mozilla's macOS clang included, and bootstrap could no longer download them
+(the script's header has the lines). To build locally on a Mac, do the same:
+
+```
+sdk="$(python3 scripts/macos-sdk.py install firefox-src ~/.mozbuild)" && export MACOS_SDK_DIR="$sdk"
+(cd firefox-src && ./mach --no-interactive bootstrap --application-choice browser --exclude MacOSX27.2.sdk)
+```
+
+What stops the build, and what to do:
+
+| Where | Message | What to do |
+|---|---|---|
+| Preflight, macOS: "Check the macOS SDK package is still served" | `Apple no longer serves <url>` | Apple rotated the package again. Find the current one below and update `PACKAGE_*` in `scripts/macos-sdk.py` |
+| `macos-sdk.py` | `... no longer pins macosx64-sdk-27.2 to the package this step replaces` | A new Firefox changed its pin. If `curl -sI` on Firefox's new address answers 200, delete the "Unpack the macOS SDK" steps, the `--exclude` and `scripts/macos-sdk.py`; otherwise update `FIREFOX_*` (and `PACKAGE_*` if needed) |
+| `macos-sdk.py` | `... no longer requires macOS SDK 27.2` | Firefox raised its minimum (`mac_sdk_min_version` in `build/moz.configure/toolchain.configure`); the SDK in `PACKAGE_*` must be at least that version |
+| `macos-sdk.py` | `downloading or unpacking ... failed` | A 403 means Apple rotated the package; a sha512 mismatch (`(actual) ... != (expected) ...`) means the file changed under the same address: stop and look, never pin a hash you have not checked |
+
+Finding the current package: in Firefox's source, `./mach python
+build/macosx/catalog.py` lists the products in Apple's software catalog;
+the Command Line Tools products hold a `CLTools_macOSNMOS_SDK.pkg`. Download
+it over HTTPS from `swcdn.apple.com`, check its size against the catalog's
+`Size` and its xar table of contents against the catalog's `Digest` (the
+SHA-1 of that table as stored, compressed, which lists a SHA-1 of each
+member's archived bytes), list it with
+`catalog.py <product>/<package id>` to see which `MacOSX*.sdk` it holds, and
+take its sha512. The header of `scripts/macos-sdk.py` records how the current
+pin was checked; update it with the new one.
