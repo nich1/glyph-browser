@@ -35,7 +35,13 @@ it made its profile:
     %LOCALAPPDATA%\\Mozilla\\Firefox. Windows takes these folders from the
     user's account, not the environment, so the check uses the real ones:
     it is skipped if Glyph already has a profile there (run it on an account
-    where Glyph has never started, such as a fresh CI runner).
+    where Glyph has never started, such as a fresh CI runner);
+  - macOS: in ~/Library/Application Support/Glyph (the name from
+    application.ini; macOS leaves the vendor out), and no file added or
+    changed in Firefox's ~/Library/Application Support/Firefox,
+    ~/Library/Caches/Firefox or ~/Library/Application Support/Mozilla. The
+    folders are the account's, as on Windows, and the check is skipped the
+    same way.
 
 and then starts it headless with a fresh profile, connects over Marionette (a
 minimal client is built in, no packages needed) and runs the modules' runtime
@@ -60,7 +66,9 @@ core.LOCKPREF. Exits 1 on any failure.
 
 import argparse
 import configparser
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -382,8 +390,10 @@ def check_profile_location(pkg_path, binary):
         profile_location_linux(pkg_path, binary)
     elif sys.platform == "win32":
         profile_location_windows(pkg_path, binary)
+    elif sys.platform == "darwin":
+        profile_location_macos(pkg_path, binary)
     else:
-        print("SKIP  profile location: checked on Linux and Windows only")
+        print(f"SKIP  profile location: not checked on {sys.platform}")
 
 
 def profile_location_linux(pkg_path, binary):
@@ -441,66 +451,97 @@ def profile_location_windows(pkg_path, binary):
     # Firefox, so this checks the account's real folders.
     appdata = Path(os.environ["APPDATA"])
     local = Path(os.environ["LOCALAPPDATA"])
-    ours = appdata / "Glyph" / "Glyph"
-    theirs = [appdata / "Mozilla" / "Firefox", local / "Mozilla" / "Firefox"]
-    shown = {appdata: "%APPDATA%", local: "%LOCALAPPDATA%"}
-
-    def show(p):
-        for base, name in shown.items():
-            try:
-                return name + "\\" + str(p.relative_to(base))
-            except ValueError:
-                pass
-        return str(p)
-
-    if (ours / "profiles.ini").exists():
-        print(f"SKIP  profile location: {show(ours)}\\profiles.ini already exists, so a start "
-              "would reuse that profile; run on a Windows account where Glyph has never started")
-        return
-    before = file_states(theirs)
+    shown = {appdata: "%APPDATA%\\", local: "%LOCALAPPDATA%\\"}
     work = Path(tempfile.mkdtemp(prefix="glyph-first-start-"))
     try:
         install = unpacked(pkg_path, work)
         exe = install / (binary + ".exe")
-        env = dict(os.environ, MOZ_HEADLESS="1")
-        shot = work / "shot.png"
         # --wait-for-browser: the launcher process would otherwise exit at once
         # (browser/app/winlauncher/LauncherProcessWin.cpp).
-        cmd = [str(exe), "--headless", "--screenshot", str(shot), "--wait-for-browser", "about:blank"]
-        try:
-            result = subprocess.run(cmd, env=env, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, timeout=120)
-        except subprocess.TimeoutExpired:
-            fail("profile location: the headless first start did not finish within 120 seconds")
-            return
-        output = result.stdout.decode(errors="replace")[-2000:]
-
-        changed = sorted({path for path, _, _ in file_states(theirs) - before})
-        if changed:
-            fail("a first start added or changed files in Firefox's folders: "
-                 + ", ".join(show(Path(p)) for p in changed[:10]))
-        ini_path = ours / "profiles.ini"
-        if not ini_path.is_file():
-            fail(f"no {show(ini_path)} after a first start (exit {result.returncode}):\n{output}")
-            return
-        ini = configparser.ConfigParser(interpolation=None)
-        ini.optionxform = str
-        ini.read(ini_path, encoding="utf-8")
-        dirs = []
-        for section in ini.sections():
-            if section.startswith("Profile") and "Path" in ini[section]:
-                rel = ini[section].get("IsRelative", "1") == "1"
-                path = ini[section]["Path"]
-                dirs.append(ours / path if rel else Path(path))
-        inside = [d for d in dirs if d.is_dir() and ours.resolve() in d.resolve().parents]
-        if not inside:
-            fail(f"{show(ini_path)} names no profile folder inside {show(ours)}: "
-                 f"{[str(d) for d in dirs] or 'none'}")
-        elif not changed:
-            ok(f"a first start made its profile in {show(inside[0])}, nothing in "
-               "%APPDATA%\\Mozilla\\Firefox or %LOCALAPPDATA%\\Mozilla\\Firefox")
+        cmd = [str(exe), "--headless", "--screenshot", str(work / "shot.png"), "--wait-for-browser", "about:blank"]
+        first_start(cmd, appdata / "Glyph" / "Glyph",
+                    [appdata / "Mozilla" / "Firefox", local / "Mozilla" / "Firefox"],
+                    shown, "Windows account")
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def profile_location_macos(pkg_path, binary, home=None, launcher=()):
+    # Firefox asks macOS for the user's Application Support folder
+    # (FSFindFolder kApplicationSupportFolderType, and kCachedDataFolderType
+    # for the local folder, toolkit/xre/nsXREDirProvider.cpp:1137-1153 in
+    # Firefox 162.0) and appends the application's Name alone: macOS ignores
+    # the vendor (AppendProfilePath, :1601-1610). FSFindFolder takes the
+    # folder from the user's account, so this checks the account's real
+    # folders. home and launcher are for the selftest only.
+    home = Path(home) if home else Path.home()
+    support = home / "Library" / "Application Support"
+    caches = home / "Library" / "Caches"
+    shown = {support: "~/Library/Application Support/", caches: "~/Library/Caches/"}
+    install = Path(pkg_path)
+    shot = Path(tempfile.mkdtemp(prefix="glyph-first-start-")) / "shot.png"
+    try:
+        exe = bundle_dirs(install)[-1] / binary
+        cmd = [*launcher, str(exe), "--headless", "--screenshot", str(shot), "about:blank"]
+        first_start(cmd, support / "Glyph",
+                    [support / "Firefox", caches / "Firefox", support / "Mozilla"],
+                    shown, "Mac account")
+    finally:
+        shutil.rmtree(shot.parent, ignore_errors=True)
+
+
+def first_start(cmd, ours, theirs, shown, account):
+    """Starts the browser once with cmd, no --profile, and checks that it made
+    its profile under ours and added or changed no file under theirs. shown
+    maps a base folder to how messages write it."""
+
+    def show(p):
+        for base, name in shown.items():
+            try:
+                rel = p.relative_to(base)
+            except ValueError:
+                continue
+            return name + (rel.as_posix() if name.endswith("/") else str(rel))
+        return str(p)
+
+    if (ours / "profiles.ini").exists():
+        print(f"SKIP  profile location: {show(ours / 'profiles.ini')} already exists, so a start "
+              f"would reuse that profile; run on a {account} where Glyph has never started")
+        return
+    before = file_states(theirs)
+    env = dict(os.environ, MOZ_HEADLESS="1")
+    try:
+        result = subprocess.run(cmd, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=120)
+    except subprocess.TimeoutExpired:
+        fail("profile location: the headless first start did not finish within 120 seconds")
+        return
+    output = result.stdout.decode(errors="replace")[-2000:]
+
+    changed = sorted({path for path, _, _ in file_states(theirs) - before})
+    if changed:
+        fail("a first start added or changed files in Firefox's folders: "
+             + ", ".join(show(Path(p)) for p in changed[:10]))
+    ini_path = ours / "profiles.ini"
+    if not ini_path.is_file():
+        fail(f"no {show(ini_path)} after a first start (exit {result.returncode}):\n{output}")
+        return
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.optionxform = str
+    ini.read(ini_path, encoding="utf-8")
+    dirs = []
+    for section in ini.sections():
+        if section.startswith("Profile") and "Path" in ini[section]:
+            rel = ini[section].get("IsRelative", "1") == "1"
+            path = ini[section]["Path"]
+            dirs.append(ours / path if rel else Path(path))
+    inside = [d for d in dirs if d.is_dir() and ours.resolve() in d.resolve().parents]
+    if not inside:
+        fail(f"{show(ini_path)} names no profile folder inside {show(ours)}: "
+             f"{[str(d) for d in dirs] or 'none'}")
+    elif not changed:
+        ok(f"a first start made its profile in {show(inside[0])}, nothing in "
+           + " or ".join(show(t) for t in theirs))
 
 
 def selftest():
@@ -539,9 +580,99 @@ def selftest():
         for gone in REQUIRED_CHECKS:
             case(f"no {gone}.py", [n for n in REQUIRED_CHECKS if n != gone], f"lacks the check module(s) {gone}.py")
         case("every module", list(REQUIRED_CHECKS), "FAIL  pingsender is in the package")
+
+        # The macOS profile-location check, with a stand-in browser that
+        # writes into a scratch home what a first start would.
+        fake = tmp / "fake-browser.py"
+        fake.write_text(FAKE_FIRST_START, encoding="utf-8")
+        for label, mode, want in MACOS_PROFILE_CASES:
+            cases += 1
+            home = tmp / f"home{cases}"
+            (home / "Library").mkdir(parents=True)
+            if mode == "untouched":
+                old = home / "Library" / "Application Support" / "Firefox"
+                old.mkdir(parents=True)
+                (old / "profiles.ini").write_text("[General]\n", encoding="utf-8")
+            if mode == "existing":
+                ours = home / "Library" / "Application Support" / "Glyph"
+                ours.mkdir(parents=True)
+                (ours / "profiles.ini").write_text("[General]\n", encoding="utf-8")
+            out = io.StringIO()
+            saved = failures[:]
+            try:
+                with contextlib.redirect_stdout(out):
+                    os.environ["GLYPH_FAKE_FIRST_START"] = mode
+                    os.environ["GLYPH_FAKE_HOME"] = str(home)
+                    profile_location_macos(tmp / "Glyph.app", "glyph", home=home,
+                                           launcher=(sys.executable, "-I", str(fake)))
+            finally:
+                os.environ.pop("GLYPH_FAKE_FIRST_START", None)
+                os.environ.pop("GLYPH_FAKE_HOME", None)
+                failures[:] = saved
+            if want not in out.getvalue():
+                problems.append(f"selftest: macOS profile location, {label}: want '{want}', got:\n"
+                                + out.getvalue()[-1500:])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return cases, problems
+
+
+# A stand-in for the browser's first start on macOS: writes under
+# $GLYPH_FAKE_HOME what $GLYPH_FAKE_FIRST_START names.
+FAKE_FIRST_START = r"""
+import os, sys
+from pathlib import Path
+mode, home = os.environ["GLYPH_FAKE_FIRST_START"], Path(os.environ["GLYPH_FAKE_HOME"])
+support, caches = home / "Library" / "Application Support", home / "Library" / "Caches"
+def profile(base, path="Profiles/abcd1234.default-release", relative=True):
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "profiles.ini").write_text(
+        f"[Profile0]\nName=default-release\nIsRelative={int(relative)}\nPath={path}\n")
+    if relative:
+        (base / path).mkdir(parents=True, exist_ok=True)
+if mode in ("good", "untouched", "firefox", "firefox-caches", "mozilla"):
+    profile(support / "Glyph")
+if mode == "firefox":
+    profile(support / "Firefox")
+if mode == "firefox-caches":
+    (caches / "Firefox" / "Profiles").mkdir(parents=True)
+    (caches / "Firefox" / "Profiles" / "x").write_text("x")
+if mode == "mozilla":
+    (support / "Mozilla").mkdir(parents=True)
+    (support / "Mozilla" / "x").write_text("x")
+if mode == "vendor":
+    profile(support / "Glyph" / "Glyph")
+if mode == "outside":
+    elsewhere = home / "elsewhere"
+    elsewhere.mkdir()
+    profile(support / "Glyph", path=str(elsewhere), relative=False)
+if mode == "no-folder":
+    (support / "Glyph").mkdir(parents=True)
+    (support / "Glyph" / "profiles.ini").write_text("[Profile0]\nIsRelative=1\nPath=Profiles/gone\n")
+"""
+
+# (label, what the stand-in writes, what the check must print)
+MACOS_PROFILE_CASES = [
+    ("profile in Application Support/Glyph", "good",
+     "PASS  a first start made its profile in ~/Library/Application Support/Glyph/Profiles/abcd1234.default-release"),
+    ("Firefox's folder there before, untouched", "untouched",
+     "PASS  a first start made its profile in ~/Library/Application Support/Glyph/Profiles/abcd1234.default-release"),
+    ("a profile in Firefox's folder too", "firefox",
+     "FAIL  a first start added or changed files in Firefox's folders: ~/Library/Application Support/Firefox/"),
+    ("a file in Firefox's cache folder", "firefox-caches",
+     "FAIL  a first start added or changed files in Firefox's folders: ~/Library/Caches/Firefox/"),
+    ("a file in Application Support/Mozilla", "mozilla",
+     "FAIL  a first start added or changed files in Firefox's folders: ~/Library/Application Support/Mozilla/"),
+    ("no profile made", "nothing", "FAIL  no ~/Library/Application Support/Glyph/profiles.ini after a first start"),
+    ("vendor/name layout, as on Windows", "vendor",
+     "FAIL  no ~/Library/Application Support/Glyph/profiles.ini after a first start"),
+    ("profile outside the folder", "outside",
+     "FAIL  ~/Library/Application Support/Glyph/profiles.ini names no profile folder inside"),
+    ("profiles.ini names a missing folder", "no-folder",
+     "FAIL  ~/Library/Application Support/Glyph/profiles.ini names no profile folder inside"),
+    ("Glyph started before on this account", "existing",
+     "SKIP  profile location: ~/Library/Application Support/Glyph/profiles.ini already exists"),
+]
 
 
 def main():

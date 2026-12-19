@@ -7,10 +7,11 @@
 A called workflow (`uses: ./.github/workflows/<file>.yml`) uploads its
 artifacts into the caller's run, and artifact names are unique within a run:
 a second upload of the same name fails the job that makes it. release.yml
-calls the three build workflows and test-windows.yml in one run, so the
-names each of them uploads (test-windows.yml's firstrun-screens-windows,
-strict-settings-windows, shield-windows and the rest) must not appear in
-another of them or in release.yml itself (docs/release.md, section 1.2).
+calls the three build workflows, test-windows.yml and test-macos.yml in one
+run, so the names each of them uploads (test-windows.yml's
+firstrun-screens-windows, strict-settings-windows, shield-windows and the
+rest, test-macos.yml's -macos ones) must not appear in another of them or in
+release.yml itself (docs/release.md, section 1.2).
 
 The check reads every `actions/upload-artifact` step's `name:` in a caller
 and in each workflow it calls, and fails when two different workflows of

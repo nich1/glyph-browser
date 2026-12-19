@@ -20,6 +20,15 @@ on:
       - "**/*.md"
       - ".claude/**"
       - "LICENSE"
+  # The nightly's macOS build: main, once a day, at the same time as the
+  # scheduled Linux and Windows builds, so nightly.yml at 09:00 UTC finds a
+  # macOS build of the commit they built, with test-macos.yml after it. A
+  # push build is skipped for docs-only commits, so it is not always there.
+  # Skipped when main has not changed or already has a macOS build of its
+  # head (the "changed" job). Not built with profile-guided optimisation, as
+  # the push builds are not (docs/BUILDING.md).
+  schedule:
+    - cron: "17 0 * * *"
   # By hand, for either update channel.
   workflow_dispatch:
     inputs:
@@ -48,9 +57,9 @@ on:
 # build, but builds on main always finish (a macOS job takes about two hours,
 # so cancelling would leave main without one after a few merges).
 # A release build of main (called, or dispatched) has its own group, so main's
-# push builds never replace it while it waits.
+# push builds never replace it while it waits. So does the scheduled build.
 concurrency:
-  group: build-macos-${{ github.ref }}-${{ inputs.channel || 'nightly' }}
+  group: build-macos-${{ github.ref }}-${{ inputs.channel || 'nightly' }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -64,7 +73,52 @@ env:
   MOZ_NOSPAM: "1"
 
 jobs:
+  # Scheduled runs only: when main's head already has a macOS build that
+  # succeeded or is still running (its push build, or an earlier scheduled
+  # one), there is nothing to build. The run then cancels itself, so
+  # test-macos.yml, which starts only after a successful run, does not start
+  # for it, and nightly.yml takes the other build. Skipped for every other
+  # event; the build job accepts that.
+  changed:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # Find the builds of main's head, and cancel this run.
+      actions: write
+    outputs:
+      build: ${{ steps.compare.outputs.build }}
+    steps:
+      - name: Look for a macOS build of main's head
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Push and scheduled runs of this workflow on main, of this commit,
+          # other than this run, that succeeded or have not finished.
+          others="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-macos.yml/runs?branch=main&head_sha=$GITHUB_SHA&per_page=100" \
+            --jq '.workflow_runs[] | select(.id != (env.GITHUB_RUN_ID | tonumber))
+                  | select(.event == "push" or .event == "schedule")
+                  | select(.status != "completed" or .conclusion == "success")
+                  | "\(.id) \(.event) \(.status) \(.conclusion)"')"
+          if [ -z "$others" ]; then
+            echo "No macOS build of $GITHUB_SHA on main yet. Building."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::notice::main's head $GITHUB_SHA already has a macOS build: $others. Nothing to build today."
+          echo "build=false" >> "$GITHUB_OUTPUT"
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          # The cancel ends this job within seconds. Still running after that,
+          # the run would end successful with nothing built: fail instead.
+          sleep 120
+          echo "::error::This run did not cancel itself." >&2
+          exit 1
+
   build:
+    needs: changed
+    if: ${{ !cancelled() && (needs.changed.result == 'skipped' || needs.changed.outputs.build == 'true') }}
     # Standard arm64 runner for public repositories: 3 M1 cores, 7 GB RAM.
     runs-on: macos-15
     timeout-minutes: 350
@@ -317,5 +371,20 @@ jobs:
         with:
           name: glyph-macos-update
           path: ${{ runner.temp }}/update/
+          retention-days: 7
+          if-no-files-found: error
+
+      # The settings this build was made from, for test-macos.yml to compare
+      # the package with, as build-windows.yml keeps them for test-windows.yml:
+      # a pull request's build checks out its merge with main, a commit the
+      # run does not record.
+      - name: Upload the settings the build used
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-macos-settings
+          path: |
+            settings/glyph.cfg
+            settings/policies.json
+            extensions/extensions.json
           retention-days: 7
           if-no-files-found: error

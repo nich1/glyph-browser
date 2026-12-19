@@ -7,8 +7,10 @@
 # of main, the one built with profile-guided optimisation at 00:17 UTC
 # (build-windows.yml, docs/BUILDING.md; docs/DECISIONS.md, Channels), and
 # only if the Windows runtime test (test-windows.yml) passed for that same
-# build, with the scheduled Linux build and the macOS push build of the same
-# commit when they succeeded. A nightly is never a build without
+# build, with the scheduled Linux build of the same commit when it succeeded,
+# and a macOS build of the same commit when it succeeded and passed the macOS
+# runtime test (test-macos.yml; scripts/release/nightly-macos.sh). A missing
+# Linux or macOS build never stops the nightly. A nightly is never a build without
 # profile-guided optimisation: without such a build of a newer commit there
 # is no nightly that day. When main has not changed, the scheduled builds
 # skip themselves and this does nothing; when main changed but the day's
@@ -29,7 +31,8 @@
 # - feed-files writes update/nightly/<target>/update.xml with
 #   scripts/release/write-feed.sh and feed.py, as release.yml does: Windows
 #   and Linux offer their MAR, a platform without one offers nothing, macOS
-#   always offers nothing (DECISIONS, Releases). No secrets.
+#   always offers nothing (DECISIONS, Releases): its disk image and signed
+#   MAR are published, but no installed Mac is offered an update. No secrets.
 # - feed-empty, publish, feed: the old nightly's MARs go when its release is
 #   replaced, so the feed offers nothing first, then the release is replaced,
 #   then every MAR address is checked and the new feed is pushed to
@@ -90,6 +93,13 @@ jobs:
       stem: ${{ steps.stem.outputs.stem }}
       author: ${{ steps.stem.outputs.author }}
     steps:
+      # Full history, for the commit's date and author; and
+      # scripts/release/nightly-macos.sh.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
       - name: Pick the newest tested build of main
         id: pick
         env:
@@ -162,15 +172,17 @@ jobs:
             exit 0
           fi
           # The Linux build of the same commit and event (scheduled: with
-          # profile-guided optimisation), and the macOS push build, if they
-          # succeeded. macOS has no scheduled build: it gets no updates yet
-          # (docs/DECISIONS.md, Releases).
+          # profile-guided optimisation), if it succeeded.
           same() { # workflow event
             gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --branch main --event "$2" \
               --status success --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty'
           }
           linux="$(same build-linux.yml "$event")"
-          macos="$(same build-macos.yml push)"
+          # A macOS build of the same commit (scheduled or push, without
+          # profile-guided optimisation) whose macOS runtime test passed, or
+          # none, with a warning. macOS still offers no update
+          # (docs/DECISIONS.md, Releases; write-feed.sh below).
+          macos="$(bash scripts/release/nightly-macos.sh --sha "$sha" --event "$event")"
           echo "Windows build $run, Linux build ${linux:-none}, macOS build ${macos:-none}, of $sha; the nightly was ${prev:-none}."
           {
             echo "publish=true"
@@ -180,13 +192,6 @@ jobs:
             echo "sha=$sha"
             echo "prev=$prev"
           } >> "$GITHUB_OUTPUT"
-
-      # Full history, for the commit's date and author.
-      - uses: actions/checkout@v7
-        if: steps.pick.outputs.publish == 'true'
-        with:
-          persist-credentials: false
-          fetch-depth: 0
 
       - name: Name the nightly
         id: stem
@@ -452,6 +457,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ needs.pick.outputs.windows }}
+          MACOS: ${{ needs.pick.outputs.macos }}
           SHA: ${{ needs.pick.outputs.sha }}
           PREV: ${{ needs.pick.outputs.prev }}
           STEM: ${{ needs.pick.outputs.stem }}
@@ -464,6 +470,10 @@ jobs:
             echo
             echo "**For testing, not everyday use.** The Windows installer (\`$exe\`, Windows 10 and 11, 64-bit) installs over a release or an earlier nightly and keeps your profile. Builds aren't code-signed: if SmartScreen warns, choose More info, then Run anyway. Report what breaks in Issues, with the file name below."
             echo
+            if [ -f "out/glyph-$STEM-macos-arm64.dmg" ]; then
+              echo "**macOS** (Apple silicon): \`glyph-$STEM-macos-arm64.dmg\`. It isn't signed by Apple: the first time you open it, macOS stops it. Choose Done, then open System Settings, Privacy & Security, and choose Open Anyway next to the message about Glyph. A Mac nightly doesn't update itself: download the next one by hand."
+              echo
+            fi
             echo "**Updates.** An installed nightly checks for the next nightly every 6 hours, downloads it in the background and installs it when you restart Glyph. The \`.complete.mar\` files are those updates, signed with Glyph's key. The Linux tarball updates itself too; macOS doesn't yet."
             echo
             echo "**Verify the download** (PowerShell): \`Get-FileHash .\\$exe\` should match \`SHA256SUMS\`."
@@ -475,6 +485,10 @@ jobs:
               echo
             fi
             echo "Built by run $RUN; the Windows runtime test passed for this build."
+            if [ -f "out/glyph-$STEM-macos-arm64.dmg" ]; then
+              echo
+              echo "The macOS disk image is from run $MACOS, of the same commit; the macOS runtime test passed for it."
+            fi
           } > notes.md
           cat notes.md
 

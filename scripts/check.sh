@@ -822,6 +822,12 @@ run_bash_selftest() {
 # tools.
 check_stage() { run_bash_selftest scripts/release/stage.sh; }
 
+# scripts/release/nightly-macos.sh, nightly.yml's pick of the macOS build: a
+# successful build of main of the nightly's commit whose macOS runtime test
+# passed, the nightly's kind of build first, or none. Its selftest uses a
+# stand-in gh.
+check_nightly_macos() { run_bash_selftest scripts/release/nightly-macos.sh; }
+
 # scripts/release/write-feed.sh, the feed-files job of nightly.yml and
 # release.yml: it offers only a MAR with one signature, its channel and its
 # build's update version, keeps macOS empty, and on the release channel
@@ -836,7 +842,7 @@ check_write_feed() { run_bash_selftest scripts/release/write-feed.sh; }
 check_publish() { run_bash_selftest scripts/release/publish.sh; }
 
 # Artifact names are unique in a run that calls other workflows: release.yml
-# calls the builds and test-windows.yml, all uploading into one run
+# calls the builds, test-windows.yml and test-macos.yml, all uploading into one run
 # (scripts/ci/artifact-names.py). The selftest first proves a clash is found.
 check_artifact_names() {
   local name="artifact names are unique in a run (scripts/ci/artifact-names.py)"
@@ -974,6 +980,7 @@ check_sign_mars
 check_push_feed
 check_feed_urls
 check_stage
+check_nightly_macos
 check_write_feed
 check_publish
 check_artifact_names

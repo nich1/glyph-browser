@@ -30,9 +30,11 @@ which also has a `SHA256SUMS` file to check the download against.
   release from its disk image. 0.1.0 Beta 1 has no updater, so install 1.0
   over it by hand.
 - **Testers:** nightly pre-releases are under the `nightly` tag: each is the
-  newest nightly build of `main` that passed the Windows test. On Windows and
-  Linux they update themselves on their own nightly channel. They are for
-  testing, not daily use.
+  newest nightly build of `main` that passed the Windows test, with the
+  Linux tarball and the macOS disk image of the same build when they are
+  there (the macOS one only if it passed the macOS test). On Windows and
+  Linux they update themselves on their own nightly channel; on macOS,
+  download each new nightly by hand. They are for testing, not daily use.
 
 ## Installing for all users
 

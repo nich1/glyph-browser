@@ -83,7 +83,7 @@ reads `version` at that commit (the Firefox base) and outputs:
 ```
 meta ──► build-linux ───► compat (information) ─┐
      ├─► build-windows ─► test-windows ─────────┤
-     └─► build-macos (smoke test in the job) ───┴─► sign ──► publish ──► feed
+     └─► build-macos ───► test-macos ───────────┴─► sign ──► publish ──► feed
                                                    [release env,      [feed env,
                                                     owner approves]    deploy key]
 ```
@@ -93,15 +93,17 @@ meta ──► build-linux ───► compat (information) ─┐
 | `meta` | ubuntu | `contents: read` | none | Section 1.1 |
 | `build-linux` | ubuntu | `contents: read` | none | `build-linux.yml` called with `channel: release` and `pgo: true` (profile-guided optimisation, [BUILDING.md](BUILDING.md)). Uploads the tarball, `glyph-<v>-linux-x86_64.complete.mar` (unsigned), `application.ini`, and `mar-tools` (below) |
 | `build-windows` | ubuntu (cross), its training run on windows-2025 | `contents: read` | none | `build-windows.yml` called with `channel: release` and `pgo: true`. Uploads the installer, the zip, the unsigned MAR, `application.ini` |
-| `build-macos` | macos-15 | `contents: read` | none | `build-macos.yml` (#4) called with `channel: release`. Uploads the `.dmg`, the unsigned MAR (section 1.5), `application.ini` |
+| `build-macos` | macos-15 | `contents: read` (and `actions: write` as a ceiling, as for `build-windows`) | none | `build-macos.yml` (#4) called with `channel: release`. Uploads the `.dmg`, the unsigned MAR (section 1.5), `application.ini` |
 | `test-windows` | windows-2025 | `contents: read`, `actions: read` | none | `test-windows.yml` called on this run's installer and zip. Must pass |
+| `test-macos` | macos-15 | `contents: read`, `actions: read` | none | `test-macos.yml` called on this run's `.dmg`: installs `Glyph.app` into `/Applications` and runs the runtime checks. Must pass |
 | `compat` | ubuntu | `contents: read` | none | The top-sites smoke test on the Linux build, for information, as on main today |
 | `sign` | ubuntu | `contents: read` | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` | Environment `release`. Signs and verifies the three MARs (section 1.4) |
 | `publish` | ubuntu | `contents: write` | none | `SHA256SUMS`, notes, the GitHub release (section 1.6) |
 | `feed` | ubuntu | `contents: read` | `GLYPH_FEED_DEPLOY_KEY` | Environment `feed`. Writes the `release` channel's `update.xml` files (section 1.7) |
 
 The three builds run in parallel, so the run takes about as long as the
-slowest build, plus the Windows test and the wait for approval. Measured wall
+slowest build, plus the slower of the Windows and macOS tests and the wait
+for approval. Measured wall
 times of today's build jobs: Windows 2h02m (run 47702040964), 1h14m
 (47732122947) and 3h02m (47687268054); macOS 1h58m (47731317597). The
 release builds have not run yet, so their time is not measured.
@@ -372,9 +374,10 @@ Glyph. Before the fix this was the "replay gap" of the spike's open question 1.
 
 Pull request 6 of section 7: `.github/workflows/release.yml` runs `meta`,
 the three build workflows called with `channel: release` and
-`glyph_version`, `test-windows` (`test-windows.yml` called with the commit
-built), `stage`, `sign` (environment `release`), `feed-files`, `publish` and
-`feed` (environment `feed`). The steps after the builds share the nightly's
+`glyph_version`, `test-windows` and `test-macos` (`test-windows.yml` and
+`test-macos.yml` called with the commit built), `stage`, `sign`
+(environment `release`), `feed-files`, `publish` and `feed` (environment
+`feed`). The steps after the builds share the nightly's
 scripts: `scripts/release/stage.sh` (packages renamed, each build's MAR for
 this version, the MAR tools; a release needs all three platforms),
 `sign-mars.sh` (checked against `keys/update/release_primary.der`),
@@ -404,8 +407,9 @@ release in `publish`. Differences from the design above:
 ## 2. The nightly feeds the nightly channel
 
 #49 publishes the newest tested build of main as the `nightly` pre-release
-(Windows only, gated on `test-windows.yml`). With the updater, the same
-workflow also feeds the `nightly` update channel:
+(gated on `test-windows.yml`), with the Linux and macOS builds of the same
+commit when they are there. With the updater, the same workflow also feeds
+the `nightly` update channel:
 
 1. **Main's push builds are nightly-channel builds**: the build workflows set
    `GLYPH_UPDATE_CHANNEL=nightly` unless called with `channel: release`
@@ -413,13 +417,19 @@ workflow also feeds the `nightly` update channel:
    Pull-request builds use the nightly channel too; nothing publishes them.
    Each build job also makes its unsigned MAR with `--mar-channel-id glyph-nightly`.
 2. `nightly.yml` picks the Windows build run as today, and the Linux and
-   macOS build runs **of the same commit**, if they succeeded. The Windows
-   and Linux runs it picks are the scheduled ones, built with profile-guided
-   optimisation (docs/DECISIONS.md, Channels, chosen 2026-12-13;
-   docs/BUILDING.md, "Profile-guided optimisation"); macOS is still its push
-   build. The scheduled builds run once a day at 00:17 UTC and skip
-   themselves (the run cancels itself) when main has not changed since the
-   last successful one, and the pick then does nothing. Without a scheduled
+   macOS build runs **of the same commit**, if they succeeded; the macOS one
+   only if the macOS runtime test (`test-macos.yml`) passed for it too
+   (`scripts/release/nightly-macos.sh`). A missing or failed Linux or macOS
+   build leaves that platform out of the day's nightly; it never stops the
+   Windows one. The Windows and Linux runs it picks are the scheduled ones,
+   built with profile-guided optimisation (docs/DECISIONS.md, Channels,
+   chosen 2026-12-13; docs/BUILDING.md, "Profile-guided optimisation").
+   macOS is built without it, by its own scheduled run at 00:17 UTC, or by
+   the push build of the same commit, which the scheduled run then leaves
+   alone (a push build is skipped for a docs-only commit, so it is not
+   always there). The Windows and Linux scheduled builds run once a day at
+   00:17 UTC and skip themselves (the run cancels itself) when main has not
+   changed since the last successful one, and the pick then does nothing. Without a scheduled
    Windows build of a newer commit that passed the Windows runtime test there
    is no nightly that day; when main did change, the pick says so with a
    warning. A merge after 00:17 UTC reaches the next day's nightly.
@@ -429,8 +439,8 @@ workflow also feeds the `nightly` update channel:
    1.5) and the reverse.
 4. Replacing the release deletes the previous nightly's MARs, so the order
    is: the `feed` job empties `update/nightly/*/update.xml`; the release is
-   replaced with installer, tarball, `.dmg`, the signed MARs and
-   `SHA256SUMS`; then the `feed` job writes the new nightly files. A client
+   replaced with installer, tarball, `.dmg`, the signed MARs (the macOS one
+   included, though its feed offers nothing) and `SHA256SUMS`; then the `feed` job writes the new nightly files. A client
    that checks in between sees no update, which is harmless; one that is
    mid-download retries at its next check.
 5. A platform whose build of that commit failed gets an empty file for that
