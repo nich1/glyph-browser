@@ -425,8 +425,9 @@ jobs:
       # The self-test proves the rule is what refuses the group: a connection
       # to a reserved address (192.0.2.1, TEST-NET-1, RFC 5737) must fail at
       # once and add to the block rule's packet count, which pf keeps per
-      # rule; a server on 127.0.0.1 must still answer. With the rule or the
-      # wrapper's group gone, the count does not move and the self-test fails.
+      # rule; a server on 127.0.0.1 must still answer, with both ends in the
+      # group. With the rule or the wrapper's group gone, the count does not
+      # move and the self-test fails.
       - name: Block the network checks from the network
         id: firewall
         run: |
@@ -451,7 +452,11 @@ jobs:
           chmod +x "$RUNNER_TEMP/guarded"
           cat "$RUNNER_TEMP/guarded"
           "$RUNNER_TEMP/guarded" /usr/bin/id
-          printf '%s\n' 'pass out quick on lo0 all' 'block return out quick proto { tcp, udp } group glyphnet' \
+          # Every packet out on the loopback interface passes, with no state:
+          # a stateful pass only matches a connection's first packet, so the
+          # browser's own reply (Marionette's SYN-ACK to the harness, both of
+          # the group) would fall through to the block rule.
+          printf '%s\n' 'pass out quick on lo0 all no state' 'block return out quick proto { tcp, udp } group glyphnet' \
             | sudo pfctl -a com.apple/glyph-net-guard -f - 2>&1
           sudo pfctl -E 2>&1 | grep -v '^$' || true
           sudo pfctl -a com.apple/glyph-net-guard -s rules
@@ -476,11 +481,14 @@ jobs:
           [ "$after" -gt "$before" ] || { echo "The block rule did not match the guarded connection." >&2; exit 1; }
           dir="$(mktemp -d)"
           echo ok > "$dir/index.html"
-          python3 -m http.server 8765 --bind 127.0.0.1 --directory "$dir" > /dev/null 2>&1 &
+          # Server and client both of the group, as the browser and the
+          # checks' harness are.
+          "$RUNNER_TEMP/guarded" python3 -m http.server 8765 --bind 127.0.0.1 --directory "$dir" > /dev/null 2>&1 &
           server=$!
-          sleep 2
+          sleep 3
           got="$("$RUNNER_TEMP/guarded" /usr/bin/curl -s --max-time 5 http://127.0.0.1:8765/index.html || true)"
           kill "$server" || true
+          pkill -f "http.server 8765" || true
           [ "$got" = ok ] || { echo "The guarded curl could not reach 127.0.0.1 behind the rule (got \"$got\")." >&2; exit 1; }
           echo "Guarded processes reach 127.0.0.1, and the rule refuses them everywhere else."
 
