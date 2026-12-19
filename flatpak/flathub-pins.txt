@@ -1,0 +1,15 @@
+# What the Flatpak build installs from Flathub before flatpak-builder runs
+# (scripts/ci/flatpak.sh deps), each pinned and checked:
+#   flatpakrepo SHA256   the SHA-256 of https://dl.flathub.org/repo/flathub.flatpakrepo,
+#                        which holds Flathub's GPG key; flatpak checks every
+#                        commit it installs against that key
+#   REF COMMIT           a runtime or app at this exact OSTree commit (its
+#                        content checksum); flatpak.sh fails if the installed
+#                        commit differs
+# The runtime and base app versions are flatpak/io.github.nich1.Glyph.yml's.
+# To move to newer commits, `bash scripts/ci/flatpak.sh pins-current` prints
+# Flathub's current ones.
+flatpakrepo 3371dd250e61d9e1633630073fefda153cd4426f72f4afa0c3373ae2e8fea03a
+runtime/org.freedesktop.Platform/x86_64/25.08 a567a7c84ac71e89f5a42ccfb49b9c9ba82290878b91f76de4d70206e55d283b
+runtime/org.freedesktop.Sdk/x86_64/25.08 03bd027adf37e315c578c967456b03b192d1e16a78a04e18a561b060cba269e2
+app/org.mozilla.firefox.BaseApp/x86_64/25.08 7d5a63c899050c37535753909520a2f54022d134a176616293dbdce64362a2d5

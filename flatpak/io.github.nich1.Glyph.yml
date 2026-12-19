@@ -1,0 +1,94 @@
+# Glyph as a Flatpak (docs/DECISIONS.md, Updates and Releases, chosen
+# 2026-12-19). It repackages the Linux tarball the build already makes, as
+# Mozilla's own Flatpak repackages its release tarball
+# (python/mozbuild/mozbuild/repackaging/flatpak.py in Firefox 162.0): the
+# same runtime and base app, the tarball unpacked into /app/lib, a desktop
+# file, icons and metainfo, and the same sandbox permissions less one.
+#
+# scripts/ci/flatpak.sh builds it: it copies this folder, the tarball (as
+# glyph.tar.xz, its SHA-256 written over @TARBALL_SHA256@) and the icons
+# from branding/glyph into a work folder, fills in the metainfo's version
+# and date, and runs flatpak-builder there. The runtime, SDK and base app
+# are installed first at the commits pinned in flatpak/flathub-pins.txt.
+#
+# The app ID is io.github.nich1.Glyph: Flathub's form for a project hosted
+# on GitHub (the owner's account, nich1, reversed under io.github), which
+# Flathub can verify without a domain of Glyph's own.
+app-id: io.github.nich1.Glyph
+# Firefox 162.0's FREEDESKTOP_VERSION and FIREFOX_BASEAPP_CHANNEL
+# (flatpak.py:25-28). The base app is Mozilla's, built on Flathub from
+# github.com/flathub/org.mozilla.firefox.BaseApp: the libraries Firefox
+# loads that the runtime lacks (Kerberos, PC/SC, libcanberra, speech
+# dispatcher's client).
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+base: org.mozilla.firefox.BaseApp
+base-version: "25.08"
+command: glyph
+separate-locales: false
+# Firefox 162.0's own Flatpak permissions (flatpak.py:241-272), in its
+# order, except:
+# - no --persist=.mozilla: Firefox keeps ~/.mozilla for profiles made by
+#   older versions; Glyph never used it. Glyph's profile is in
+#   $XDG_CONFIG_HOME/glyph (branding/glyph/README.md), which Flatpak keeps
+#   in ~/.var/app/io.github.nich1.Glyph/config.
+# - --own-name for Glyph's D-Bus remote name: org.mozilla.<application.ini
+#   Name, lower case>.<profile> (toolkit/components/remote/
+#   nsDBusRemoteServer.cpp:177-186, xpcom/glue/XREAppData.cpp:50-58), which
+#   is org.mozilla.glyph.*; Firefox's flag names its app ID, which is also
+#   its remote name. The MPRIS name keeps "firefox": Firefox writes it into
+#   the code (widget/gtk/MPRISServiceHandler.cpp:16, :375-381).
+finish-args:
+  - --allow=devel
+  - --share=ipc
+  - --share=network
+  - --socket=pulseaudio
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pcsc
+  - --socket=cups
+  - --require-version=0.11.1
+  - --env=DICPATH=/usr/share/hunspell
+  - --filesystem=xdg-config/gtk-3.0:ro
+  - --filesystem=xdg-download:rw
+  - --filesystem=/run/.heim_org.h5l.kcm-socket
+  - --filesystem=/run/udev:ro
+  - --filesystem=xdg-run/speech-dispatcher:ro
+  - --device=all
+  - --talk-name=org.freedesktop.FileManager1
+  - --system-talk-name=org.freedesktop.NetworkManager
+  - --talk-name=org.a11y.Bus
+  - --talk-name=org.gtk.vfs.*
+  - --own-name=org.mpris.MediaPlayer2.firefox.*
+  - --own-name=org.mozilla.glyph.*
+modules:
+  - name: glyph
+    buildsystem: simple
+    sources:
+      # The tarball's single top folder, glyph/, is stripped (flatpak-builder
+      # strips one level by default) and its files go to glyph/.
+      - type: archive
+        path: glyph.tar.xz
+        sha256: "@TARBALL_SHA256@"
+        dest: glyph
+      - type: file
+        path: glyph.sh
+      - type: file
+        path: io.github.nich1.Glyph.desktop
+      - type: file
+        path: io.github.nich1.Glyph.metainfo.xml
+      - type: file
+        path: disable-updates.py
+      - type: dir
+        path: icons
+        dest: icons
+    build-commands:
+      - mkdir -p /app/lib
+      - cp -a glyph /app/lib/glyph
+      # Glyph's own updater off, three ways (flatpak/disable-updates.py).
+      - python3 disable-updates.py /app/lib/glyph
+      - install -Dm755 glyph.sh /app/bin/glyph
+      - install -Dm644 io.github.nich1.Glyph.desktop /app/share/applications/io.github.nich1.Glyph.desktop
+      - install -Dm644 io.github.nich1.Glyph.metainfo.xml /app/share/metainfo/io.github.nich1.Glyph.metainfo.xml
+      - for s in 16 22 24 32 48 64 128 256; do install -Dm644 icons/default$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.nich1.Glyph.png; done

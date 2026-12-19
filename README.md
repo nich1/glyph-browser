@@ -23,7 +23,13 @@ which also has a `SHA256SUMS` file to check the download against.
   Security, and choose **Open Anyway** next to the message about Glyph.
   Confirm with your password. You do this once per install.
 - **Linux** (x86-64): `glyph-1.0.0-162.0-linux-x86_64.tar.xz`. Extract it and
-  run `glyph` in the extracted folder. There is no distribution package yet.
+  run `glyph` in the extracted folder. Releases after 1.0 and the nightlies
+  also carry a Flatpak bundle, `glyph-<version>-linux-x86_64.flatpak`: install
+  it with `flatpak install --user glyph-<version>-linux-x86_64.flatpak`
+  (Flatpak offers the runtime it needs from Flathub), and start Glyph from
+  your applications menu or with `flatpak run io.github.nich1.Glyph`. Glyph is
+  not on Flathub, and the Flatpak does not update itself: install each new
+  release's bundle the same way.
 - **Updates:** Glyph on Windows and the Linux tarball check for a new release
   every 6 hours, download it in the background and install it when you
   restart Glyph. Glyph on macOS does not update itself yet: install each new
@@ -31,7 +37,7 @@ which also has a `SHA256SUMS` file to check the download against.
   over it by hand.
 - **Testers:** nightly pre-releases are under the `nightly` tag: each is the
   newest nightly build of `main` that passed the Windows test. On Windows and
-  Linux they update themselves on their own nightly channel. They are for
+  in the Linux tarball they update themselves on their own nightly channel. They are for
   testing, not daily use.
 
 ## Installing for all users

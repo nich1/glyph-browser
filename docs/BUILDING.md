@@ -187,6 +187,36 @@ the updater. The Linux job, with the gate on, also uploads
 of the MAR with them and a throwaway TEST key. `bash scripts/ci/make-mar.sh
 selftest`, run by `scripts/check.sh`, tries each refusal.
 
+## The Flatpak
+
+The Flatpak bundle is made from a finished Linux tarball, not from the
+source: `.github/workflows/flatpak.yml`, which `nightly.yml` and
+`release.yml` call on the tarball they staged (docs/release.md, section
+1.8). To make one by hand on a Linux machine with `flatpak` and
+`flatpak-builder` (Ubuntu 24.04: `sudo apt-get install flatpak
+flatpak-builder`):
+
+```
+bash scripts/ci/flatpak.sh deps     # Flathub, then the runtime, SDK and base app at the pinned commits
+bash scripts/ci/flatpak.sh build --tarball glyph-<...>.linux-x86_64.tar.xz --stem 1.0.1-162.0 --out out/
+flatpak install --user out/glyph-1.0.1-162.0-linux-x86_64.flatpak
+flatpak run io.github.nich1.Glyph
+```
+
+`--stem` names the file and is the metainfo's version: Glyph's version for a
+release (Flatpak branch `stable`) or `nightly-YYYYMMDD-sha7` (branch
+`nightly`). `deps` installs into your user installation and needs about
+1.5 GB; it fails if Flathub's `.flatpakrepo` file or any installed commit
+differs from `flatpak/flathub-pins.txt`. `bash scripts/ci/flatpak.sh
+pins-current` prints Flathub's current commits, to move the pins (the
+runtime gets security updates; users always get the current runtime from
+Flathub, the pins fix only what CI builds with). Moving to a new runtime
+version means changing `runtime-version` and `base-version` in the manifest
+and the pins together; `bash scripts/ci/flatpak.sh selftest` checks they
+agree. Inside the Flatpak Glyph's own updater is off
+(`flatpak/disable-updates.py`), and its profile is in
+`~/.var/app/io.github.nich1.Glyph/config/glyph`.
+
 ## How CI builds
 
 `.github/workflows/build-linux.yml` runs on `ubuntu-24.04` with a 350-minute
