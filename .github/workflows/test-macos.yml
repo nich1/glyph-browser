@@ -453,6 +453,15 @@ jobs:
           EOF
           chmod +x "$RUNNER_TEMP/guarded"
           cat "$RUNNER_TEMP/guarded"
+          # Prints how many packets the block rules have refused so far
+          # (pf keeps a count per rule, printed under it by -v).
+          cat > "$RUNNER_TEMP/refused" <<'EOF'
+          #!/bin/bash
+          set -o pipefail
+          sudo pfctl -a com.apple/glyph-net-guard -v -s rules 2> /dev/null \
+            | awk '/^block/ { b = 1; next } b && /Packets:/ { for (i = 1; i <= NF; i++) if ($i == "Packets:") n += $(i + 1); b = 0 } END { print n + 0 }'
+          EOF
+          chmod +x "$RUNNER_TEMP/refused"
           "$RUNNER_TEMP/guarded" /usr/bin/id
           # Every packet out on the loopback interface passes, with no state:
           # a stateful pass only matches a connection's first packet, so the
@@ -467,12 +476,10 @@ jobs:
         id: guard-selftest
         run: |
           set -euo pipefail
-          blocked() { # packets the block rule has matched
-            sudo pfctl -a com.apple/glyph-net-guard -v -s rules \
-              | awk '/^block/ { b = 1; next } b && /Packets:/ { for (i = 1; i <= NF; i++) if ($i == "Packets:") { print $(i + 1); exit } }'
-          }
+          blocked() { "$RUNNER_TEMP/refused"; }
+          sudo pfctl -a com.apple/glyph-net-guard -s rules 2> /dev/null | grep -q '^block return out quick proto tcp .*group' \
+            || { echo "No block rule for the group in the glyph-net-guard anchor." >&2; exit 1; }
           before="$(blocked)"
-          [ -n "$before" ] || { echo "No block rule for glyphnet in the glyph-net-guard anchor." >&2; exit 1; }
           start=$(date +%s) rc=0
           "$RUNNER_TEMP/guarded" /usr/bin/curl -s -o /dev/null --connect-timeout 8 http://192.0.2.1/ || rc=$?
           secs=$(( $(date +%s) - start ))
@@ -497,36 +504,64 @@ jobs:
       # The refusing-proxy harness catches a request that leaves without the
       # proxy (tests/runtime/network_guard_check.py), and the network checks
       # after it, each run through the wrapper behind the rule. They run even
-      # if a step above failed, but only behind the rule.
+      # if a step above failed, but only behind the rule. As net_guard.py
+      # does on Linux, the rule must refuse something during the harness
+      # check, which sends past the proxy on purpose, and nothing during the
+      # others: a refused packet there is a connection the check missed.
       - name: Network harness self-test
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
         run: |
           if [ ! -f tests/runtime/network_guard_check.py ]; then echo "::notice::The build's commit has no tests/runtime/network_guard_check.py; nothing to check."; exit 0; fi
-          "$RUNNER_TEMP/guarded" python3 tests/runtime/network_guard_check.py --browser "$EXE"
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/network_guard_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" -gt "$before" ] || { echo "::error::The rule refused nothing, though this check sends packets past the proxy on purpose (its steps 2 and 3)."; rc=1; }
+          exit "$rc"
 
       - name: DoH Remote Settings collections removed
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
         run: |
           if [ ! -f tests/runtime/doh_remote_settings_check.py ]; then echo "::notice::The build's commit has no tests/runtime/doh_remote_settings_check.py; nothing to check."; exit 0; fi
-          "$RUNNER_TEMP/guarded" python3 tests/runtime/doh_remote_settings_check.py --browser "$EXE"
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/doh_remote_settings_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" = "$before" ] || { echo "::error::The rule refused $((after - before)) packet(s) the browser sent past the proxy during this check, which the check itself did not report."; rc=1; }
+          exit "$rc"
 
       - name: AI features off
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
         run: |
           if [ ! -f tests/runtime/ai_off_check.py ]; then echo "::notice::The build's commit has no tests/runtime/ai_off_check.py; nothing to check."; exit 0; fi
-          "$RUNNER_TEMP/guarded" python3 tests/runtime/ai_off_check.py --browser "$EXE"
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/ai_off_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" = "$before" ] || { echo "::error::The rule refused $((after - before)) packet(s) the browser sent past the proxy during this check, which the check itself did not report."; rc=1; }
+          exit "$rc"
 
       - name: New tab and startup network
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
         run: |
           if [ ! -f tests/runtime/newtab_network_check.py ]; then echo "::notice::The build's commit has no tests/runtime/newtab_network_check.py; nothing to check."; exit 0; fi
-          "$RUNNER_TEMP/guarded" python3 tests/runtime/newtab_network_check.py --browser "$EXE"
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/newtab_network_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" = "$before" ] || { echo "::error::The rule refused $((after - before)) packet(s) the browser sent past the proxy during this check, which the check itself did not report."; rc=1; }
+          exit "$rc"
 
       - name: Remote Settings keeps to the user's proxy
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
         run: |
           if [ ! -f tests/runtime/proxy_bypass_check.py ]; then echo "::notice::The build's commit has no tests/runtime/proxy_bypass_check.py; nothing to check."; exit 0; fi
-          "$RUNNER_TEMP/guarded" python3 tests/runtime/proxy_bypass_check.py --browser "$EXE"
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/proxy_bypass_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" = "$before" ] || { echo "::error::The rule refused $((after - before)) packet(s) the browser sent past the proxy during this check, which the check itself did not report."; rc=1; }
+          exit "$rc"
 
       # The smoke test below loads real sites. First, for the record, how
       # many packets the rule refused in all (the self-test's one included):
