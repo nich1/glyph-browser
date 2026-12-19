@@ -139,7 +139,35 @@ jobs:
       # screenshot are in ~/Downloads, the one host folder the app may write
       # (--filesystem=xdg-download). The profile must be in the app's own
       # data folder.
+      - name: DIAG screenshot variants
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          dpkg -l | grep -i portal || true
+          mkdir -p "$HOME/Downloads"
+          page="$HOME/Downloads/diag.html"
+          echo '<!doctype html><title>diag</title><h1>x</h1>' > "$page"
+          try() { # label args...
+            local label="$1"; shift
+            rm -f "$HOME/Downloads/diag.png"
+            dbus-run-session -- timeout 75 flatpak run --user "$@" "$APP_ID" --headless --screenshot "$HOME/Downloads/diag.png" "file://$page" > "$RUNNER_TEMP/diag-$label.log" 2>&1 &
+            local pid=$!
+            sleep 40
+            echo "=== $label: processes at 40 s"
+            ps -eLo pid,tid,stat,wchan:32,comm,args | grep -E 'glyph|bwrap|flatpak|portal|dbus' | grep -v grep | cut -c1-220 || true
+            wait $pid; echo "=== $label: exit $?"; ls -l "$HOME/Downloads/diag.png" 2>&1
+            tail -40 "$RUNNER_TEMP/diag-$label.log"
+          }
+          try default
+          try log --env=MOZ_LOG=timestamp,sync,Widget:4,WidgetPopup:0,nsHttp:0,ProcessIsolation:0,Dmabuf:0,WidgetWayland:0,LookAndFeel:4,Portal:5,GIO:5
+          try noportalpref --env=GTK_USE_PORTAL=0 --env=MOZ_DBUS_REMOTE=0
+          try nodbus --no-session-bus
+          sudo apt-get remove -y -qq xdg-desktop-portal xdg-desktop-portal-gtk > /dev/null 2>&1 || true
+          try noportalpkg
+          find "$HOME/.var/app/$APP_ID" -maxdepth 5 | head -50
+
       - name: Smoke test
+        continue-on-error: true
         run: |
           set -euo pipefail
           mkdir -p "$HOME/Downloads"
