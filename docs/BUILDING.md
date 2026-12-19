@@ -155,7 +155,9 @@ target that `GLYPH_MACOS_ARCH` picks:
 They are two downloads, not one universal app, so neither build waits for
 the other. The macOS SDK comes from `scripts/macos-sdk.py`, not from `mach
 bootstrap` (see Troubleshooting, "mach bootstrap: HTTP Error 403"); the
-Intel build uses the same bootstrapped clang and lld and the same SDK; it adds Rust's `x86_64-apple-darwin` standard library with `rustup
+Intel build uses the same bootstrapped clang and lld and the same SDK, plus
+Homebrew's `nasm`, which an x86 target needs (for AV1, FFVPX, JPEG and VPX)
+and bootstrap on an arm64 host does not fetch; it adds Rust's `x86_64-apple-darwin` standard library with `rustup
 target add`, because `mach bootstrap` adds Rust targets only for Windows and
 Android. GitHub's only Intel macOS runner, `macos-15-intel`, goes in fall
 2027, which is why the Intel build is cross-compiled instead.
