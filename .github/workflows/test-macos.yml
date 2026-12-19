@@ -477,7 +477,8 @@ jobs:
         run: |
           set -euo pipefail
           blocked() { "$RUNNER_TEMP/refused"; }
-          sudo pfctl -a com.apple/glyph-net-guard -s rules 2> /dev/null | grep -q '^block return out quick proto tcp .*group' \
+          rules="$(sudo pfctl -a com.apple/glyph-net-guard -s rules 2> /dev/null)"
+          grep -q '^block return out quick proto tcp .*group' <<<"$rules" \
             || { echo "No block rule for the group in the glyph-net-guard anchor." >&2; exit 1; }
           before="$(blocked)"
           start=$(date +%s) rc=0
