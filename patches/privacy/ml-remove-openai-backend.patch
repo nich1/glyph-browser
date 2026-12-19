@@ -3,7 +3,7 @@ Glyph: remove the ML engine's OpenAI backend, as LibreWolf does.
 docs/DECISIONS.md (Privacy, AI features, chosen 2026-12-11): every AI
 feature is off, as LibreWolf does. This is LibreWolf's remove-openai.patch
 (codeberg.org/librewolf/source, tag 161.0.1-1), unchanged; it applies to
-Firefox 162.0. Line numbers are Firefox 162.0's.
+Firefox 162.0.1. Line numbers are Firefox 162.0.1's.
 
 The OpenAI backend sends a pipeline's prompts to a remote server speaking
 OpenAI's API (toolkit/components/ml/content/backends/OpenAIPipeline.mjs:443).

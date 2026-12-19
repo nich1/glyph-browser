@@ -3,7 +3,7 @@ Glyph: download OpenH264 and Widevine only when they are needed.
 Firefox runs a plugin check at every startup's first idle moment
 (browser/components/BrowserGlue.sys.mjs:1239-1247): it asks Mozilla's plugin
 service (media.gmp-manager.url, aus5.mozilla.org, modules/libpref/init/
-all.js:3464) and, for Widevine, Google's update service
+all.js:3460) and, for Widevine, Google's update service
 (media.gmp-manager.chromium-update-url, browser/app/profile/firefox.js:2671;
 toolkit/modules/GMPInstallManager.sys.mjs:391-430, before it looks at whether
 Widevine is wanted), then downloads OpenH264 from Cisco

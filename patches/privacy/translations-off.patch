@@ -4,7 +4,7 @@ docs/DECISIONS.md (AI features) records the owner's choice of 2026-12-12:
 page translation is off. settings/glyph.cfg locks browser.translations.enable
 false and the AIControls policy blocks and locks Translations; this patch
 covers what reads the translations collections without asking either. Line
-numbers are Firefox 162.0's.
+numbers are Firefox 162.0.1's.
 
 1. TranslationsParent's two Remote Settings clients, for the language models
    ("translations-models-v2") and the translation engine

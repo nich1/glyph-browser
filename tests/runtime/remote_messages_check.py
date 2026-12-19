@@ -9,7 +9,7 @@ Marionette by tests/compat/run.py's Browser. Issue #80: a messaging-system
 message's SET_PREF writes any pref not on its allow list as
 messaging-system-action.<name>
 (toolkit/components/messaging-system/lib/SpecialMessageActions.sys.mjs:493-505
-in Firefox 162.0), so a message from Mozilla could write
+in Firefox 162.0.1), so a message from Mozilla could write
 messaging-system-action.glyph.firstrun.*, which GlyphFirstRun
 (patches/ui/070-first-run-choices-module.patch) applies. settings/glyph.cfg
 locks ASRouter's two providers of Mozilla's messages, "cfr" (Remote Settings)
@@ -85,7 +85,7 @@ function withTimeout(promise, ms) {
 const P = Services.prefs;
 const BRANCH = "browser.newtabpage.activity-stream.asrouter.providers.";
 const CFR = BRANCH + "cfr", EXPERIMENTS = BRANCH + "messaging-experiments";
-// Firefox 162.0's own value (browser/app/profile/firefox.js:2125).
+// Firefox 162.0.1's own value (browser/app/profile/firefox.js:2125).
 const CFR_FIREFOX = '{"id":"cfr","enabled":true,"type":"remote-settings","collection":"cfr","updateCycleInMs":3600000}';
 const SUG = "browser.search.suggest.enabled";
 const INPUT = "messaging-system-action.glyph.firstrun.suggest";

@@ -27,7 +27,7 @@ shield section of patches/ui/090-shield-section.patch shows:
   card of patch 085 shows; turning it on removes both entries and keeps the
   others. GlyphStrict observes the list and, while Strict is on, copies it
   into privacy.resistFingerprinting.exemptedDomains after Firefox's default
-  entry (modules/libpref/init/all.js:791), which Firefox re-reads when it
+  entry (modules/libpref/init/all.js:787), which Firefox re-reads when it
   changes (nsRFPService::GetExemptedDomainsLowercase,
   toolkit/components/resistfingerprinting/nsRFPService.cpp:3207-3233). An
   entry starting with "*." matches only subdomains

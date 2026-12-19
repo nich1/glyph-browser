@@ -1203,7 +1203,7 @@ try {
       P.lockPref(GEX);
     },
     () => P.unlockPref(GEX));
-  // Firefox's pref has a default (modules/libpref/init/all.js:791).
+  // Firefox's pref has a default (modules/libpref/init/all.js:787).
   await hiddenWhile("while privacy.resistFingerprinting.exemptedDomains is locked",
     () => P.lockPref(EX), () => P.unlockPref(EX));
   popup = await openPanel(window);

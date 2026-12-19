@@ -1,6 +1,6 @@
 Add GlyphDnsFiltering: encrypted DNS except on networks that filter DNS
 (docs/DECISIONS.md, Privacy, DNS; docs/first-run.md section 3.4 in Glyph's
-repository). Line numbers are Firefox 162.0's.
+repository). Line numbers are Firefox 162.0.1's.
 
 How Glyph's mode is decided. settings/glyph.cfg no longer sets
 network.trr.mode (Firefox's default 0, modules/libpref/init/

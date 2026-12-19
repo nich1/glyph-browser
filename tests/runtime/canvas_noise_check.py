@@ -23,7 +23,7 @@ Checks 1 to 3 cover each of those six readbacks:
    sites read different pixels.
 2. The noise is small, as nsRFPService::RandomizeElements allows
    (toolkit/components/resistfingerprinting/nsRFPService.cpp in Firefox
-   162.0): each change XORs 0x1 or 0x2 into one byte (:1997), so a channel
+   162.0.1): each change XORs 0x1 or 0x2 into one byte (:1997), so a channel
    moves by at most 3; the byte is a colour channel, never alpha (:1967-1976,
    with the B8G8R8A8 offset at :1857-1858, which is what A8R8G8B8_UINT32
    means on little-endian machines, gfx/2d/Types.h:116); and there are at
@@ -47,7 +47,7 @@ Checks 1 to 3 cover each of those six readbacks:
    convertToBlob() return the same pixels on each site. toBlob() and
    convertToBlob() noise in ClientWebGLContext::GetImageBuffer
    (canvas-randomize-readback.patch), toDataURL() in GetInputStream
-   (canvas-randomize-webgl-todataurl.patch; stock 162.0 noises there only
+   (canvas-randomize-webgl-todataurl.patch; stock 162.0.1 noises there only
    for Randomize, dom/canvas/ClientWebGLContext.cpp:1466), both through
    nsRFPService::RandomizePixels on the same snapshot buffer
    (gfx/thebes/gfxUtils.cpp:1563-1577, :1602-1629). Its noise depends only

@@ -1388,7 +1388,7 @@ class SiteProxy:
 # Written into the user.js of a Firefox-family profile for the real sites
 # only, with the proxy's port: the proxy for http and https
 # (network.proxy.type 1, PROXYCONFIG_MANUAL in nsIProtocolProxyService.idl:334, read at
-# nsProtocolProxyService.cpp:1014-1060; all.js:1413-1416),
+# nsProtocolProxyService.cpp:1014-1060; all.js:1409-1412),
 # which leaves 127.0.0.1 alone (network.proxy.allow_hijacking_localhost false,
 # StaticPrefList.yaml:15636, nsProtocolProxyService.cpp:1178-1187). The other two
 # are Firefox's defaults, which LibreWolf's librewolf.cfg changes with

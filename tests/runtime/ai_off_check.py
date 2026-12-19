@@ -22,7 +22,7 @@ browser.translations.enable, remote/shared/RecommendedPreferences.sys.mjs:138,
 :214), which is what this check judges, so it runs without them, and fails if
 any pref it judges has a user value before it touches anything.
 
-Line numbers are Firefox 162.0's. The check fails unless, in the built
+Line numbers are Firefox 162.0.1's. The check fails unless, in the built
 browser:
 
 1. Prefs and policy. The AIControls policy is active with Default blocked
@@ -47,7 +47,7 @@ browser:
 4. No model download is attempted, from startup to the end of the run
    (after the engine attempts, Settings and the page steps): no request to
    the model hub's host (browser.ml.modelHubRootUrl, modules/libpref/init/
-   all.js:3640) through the proxy or seen by the chrome observer; no
+   all.js:3636) through the proxy or seen by the chrome observer; no
    request for, no Remote Settings log line naming (the profile sets
    services.settings.loglevel debug and browser.dom.window.dump.enabled, so
    Remote Settings logs to the browser's output, services/settings/
