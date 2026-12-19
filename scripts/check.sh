@@ -513,6 +513,13 @@ check_winicon() {
   run_selftest scripts/winicon.py
 }
 
+# scripts/macos-sdk.py, which installs the macOS SDK from a package Apple
+# still serves (#159), still refuses each change to Firefox's SDK pin or
+# minimum, a failed download and a wrong SDK.
+check_macos_sdk() {
+  run_selftest scripts/macos-sdk.py
+}
+
 # scripts/bench/bench.py, the Windows benchmark, still computes its
 # statistics and summary table, serves only files inside Speedometer's
 # folder, injects its result hook, and finds a browser's process tree.
@@ -722,7 +729,7 @@ check_unnumbered() {
   fi
 }
 
-# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_bench_size, check_canvas_noise, check_net_guard, check_pgo_profile, check_omnija, check_patch_issues and check_feed do.
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_macos_sdk, check_bench, check_bench_size, check_canvas_noise, check_net_guard, check_pgo_profile, check_omnija, check_patch_issues and check_feed do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -957,6 +964,7 @@ check_ledger
 check_try_checks
 check_winversion
 check_winicon
+check_macos_sdk
 check_check_package
 check_fetch_extensions
 check_bench
