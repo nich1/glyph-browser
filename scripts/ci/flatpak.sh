@@ -27,7 +27,8 @@
 #         prints Flathub's current commit of each pinned ref, to move the pins.
 #
 # FLATPAK and FLATPAK_BUILDER name the programs (default flatpak and
-# flatpak-builder); the selftest uses stand-ins.
+# flatpak-builder); the selftest uses stand-ins, and GLYPH_FLATPAK_PINS and
+# GLYPH_FLATPAK_SRC point it at changed copies of the pins and of flatpak/.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,6 +39,8 @@ root="$(cd "$here/../.." && pwd)"
 APP_ID=io.github.nich1.Glyph
 FLATHUB_REPO_URL=https://dl.flathub.org/repo/flathub.flatpakrepo
 PINS="${GLYPH_FLATPAK_PINS:-$root/flatpak/flathub-pins.txt}"
+# The manifest's folder; the selftest points it at a changed copy.
+SRC="${GLYPH_FLATPAK_SRC:-$root/flatpak}"
 FLATPAK="${FLATPAK:-flatpak}"
 FLATPAK_BUILDER="${FLATPAK_BUILDER:-flatpak-builder}"
 ICON_SIZES="16 22 24 32 48 64 128 256"
@@ -134,7 +137,7 @@ build() {
   work="$(mktemp -d)"
   # shellcheck disable=SC2064
   trap "rm -rf '$work'" RETURN
-  cp "$root"/flatpak/* "$work/"
+  cp "$SRC"/* "$work/"
   cp "$tarball" "$work/glyph.tar.xz"
   mkdir "$work/icons"
   for s in $ICON_SIZES; do
@@ -221,6 +224,9 @@ EOF
   if [[ -s "$t/out/glyph-$n-linux-x86_64.flatpak" ]] && grep -q "io.github.nich1.Glyph nightly$" "$LOG" \
     && grep -qF "<release version=\"$n\"" "$SEEN/io.github.nich1.Glyph.metainfo.xml"; then ok "nightly build: its name, branch nightly, metainfo version"; else bad "nightly build" "$(cat "$LOG")"; fi
 
+  cp -R "$root/flatpak" "$t/src"
+  echo '<!-- @UNFILLED@ -->' >> "$t/src/io.github.nich1.Glyph.metainfo.xml"
+  expect "a placeholder left unfilled" "placeholder is left" fail env GLYPH_FLATPAK_SRC="$t/src" bash "$me" build --tarball "$tb" --stem "$v" --out "$t/out2"
   expect "bad stem" "bad stem" fail bash "$me" build --tarball "$tb" --stem "v$v" --out "$t/out"
   expect "stem with a newline" "bad stem" fail bash "$me" build --tarball "$tb" --stem "$v
 x" --out "$t/out"

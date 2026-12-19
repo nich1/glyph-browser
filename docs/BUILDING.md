@@ -215,7 +215,7 @@ version means changing `runtime-version` and `base-version` in the manifest
 and the pins together; `bash scripts/ci/flatpak.sh selftest` checks they
 agree. Inside the Flatpak Glyph's own updater is off
 (`flatpak/disable-updates.py`), and its profile is in
-`~/.var/app/io.github.nich1.Glyph/config/glyph`.
+`~/.var/app/io.github.nich1.Glyph/config/glyph/glyph` (seen on CI).
 
 ## How CI builds
 

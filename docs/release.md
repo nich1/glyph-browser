@@ -437,8 +437,8 @@ no Flatpak repository for updates yet.
   from Flathub at the commits pinned in `flatpak/flathub-pins.txt` (the
   `.flatpakrepo` file, with Flathub's key, pinned by SHA-256), runs
   `scripts/ci/flatpak.sh build`, then installs the bundle and tests it:
-  no updater files, a local page loads, the profile is made in the app's
-  data folder, and `tests/runtime/flatpak_check.py` sees no request to the
+  no updater files, it starts and quits when asked, a local page loads,
+  the profile is made in the app's data folder, and `tests/runtime/flatpak_check.py` sees no request to the
   feed from the Flatpak while the unchanged tarball's does ask it. Its run
   summary shows the bundle's SHA-256. On a pull request that changes the
   Flatpak it builds from the published nightly's tarball.
