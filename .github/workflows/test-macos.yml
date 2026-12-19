@@ -219,7 +219,8 @@ jobs:
           # already there do not count.
           if [ -e /Applications/Firefox.app ]; then echo "::notice::The runner has /Applications/Firefox.app; Glyph must leave Firefox's folders as they are."; fi
           ls -d ~/Library/Application\ Support/Firefox ~/Library/Caches/Firefox ~/Library/Application\ Support/Mozilla 2>/dev/null || true
-          if xattr -r "$APP" | grep -q com.apple.quarantine; then
+          attrs="$(xattr -r "$APP")"
+          if grep -q com.apple.quarantine <<<"$attrs"; then
             echo "The installed app carries com.apple.quarantine: Gatekeeper would assess it." >&2
             exit 1
           fi
@@ -407,35 +408,50 @@ jobs:
           if-no-files-found: warn
 
       # Issue #115's guard on macOS, where Windows has a firewall rule and
-      # Linux scripts/ci/net_guard.py: the network checks run as a separate
-      # user, glyphnet, and a packet-filter (pf) rule refuses every TCP and
-      # UDP packet that user's sockets send anywhere but the loopback
-      # interface. A refused connection fails at once and the checks' stop
-      # observer reports it. pf matches a socket's owner for TCP and UDP only
-      # (pf.conf(5), "user"). Not covered, as on Windows: name lookups, which
-      # macOS sends through mDNSResponder, a system process, not the browser;
-      # and a count of what was refused (no pf logging is read).
-      # The self-test proves the rule is what refuses glyphnet: a connection
+      # Linux scripts/ci/net_guard.py: the network checks run as the runner's
+      # own user but with the group glyphnet, through the wrapper
+      # $RUNNER_TEMP/guarded, and a packet-filter (pf) rule refuses every TCP
+      # and UDP packet that a socket of that group sends anywhere but the
+      # loopback interface. A refused connection fails at once and the
+      # checks' stop observer reports it. pf matches a socket's group for TCP
+      # and UDP only (pf.conf(5), "group"). The user stays the runner's:
+      # AppKit refuses a process of a user that does not own the login
+      # session (a first try as a separate user crashed in
+      # -[NSWindow initWithContentRect:...] at startup, in
+      # xpc_connection_set_target_uid, "API Misuse"). Not covered, as on
+      # Windows: name lookups, which macOS sends through mDNSResponder, a
+      # system process, not the browser; and a count of what was refused
+      # (no pf logging is read).
+      # The self-test proves the rule is what refuses the group: a connection
       # to a reserved address (192.0.2.1, TEST-NET-1, RFC 5737) must fail at
       # once and add to the block rule's packet count, which pf keeps per
-      # rule; glyphnet must still reach a server on 127.0.0.1. With the rule
-      # gone there is no count to read, and the self-test fails.
-      - name: Block the network checks' user from the network
+      # rule; a server on 127.0.0.1 must still answer. With the rule or the
+      # wrapper's group gone, the count does not move and the self-test fails.
+      - name: Block the network checks from the network
         id: firewall
         run: |
           set -euo pipefail
-          pw="$(openssl rand -hex 24)"
-          sudo sysadminctl -addUser glyphnet -fullName "Glyph network checks" -password "$pw" -home /Users/glyphnet 2>&1
-          unset pw
-          sudo createhomedir -c -u glyphnet > /dev/null
-          id glyphnet
-          # The checks and the harness, where glyphnet can read them (the
-          # runner's home is not readable by other users).
-          sudo rm -rf /Users/Shared/glyph-checks
-          mkdir -p /Users/Shared/glyph-checks
-          cp -R tests scripts settings /Users/Shared/glyph-checks/
-          chmod -R a+rX /Users/Shared/glyph-checks
-          printf '%s\n' 'pass out quick on lo0 all' 'block return out quick proto { tcp, udp } user glyphnet' \
+          sudo dseditgroup -o create glyphnet
+          gid="$(dscl . -read /Groups/glyphnet PrimaryGroupID | awk '{ print $2 }')"
+          [[ "$gid" =~ ^[0-9]+$ ]] || { echo "No group id for glyphnet: '$gid'." >&2; exit 1; }
+          # Runs its arguments as this user with glyphnet as the only group,
+          # keeping HOME, PATH and TMPDIR.
+          cat > "$RUNNER_TEMP/guarded" <<EOF
+          #!/bin/bash
+          exec sudo /usr/bin/perl -e '
+            use POSIX ();
+            my (\$gid, \$uid) = (shift, shift);
+            POSIX::setgid(\$gid) or die "setgid: \$!";
+            \$) = "\$gid \$gid";
+            POSIX::setuid(\$uid) or die "setuid: \$!";
+            die "group is \$) not \$gid" unless (split " ", \$))[0] == \$gid;
+            exec @ARGV or die "exec: \$!";
+          ' "$gid" "$(id -u)" /usr/bin/env HOME="\$HOME" PATH="\$PATH" TMPDIR="\${TMPDIR:-/tmp}" "\$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/guarded"
+          cat "$RUNNER_TEMP/guarded"
+          "$RUNNER_TEMP/guarded" /usr/bin/id
+          printf '%s\n' 'pass out quick on lo0 all' 'block return out quick proto { tcp, udp } group glyphnet' \
             | sudo pfctl -a com.apple/glyph-net-guard -f - 2>&1
           sudo pfctl -E 2>&1 | grep -v '^$' || true
           sudo pfctl -a com.apple/glyph-net-guard -s rules
@@ -444,7 +460,6 @@ jobs:
         id: guard-selftest
         run: |
           set -euo pipefail
-          as_glyphnet() { sudo -u glyphnet -H /usr/bin/env -i HOME=/Users/glyphnet PATH="$PATH" TMPDIR=/tmp "$@"; }
           blocked() { # packets the block rule has matched
             sudo pfctl -a com.apple/glyph-net-guard -v -s rules \
               | awk '/^block/ { b = 1; next } b && /Packets:/ { for (i = 1; i <= NF; i++) if ($i == "Packets:") { print $(i + 1); exit } }'
@@ -452,67 +467,56 @@ jobs:
           before="$(blocked)"
           [ -n "$before" ] || { echo "No block rule for glyphnet in the glyph-net-guard anchor." >&2; exit 1; }
           start=$(date +%s) rc=0
-          as_glyphnet /usr/bin/curl -s -o /dev/null --connect-timeout 8 http://192.0.2.1/ || rc=$?
+          "$RUNNER_TEMP/guarded" /usr/bin/curl -s -o /dev/null --connect-timeout 8 http://192.0.2.1/ || rc=$?
           secs=$(( $(date +%s) - start ))
           after="$(blocked)"
-          echo "glyphnet to 192.0.2.1: curl exit $rc after ${secs}s; the block rule matched $before packets before, $after after."
+          echo "guarded to 192.0.2.1: curl exit $rc after ${secs}s; the block rule matched $before packets before, $after after."
           # 7: could not connect; a timeout would be 28.
-          [ "$rc" = 7 ] && [ "$secs" -lt 5 ] || { echo "glyphnet's connection was not refused at once." >&2; exit 1; }
-          [ "$after" -gt "$before" ] || { echo "The block rule did not match glyphnet's connection." >&2; exit 1; }
+          [ "$rc" = 7 ] && [ "$secs" -lt 5 ] || { echo "The guarded connection was not refused at once." >&2; exit 1; }
+          [ "$after" -gt "$before" ] || { echo "The block rule did not match the guarded connection." >&2; exit 1; }
           dir="$(mktemp -d)"
           echo ok > "$dir/index.html"
           python3 -m http.server 8765 --bind 127.0.0.1 --directory "$dir" > /dev/null 2>&1 &
           server=$!
           sleep 2
-          got="$(as_glyphnet /usr/bin/curl -s --max-time 5 http://127.0.0.1:8765/index.html || true)"
+          got="$("$RUNNER_TEMP/guarded" /usr/bin/curl -s --max-time 5 http://127.0.0.1:8765/index.html || true)"
           kill "$server" || true
-          [ "$got" = ok ] || { echo "glyphnet could not reach 127.0.0.1 behind the rule (got \"$got\")." >&2; exit 1; }
-          echo "glyphnet reaches 127.0.0.1, and the rule refuses it everywhere else."
+          [ "$got" = ok ] || { echo "The guarded curl could not reach 127.0.0.1 behind the rule (got \"$got\")." >&2; exit 1; }
+          echo "Guarded processes reach 127.0.0.1, and the rule refuses them everywhere else."
 
       # The refusing-proxy harness catches a request that leaves without the
       # proxy (tests/runtime/network_guard_check.py), and the network checks
-      # after it, each run as glyphnet behind the rule, from the copy of the
-      # build's tests/ that glyphnet can read. They run even if a step above
-      # failed, but only behind the rule.
+      # after it, each run through the wrapper behind the rule. They run even
+      # if a step above failed, but only behind the rule.
       - name: Network harness self-test
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
-        working-directory: /Users/Shared/glyph-checks
         run: |
           if [ ! -f tests/runtime/network_guard_check.py ]; then echo "::notice::The build's commit has no tests/runtime/network_guard_check.py; nothing to check."; exit 0; fi
-          sudo -u glyphnet -H /usr/bin/env -i HOME=/Users/glyphnet PATH="$PATH" TMPDIR=/tmp \
-            python3 tests/runtime/network_guard_check.py --browser "$EXE"
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/network_guard_check.py --browser "$EXE"
 
       - name: DoH Remote Settings collections removed
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
-        working-directory: /Users/Shared/glyph-checks
         run: |
           if [ ! -f tests/runtime/doh_remote_settings_check.py ]; then echo "::notice::The build's commit has no tests/runtime/doh_remote_settings_check.py; nothing to check."; exit 0; fi
-          sudo -u glyphnet -H /usr/bin/env -i HOME=/Users/glyphnet PATH="$PATH" TMPDIR=/tmp \
-            python3 tests/runtime/doh_remote_settings_check.py --browser "$EXE"
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/doh_remote_settings_check.py --browser "$EXE"
 
       - name: AI features off
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
-        working-directory: /Users/Shared/glyph-checks
         run: |
           if [ ! -f tests/runtime/ai_off_check.py ]; then echo "::notice::The build's commit has no tests/runtime/ai_off_check.py; nothing to check."; exit 0; fi
-          sudo -u glyphnet -H /usr/bin/env -i HOME=/Users/glyphnet PATH="$PATH" TMPDIR=/tmp \
-            python3 tests/runtime/ai_off_check.py --browser "$EXE"
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/ai_off_check.py --browser "$EXE"
 
       - name: New tab and startup network
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
-        working-directory: /Users/Shared/glyph-checks
         run: |
           if [ ! -f tests/runtime/newtab_network_check.py ]; then echo "::notice::The build's commit has no tests/runtime/newtab_network_check.py; nothing to check."; exit 0; fi
-          sudo -u glyphnet -H /usr/bin/env -i HOME=/Users/glyphnet PATH="$PATH" TMPDIR=/tmp \
-            python3 tests/runtime/newtab_network_check.py --browser "$EXE"
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/newtab_network_check.py --browser "$EXE"
 
       - name: Remote Settings keeps to the user's proxy
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
-        working-directory: /Users/Shared/glyph-checks
         run: |
           if [ ! -f tests/runtime/proxy_bypass_check.py ]; then echo "::notice::The build's commit has no tests/runtime/proxy_bypass_check.py; nothing to check."; exit 0; fi
-          sudo -u glyphnet -H /usr/bin/env -i HOME=/Users/glyphnet PATH="$PATH" TMPDIR=/tmp \
-            python3 tests/runtime/proxy_bypass_check.py --browser "$EXE"
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/proxy_bypass_check.py --browser "$EXE"
 
       # The smoke test below loads real sites.
       - name: Unblock the network
@@ -545,9 +549,10 @@ jobs:
       - name: Startup diagnostics
         if: failure() && steps.install.outcome == 'success'
         run: |
-          for dir in ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports /Users/glyphnet/Library/Logs/DiagnosticReports; do
+          for dir in ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports; do
             echo "== $dir"
-            sudo find "$dir" -type f -mmin -60 2>/dev/null | while IFS= read -r f; do
+            [ -d "$dir" ] || continue
+            sudo find "$dir" -type f -mmin -60 | while IFS= read -r f; do
               echo "--- $f"
               sudo head -c 6000 "$f"; echo
             done
