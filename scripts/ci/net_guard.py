@@ -23,7 +23,15 @@ settings. `run`:
    runners), are redirected to a DNS server in this script that records the
    name and answers REFUSED: a name lookup is the first thing a connection
    that skips the proxy does, and it would leave the machine through the
-   system resolver;
+   system resolver. A redirected query is let through to that server when
+   it was sent to a nameserver of /etc/resolv.conf, wherever that
+   nameserver is: the rule that lets loopback through cannot tell, because
+   iptables matches -o in OUTPUT against the interface the packet was
+   routed to before the redirect (issue #136, see install()). A query sent
+   to any other DNS server is redirected too, so it never leaves, and is
+   still refused and counted, as is every other packet. Each redirected
+   query is also logged (prefix "glyph-net-dns:") with the address it was
+   sent to, and the guard prints those addresses;
 2. runs COMMAND as this user, with glyph-net as its group (sudo setpriv), so
    the browser and everything it starts are under the rules, and this
    script, its DNS server and the runner are not;
@@ -67,10 +75,15 @@ CHAIN = "GLYPH_NET"
 LEAK = "GLYPH_NET_LEAK"
 DNS_CHAIN = "GLYPH_NET_DNS"
 PREFIX = "glyph-net-leak: "
+DNS_PREFIX = "glyph-net-dns: "
 # Addresses for documentation (RFC 5737, RFC 3849): routed nowhere.
 PROBE_V4 = "192.0.2.1"
 PROBE_V6 = "2001:db8::1"
 PROBE_NAME = "glyph-net-probe.example"
+# The probe's stand-ins for a system resolver that is not on loopback, and
+# for a DNS server that is not the system resolver (RFC 5737 again).
+PROBE_RESOLVER = "192.0.2.53"
+PROBE_OTHER_DNS = "198.51.100.53"
 
 
 # DNS --------------------------------------------------------------------------
@@ -149,6 +162,30 @@ def search_domains(resolv_conf):
     return found
 
 
+def nameservers(resolv_conf):
+    """The IPv4 nameservers of a resolv.conf's text, in order. IPv6 ones are
+    left out: ip6tables refuses every DNS query, so none is redirected."""
+    found = []
+    for line in resolv_conf.splitlines():
+        f = line.split()
+        if len(f) >= 2 and f[0] == "nameserver":
+            try:
+                addr = socket.inet_ntoa(socket.inet_aton(f[1]))
+            except OSError:
+                continue
+            if addr == f[1] and addr not in found:
+                found.append(addr)
+    return found
+
+
+def read_resolv_conf(path="/etc/resolv.conf"):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 def own_name(names, hostname):
     """(names that are this machine's own host name, the rest). A lookup of
     the machine's own name is answered on the machine on most systems (from
@@ -202,9 +239,39 @@ def ensure_jump(tool, table, rule):
 OWNER = ["-m", "owner", "--gid-owner", GROUP]
 
 
-def install(dns_port):
+def resolver_rule(dns_port, resolver):
+    """The GLYPH_NET rule that lets through a query the nat table redirected
+    to the DNS server on dns_port (it redirects UDP port 53 only), when the
+    query was sent to resolver.
+
+    The "-o lo" rule cannot: for a packet a process sends, the filter table
+    matches -o against the interface of the route the packet had when it
+    entered OUTPUT (net/ipv4/ip_output.c:118-120 in Linux 6.8 passes
+    skb_dst(skb)->dev as the hook's out device; ip_tables.c:245 and, for
+    iptables-nft, nf_tables.h:70-73 read that state->out). The nat table's
+    REDIRECT re-routes the packet to loopback (nf_nat_proto.c:808-810) but
+    leaves that out device as it was. So a query sent to an address beyond
+    loopback is redirected to this server's port, then rejected and counted
+    by the last rule before it reaches this server, as refused, to
+    127.0.0.1 at this server's port: run 49317914037 counted lookups of five
+    checks that way (issue #136), without logging where they were sent,
+    which the nat table's LOG rule now names. (That run's server still
+    recorded every name, so those lookups were most likely glibc's retry to
+    a second nameserver after a loopback stub answered REFUSED.) The match is on
+    conntrack's record of where the query was sent, so a query to any other
+    DNS server, and any other packet, is still refused. Only the guard's
+    REDIRECT sends a packet to 127.0.0.1:dns_port that conntrack records as
+    sent elsewhere; a query the redirect missed keeps its destination and
+    is refused. Not covered: an IPv6 nameserver in resolv.conf; IPv6 UDP
+    port 53 is never redirected, so a lookup to one is counted."""
+    return ["-p", "udp", "-d", "127.0.0.1", "--dport", str(dns_port),
+            "-m", "conntrack", "--ctorigdst", resolver, "-j", "RETURN"]
+
+
+def install(dns_port, resolvers=()):
     """The rules of step 1, for iptables and ip6tables. Idempotent. Returns
-    whether it created the group."""
+    whether it created the group. resolvers: the IPv4 nameservers whose
+    queries, redirected to dns_port, are not refused (resolver_rule())."""
     created = not group_exists()
     sudo("groupadd", "-f", GROUP)
     owner = OWNER
@@ -216,10 +283,17 @@ def install(dns_port):
         sudo(tool, "-A", CHAIN, "-p", "tcp", "--dport", "53", "-j", LEAK)
         if tool == "ip6tables":
             sudo(tool, "-A", CHAIN, "-p", "udp", "--dport", "53", "-j", LEAK)
+        else:
+            for resolver in resolvers:
+                sudo(tool, "-A", CHAIN, *resolver_rule(dns_port, resolver))
         sudo(tool, "-A", CHAIN, "-o", "lo", "-j", "RETURN")
         sudo(tool, "-A", CHAIN, "-j", LEAK)
         ensure_jump(tool, "filter", owner + ["-j", CHAIN])
     ensure_chain("iptables", "nat", DNS_CHAIN)
+    # The nat table sees the first packet of each flow, before the redirect:
+    # this line names where a query was sent.
+    sudo("iptables", "-t", "nat", "-A", DNS_CHAIN, "-p", "udp", "--dport", "53",
+         "-j", "LOG", "--log-prefix", DNS_PREFIX)
     sudo("iptables", "-t", "nat", "-A", DNS_CHAIN, "-p", "udp", "--dport", "53",
          "-j", "REDIRECT", "--to-ports", str(dns_port))
     ensure_jump("iptables", "nat", owner + ["-j", DNS_CHAIN])
@@ -259,14 +333,15 @@ def zero():
         sudo(tool, "-Z", LEAK)
 
 
-LOG_FIELDS = re.compile(r"\b(DST|PROTO|DPT|UID|GID)=(\S+)")
+LOG_FIELDS = re.compile(r"\b(OUT|DST|PROTO|DPT|UID|GID)=(\S*)")
 
 
-def leak_lines(kernel_log):
-    """The guard's lines of a kernel log, each as {DST, PROTO, DPT, UID, GID}."""
+def leak_lines(kernel_log, prefix=PREFIX):
+    """The guard's lines of a kernel log, each as {OUT, DST, PROTO, DPT, UID,
+    GID}; with prefix=DNS_PREFIX, its lines for redirected queries."""
     out = []
     for line in kernel_log.splitlines():
-        if PREFIX.strip() in line:
+        if prefix.strip() in line:
             out.append(dict(LOG_FIELDS.findall(line)))
     return out
 
@@ -320,50 +395,58 @@ def judge(packets, logged, names, expect_dst, expect_dns, allow_dns, allow_exact
 
 # Commands ---------------------------------------------------------------------
 
-def run(args):
+def run(args, extra_resolvers=()):
+    """extra_resolvers: addresses treated as nameservers of resolv.conf too
+    (the probe's)."""
     for tool in ("sudo", "iptables", "ip6tables", "setpriv"):
         if not shutil.which(tool) and not os.path.exists(f"/usr/sbin/{tool}"):
             print(f"net_guard: {tool} not found", file=sys.stderr)
             return 2
+    resolvers = nameservers(read_resolv_conf()) + list(extra_resolvers)
     dns = RefusingDNS()
     created = not group_exists()  # before install(), so a failed install still cleans up
     try:
         try:
-            install(dns.port)
+            install(dns.port, resolvers)
             zero()
         except subprocess.CalledProcessError as e:
             print(f"net_guard: could not set up the rules: {' '.join(e.cmd)}: {e.stderr.strip()}",
                   file=sys.stderr)
             return 2
-        return guarded(args, dns)
+        return guarded(args, dns, resolvers)
     finally:
         uninstall(created)
         dns.sock.close()
 
 
-def guarded(args, dns):
+def guarded(args, dns, resolvers=()):
     """Steps 2 and 3 of run(), with the rules in place."""
-    before = len(leak_lines(kernel_log()))
+    log = kernel_log()
+    before, dns_before = len(leak_lines(log)), len(leak_lines(log, DNS_PREFIX))
     env_path = os.environ.get("PATH", "")
     cmd = ["sudo", "-n", "-E", "setpriv", f"--reuid={getattr(os, 'getuid', lambda: 0)()}", f"--regid={GROUP}", "--init-groups",
            "--", "env", f"PATH={env_path}", *args.command]
     print(f"net_guard: running {' '.join(args.command)} with group {GROUP}: nothing but this machine "
-          f"is reachable, DNS goes to a refusing server on 127.0.0.1:{dns.port}", flush=True)
+          f"is reachable, DNS goes to a refusing server on 127.0.0.1:{dns.port}; "
+          f"queries to {', '.join(resolvers) or 'no nameserver'} (the system resolver) are not refused", flush=True)
     rc = SH(cmd).returncode
     time.sleep(1)  # the kernel log line of a last refused packet
     packets = counted()
-    logged = leak_lines(kernel_log())[before:]
-    try:
-        with open("/etc/resolv.conf") as f:
-            domains = search_domains(f.read())
-    except OSError:
-        domains = []
+    log = kernel_log()
+    logged = leak_lines(log)[before:]
+    sent_to = sorted({d.get("DST", "?") for d in leak_lines(log, DNS_PREFIX)[dns_before:]})
+    domains = search_domains(read_resolv_conf())
     own, names = own_name(unsearched(dns.names(), domains), socket.gethostname())
     if own:
         print(f"net_guard: looked up this machine's own name, not failed: {', '.join(own)}")
     print(f"net_guard: {packets} packet(s) refused; names looked up: {', '.join(names) or 'none'}")
+    if sent_to:
+        print(f"net_guard: DNS queries were sent to {', '.join(sent_to)} and redirected to the refusing server"
+              + "".join(f"; {a} is not the system resolver, so its queries were refused"
+                        for a in sent_to if a not in resolvers))
     for d in logged:
-        print(f"net_guard:   refused: to {d.get('DST')} {d.get('PROTO', '')} port {d.get('DPT', '-')}")
+        print(f"net_guard:   refused: to {d.get('DST')} {d.get('PROTO', '')} port {d.get('DPT', '-')}"
+              f" (out {d.get('OUT') or '?'})")
     allow_exact = set()
     for path in args.allow_dns_file:
         with open(path) as f:
@@ -380,6 +463,27 @@ def guarded(args, dns):
         print("net_guard: nothing reached beyond this machine" +
               (" but what was expected" if args.expect_dst or args.expect_dns else ""))
     return 1 if problems or rc != 0 else 0
+
+
+def query(name, qid=0x4242):
+    """A DNS query for name, type A, recursion desired."""
+    labels = b"".join(bytes([len(x)]) + x.encode("ascii") for x in name.split("."))
+    return struct.pack("!HHHHHH", qid, 0x0100, 1, 0, 0, 0) + labels + b"\x00\x00\x01\x00\x01"
+
+
+def ask(server, name):
+    """Send a DNS query for name straight to server, port 53, over UDP: the
+    answer's rcode, or the OSError the socket raised."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(5)
+    try:
+        s.connect((server, 53))
+        s.send(query(name))
+        return struct.unpack("!HH", s.recv(4096)[:4])[1] & 0xF
+    except OSError as e:
+        return e
+    finally:
+        s.close()
 
 
 def probe_child():
@@ -416,17 +520,44 @@ def probe_child():
         fails.append(f"{PROBE_NAME} resolved")
     except socket.gaierror as e:
         print(f"probe: looking up {PROBE_NAME} failed ({e.strerror})")
+    # A system resolver beyond loopback, as some runners have (issue #136):
+    # the guard's server answers, and the guard counts nothing.
+    rc = ask(PROBE_RESOLVER, PROBE_NAME)
+    if rc == 5:
+        print(f"probe: a lookup sent to the resolver {PROBE_RESOLVER} was answered REFUSED by the guard")
+    else:
+        fails.append(f"a lookup sent to the resolver {PROBE_RESOLVER} got {rc!r}, not the guard's REFUSED")
     for f in fails:
         print(f"probe: FAIL: {f}")
     return 1 if fails else 0
 
 
+def probe_child_other_dns():
+    """Under the guard: a lookup sent to a DNS server that is not the system
+    resolver is refused at once."""
+    rc = ask(PROBE_OTHER_DNS, PROBE_NAME)
+    if isinstance(rc, OSError):
+        print(f"probe: a lookup sent to {PROBE_OTHER_DNS}, not the system resolver, got no answer ({rc!r})")
+        return 0
+    print(f"probe: FAIL: a lookup sent to {PROBE_OTHER_DNS}, not the system resolver, was answered (rcode {rc})")
+    return 1
+
+
 def probe():
     """The guard's live test: the probe child must see what probe_child wants,
-    and the guard must report the packet and the lookup it made."""
+    and the guard must report the packet and the lookup it made, and count
+    nothing for the lookup sent to PROBE_RESOLVER, which run() is told is a
+    nameserver of resolv.conf. Then a lookup sent to PROBE_OTHER_DNS must be
+    counted: redirected to the guard's server, its refused packet is logged
+    to 127.0.0.1, where nothing else of the child goes."""
+    me = [sys.executable, "-I", os.path.abspath(__file__)]
     args = argparse.Namespace(expect_dst=[PROBE_V4], expect_dns=[PROBE_NAME], allow_dns=[], allow_dns_file=[],
-                              command=[sys.executable, "-I", os.path.abspath(__file__), "probe-child"])
-    rc = run(args)
+                              command=me + ["probe-child"])
+    rc = run(args, extra_resolvers=[PROBE_RESOLVER])
+    if rc == 0:
+        args = argparse.Namespace(expect_dst=["127.0.0.1"], expect_dns=[], allow_dns=[], allow_dns_file=[],
+                                  command=me + ["probe-child-other-dns"])
+        rc = run(args, extra_resolvers=[PROBE_RESOLVER])
     print(f"probe: {'the guard blocked and reported each probe' if rc == 0 else 'FAILED'}")
     return rc
 
@@ -437,6 +568,7 @@ class FakeIptables:
 
     def __init__(self, group=False, child=0):
         self.chains, self.jumps, self.group, self.child = set(), [], group, child
+        self.rules = {}  # (tool, table, chain): the rules -A appended, each a list of arguments
 
     def __call__(self, argv, check=False, **kw):
         a = list(argv)
@@ -461,6 +593,10 @@ class FakeIptables:
             op, key = rest[0], (tool, table, rest[-1])
             if op == "-L":
                 rc = 0 if key in self.chains else 1
+            elif op == "-A":
+                self.rules.setdefault((tool, table, rest[1]), []).append(rest[2:])
+            elif op == "-F":
+                self.rules.pop(key, None)
             elif op == "-N":
                 self.chains.add(key)
             elif op == "-X":
@@ -484,8 +620,103 @@ class FakeIptables:
         return not self.chains and not self.jumps
 
 
-def cleanup_cases(case):
+def matches(rule, pkt):
+    """Whether pkt matches the conditions of rule (arguments before -j), and
+    the rule's target. Fails on an option it does not model, so a rule
+    install() writes is never passed over unread."""
+    conds, target = rule[:rule.index("-j")], rule[rule.index("-j") + 1]
+    ok, i = True, 0
+    while i < len(conds):
+        opt = conds[i]
+        if opt in ("-m",):
+            if conds[i + 1] not in ("conntrack", "owner"):
+                raise ValueError(f"unmodelled match {conds[i + 1]}")
+            i += 2
+            continue
+        val = conds[i + 1]
+        field = {"-p": "proto", "-d": "dst", "--dport": "dport", "-o": "out", "--ctorigdst": "origdst"}.get(opt)
+        if field:
+            ok = ok and str(pkt.get(field)) == val
+        else:
+            raise ValueError(f"unmodelled option {opt}")
+        i += 2
+    return ok, target
+
+
+def verdict(fake, tool, pkt):
+    """What the rules install() wrote to fake do with a packet a process of
+    the group sends: "refused" or "sent". pkt: proto, dst, dport, and out, the
+    interface of its route before any redirect. Like the kernel, the nat
+    table's REDIRECT changes the destination to 127.0.0.1 and the port, and
+    conntrack keeps the first destination (origdst), but out stays as it was
+    (net/ipv4/ip_output.c:118-120, nf_nat_proto.c:808-810 in Linux 6.8)."""
+    pkt = dict(pkt)
+    pkt.setdefault("origdst", pkt["dst"])
+    if tool == "iptables" and ("iptables", "nat", DNS_CHAIN) in fake.jumps:
+        for rule in fake.rules.get(("iptables", "nat", DNS_CHAIN), []):
+            ok, target = matches(rule, pkt)
+            if ok and target == "REDIRECT":
+                pkt.update(dst="127.0.0.1", dport=int(rule[rule.index("--to-ports") + 1]))
+                break
+    if (tool, "filter", CHAIN) not in fake.jumps:
+        return "sent"
+    for rule in fake.rules.get((tool, "filter", CHAIN), []):
+        ok, target = matches(rule, pkt)
+        if ok:
+            return "refused" if target == LEAK else "sent"
+    return "sent"
+
+
+def routing_cases(case):
+    """The DNS rules judged on packets, through a model of iptables' path
+    (verdict()). The lookup to a resolver beyond loopback is issue #136."""
     global SH
+    saved = SH
+    try:
+        SH = fake = FakeIptables()
+        install(10053, ["127.0.0.53", "10.1.0.2"])
+
+        def sent(tool, proto, dst, dport, out):
+            return verdict(fake, tool, {"proto": proto, "dst": dst, "dport": dport, "out": out}) == "sent"
+        case("a lookup to a resolver on loopback reaches the guard's server",
+             sent("iptables", "udp", "127.0.0.53", 53, "lo"))
+        case("a lookup to a resolver beyond loopback reaches the guard's server (#136)",
+             sent("iptables", "udp", "10.1.0.2", 53, "eth0"))
+        case("a lookup to a DNS server that is not the resolver is refused",
+             not sent("iptables", "udp", "198.51.100.53", 53, "eth0"))
+        case("a resolver's other port is refused", not sent("iptables", "udp", "10.1.0.2", 5353, "eth0"))
+        case("a TCP lookup to the resolver is refused", not sent("iptables", "tcp", "10.1.0.2", 53, "eth0"))
+        case("a TCP lookup on loopback is refused", not sent("iptables", "tcp", "127.0.0.53", 53, "lo"))
+        case("a packet sent straight to the guard's port from beyond loopback is refused",
+             not sent("iptables", "udp", "127.0.0.1", 10053, "eth0"))
+        case("a connection beyond the machine is refused", not sent("iptables", "tcp", "192.0.2.1", 443, "eth0"))
+        case("another local port is reachable, as before", sent("iptables", "udp", "127.0.0.1", 9999, "lo"))
+        case("a packet first sent to the resolver, to another loopback port, from beyond loopback, is refused",
+             verdict(fake, "iptables", {"proto": "udp", "dst": "127.0.0.1", "dport": 9999, "out": "eth0",
+                                        "origdst": "10.1.0.2"}) == "refused")
+        case("an IPv6 lookup is refused, even to a resolver's port",
+             not sent("ip6tables", "udp", "2001:db8::53", 53, "eth0"))
+        case("an IPv6 lookup on loopback is refused", not sent("ip6tables", "udp", "::1", 53, "lo"))
+
+        SH = fake = FakeIptables()
+        install(10053)
+        case("with no resolver, a lookup beyond loopback is refused",
+             verdict(fake, "iptables", {"proto": "udp", "dst": "10.1.0.2", "dport": 53, "out": "eth0"}) == "refused")
+        case("... and one on loopback still reaches the server",
+             verdict(fake, "iptables", {"proto": "udp", "dst": "127.0.0.53", "dport": 53, "out": "lo"}) == "sent")
+        SH = fake = FakeIptables()
+        install(10053, ["10.1.0.2"])
+        fake.jumps.remove(("iptables", "nat", DNS_CHAIN))
+        case("a lookup to the resolver that the redirect missed is refused, not let out",
+             verdict(fake, "iptables", {"proto": "udp", "dst": "10.1.0.2", "dport": 53, "out": "eth0"}) == "refused")
+        case("each redirected lookup is logged before it is redirected",
+             [r[r.index("-j") + 1] for r in fake.rules[("iptables", "nat", DNS_CHAIN)]] == ["LOG", "REDIRECT"])
+    finally:
+        SH = saved
+
+
+def cleanup_cases(case):
+    global SH, read_resolv_conf, install
     saved, which = SH, shutil.which
     try:
         SH = fake = FakeIptables()
@@ -514,6 +745,24 @@ def cleanup_cases(case):
         except OSError:
             pass
         case("... and still removes the rules and the group", fake.empty() and not fake.group)
+
+        # run() gives install() resolv.conf's nameservers and the extra ones:
+        # judged while the rules are in place, before run() removes them.
+        reader, real_install, seen = read_resolv_conf, install, []
+
+        def spy(port, resolvers=()):
+            created = real_install(port, resolvers)
+            seen.extend(verdict(fake, "iptables", {"proto": "udp", "dst": d, "dport": 53, "out": "eth0"})
+                        for d in ("10.1.0.2", "192.0.2.53", "198.51.100.53"))
+            return created
+        read_resolv_conf, install = (lambda path="/etc/resolv.conf": "nameserver 10.1.0.2\n"), spy
+        try:
+            SH = fake = FakeIptables()
+            run(args, extra_resolvers=["192.0.2.53"])
+            case("run lets through lookups to resolv.conf's nameservers and the extra ones, no others",
+                 seen == ["sent", "sent", "refused"])
+        finally:
+            read_resolv_conf, install = reader, real_install
     finally:
         SH, shutil.which = saved, which
 
@@ -592,6 +841,20 @@ def selftest():
     case("... by its short form too", own_name(["runner"], "runner.internal.example")[0] == ["runner"])
     case("... and only it", own_name(["ip-10-0-1-3"], "ip-10-0-1-2") == ([], ["ip-10-0-1-3"]))
     cleanup_cases(case)
+    routing_cases(case)
+
+    resolv = ("# generated\nnameserver 127.0.0.53\nnameserver 10.1.0.2 # dhcp\nnameserver 2001:db8::53\n"
+              "nameserver 999.1.1.1\nnameserver 10.1.0.2\n  nameserver   192.0.2.9\nnameserver\n"
+              "#nameserver 192.0.2.10\n;nameserver 192.0.2.11\noptions edns0\n")
+    case("nameservers are read, IPv6 and junk dropped, in order, once each",
+         nameservers(resolv) == ["127.0.0.53", "10.1.0.2", "192.0.2.9"])
+    case("a short form of an address is not taken as another", nameservers("nameserver 10.1\n") == [])
+    case("no resolv.conf, no nameserver", nameservers("") == [])
+    dlog = ("[ 1.0] glyph-net-dns: IN= OUT=eth0 SRC=10.1.0.4 DST=10.1.0.2 LEN=60 PROTO=UDP SPT=40000 DPT=53\n"
+            "[ 1.1] glyph-net-leak: IN= OUT=eth0 SRC=10.1.0.4 DST=127.0.0.1 LEN=60 PROTO=UDP SPT=1 DPT=10053\n")
+    case("the DNS log lines are read apart from the refused ones",
+         [d["DST"] for d in leak_lines(dlog, DNS_PREFIX)] == ["10.1.0.2"]
+         and [(d.get("DST"), d.get("OUT")) for d in leak_lines(dlog)] == [("127.0.0.1", "eth0")])
 
     # The DNS server answers over a real socket.
     dns = RefusingDNS()
@@ -622,6 +885,8 @@ def main(argv=None):
         return probe()
     if argv == ["probe-child"]:
         return probe_child()
+    if argv == ["probe-child-other-dns"]:
+        return probe_child_other_dns()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="what", required=True)
     r = sub.add_parser("run")
