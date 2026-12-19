@@ -214,7 +214,11 @@ jobs:
           ditto "$mnt/Glyph.app" "$APP"
           hdiutil detach "$mnt"
           [ -x "$EXE" ] || { echo "No executable $EXE." >&2; exit 1; }
-          [ ! -e /Applications/Firefox.app ] || { echo "/Applications/Firefox.app exists on the runner; the profile check would not be about Glyph alone." >&2; exit 1; }
+          # The runner image ships Firefox.app. The profile check compares
+          # Firefox's folders before and after Glyph's first start, so files
+          # already there do not count.
+          if [ -e /Applications/Firefox.app ]; then echo "::notice::The runner has /Applications/Firefox.app; Glyph must leave Firefox's folders as they are."; fi
+          ls -d ~/Library/Application\ Support/Firefox ~/Library/Caches/Firefox ~/Library/Application\ Support/Mozilla 2>/dev/null || true
           if xattr -r "$APP" | grep -q com.apple.quarantine; then
             echo "The installed app carries com.apple.quarantine: Gatekeeper would assess it." >&2
             exit 1
