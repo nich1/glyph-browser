@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds Glyph's Flatpak bundle from the Linux tarball (flatpak/; docs/release.md,
-# section 1.6; docs/DECISIONS.md, chosen 2026-12-19). flatpak.yml runs it on CI.
+# section 1.8; docs/DECISIONS.md, chosen 2026-12-19). flatpak.yml runs it on CI.
 #
 #   scripts/ci/flatpak.sh deps
 #   scripts/ci/flatpak.sh build --tarball FILE --stem STEM --out DIR

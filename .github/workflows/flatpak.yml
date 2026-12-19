@@ -2,7 +2,7 @@
 # installed by hand with `flatpak install --user` (docs/DECISIONS.md, chosen
 # 2026-12-19; flatpak/io.github.nich1.Glyph.yml). nightly.yml and release.yml
 # call it on the tarball they staged and attach the bundle beside the
-# tarball (docs/release.md, sections 1.6 and 2).
+# tarball (docs/release.md, sections 1.6, 1.8 and 2).
 #
 # The job installs flatpak and flatpak-builder from Ubuntu's archive, the
 # runtime, SDK and base app from Flathub at pinned commits
@@ -77,9 +77,14 @@ jobs:
           if [ -n "$STAGED" ]; then
             tarball="$(scripts/ci/one-file.sh "$RUNNER_TEMP/staged/assets/glyph-$STEM-linux-x86_64.tar.xz")"
           else
-            # A pull request: the published nightly's tarball.
-            gh release download nightly --repo "$GITHUB_REPOSITORY" --pattern '*-linux-x86_64.tar.xz' --dir "$RUNNER_TEMP/nightly"
+            # A pull request: the published nightly's tarball, checked against
+            # that nightly's SHA256SUMS before it is used.
+            gh release download nightly --repo "$GITHUB_REPOSITORY" --pattern '*-linux-x86_64.tar.xz' --pattern SHA256SUMS --dir "$RUNNER_TEMP/nightly"
             tarball="$(scripts/ci/one-file.sh "$RUNNER_TEMP/nightly/glyph-nightly-*-linux-x86_64.tar.xz")"
+            name="$(basename "$tarball")"
+            line="$(awk -v f="$name" '$2 == f || $2 == "*" f' "$RUNNER_TEMP/nightly/SHA256SUMS")"
+            [ "$(printf '%s\n' "$line" | grep -c .)" -eq 1 ] || { echo "SHA256SUMS has no single line for $name." >&2; exit 1; }
+            (cd "$RUNNER_TEMP/nightly" && printf '%s\n' "$line" | sha256sum -c --strict -)
             STEM="$(basename "$tarball" -linux-x86_64.tar.xz)"
             STEM="${STEM#glyph-}"
           fi

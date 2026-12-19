@@ -3,6 +3,7 @@
 
     tests/runtime/flatpak_check.py --browser PATH --work DIR
         --updates on|off --packaged yes|no --policy yes|no [--flatpak]
+    tests/runtime/flatpak_check.py selftest
 
 PATH starts the browser: a build's glyph, or (with --flatpak) a wrapper
 that runs the installed Flatpak, `flatpak run --filesystem=DIR
@@ -31,7 +32,8 @@ may reach the update feed's host (Services.appinfo.updateURL, the
 [AppUpdate] URL, patches/updater/010-update-url.patch) in 20 seconds, nor
 may anything else in the session, and the About window must end with "no
 updater" when --packaged yes, or "disabled by policy" otherwise
-(AppUpdater.sys.mjs:253-268). With --updates on (the plain tarball, the
+(AppUpdater.sys.mjs:253-268). The proxy must have seen some of the
+session's traffic, so a browser that went round it cannot pass. With --updates on (the plain tarball, the
 control that shows this check can fail), the feed's host must be asked.
 
 With --flatpak it also checks that it runs inside a Flatpak (/.flatpak-info
@@ -48,6 +50,9 @@ the update timer's own check is not due during the test
 (toolkit/components/timermanager/UpdateTimerManager.sys.mjs:201-207); and
 the proxy prefs of newtab_network_check.py. None of them turns the updater
 off: the control run (--updates on) runs with the same prefs.
+
+`selftest` runs the --updates off verdict on made-up proxy records: it must
+fail with no traffic, with a request to the feed, or with a short watch.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 the browser did not
 start.
@@ -116,6 +121,42 @@ def feed_requests(proxy, host):
         return [s for s in proxy.seen if s[2] == host]
 
 
+def hosts(seen):
+    return "hosts asked: " + ", ".join(sorted({s[2] for s in seen}))
+
+
+def judge_off(check, seen, host, waited):
+    """With updates off: the watch lasted 20 s, the browser's requests did
+    reach the proxy (so none could have gone round it unseen), and none of
+    them was to the update feed's host. seen is the proxy's (t, method,
+    host, target) list."""
+    check("watched for an update request for 20 seconds", waited >= 20, f"{waited:.1f} s")
+    check("the proxy saw the browser's traffic", seen, f"{len(seen)} requests")
+    check(f"no request to the update feed's host {host}", host and not [s for s in seen if s[2] == host], hosts(seen))
+
+
+def selftest():
+    host = "nich1.github.io"
+    other = (0.3, "CONNECT", "dns.quad9.net", "dns.quad9.net:443")
+    feed = (1.0, "CONNECT", host, host + ":443")
+    cases = [
+        ("traffic, none to the feed", [other], 20.0, True),
+        ("no traffic at all", [], 20.0, False),
+        ("a request to the feed", [other, feed], 20.0, False),
+        ("watched too short", [other], 19.0, False),
+        ("no feed host known", [other], 20.0, False, ""),
+    ]
+    failed = 0
+    for name, seen, waited, want, *h in cases:
+        check = Check()
+        judge_off(check, seen, h[0] if h else host, waited)
+        got = all(ok for _, ok, _ in check.results)
+        print(f"{'ok  ' if got == want else 'FAIL'} {name}: {'passes' if got else 'fails'}")
+        failed += got != want
+    print("flatpak_check.py selftest: " + ("all passed" if not failed else f"{failed} failed"))
+    return 1 if failed else 0
+
+
 def run_checks(run, net, args, check):
     work = Path(args.work).resolve()
     proxy = net.RefusingProxy()
@@ -155,15 +196,14 @@ def run_checks(run, net, args, check):
             while time.time() - start < 30 and not feed_requests(proxy, host):
                 time.sleep(0.5)
             got = feed_requests(proxy, host)
-            check(f"the update check asked {host} (control)", got,
-                  "hosts asked: " + ", ".join(sorted({s[2] for s in proxy.seen})))
+            check(f"the update check asked {host} (control)", got, hosts(proxy.seen))
         else:
             while time.time() - start < 20:
                 time.sleep(0.5)
             waited = time.time() - start
-            check("watched for an update request for 20 seconds", waited >= 20, f"{waited:.1f} s")
-            check(f"no request to the update feed's host {host}", not feed_requests(proxy, host),
-                  "hosts asked: " + ", ".join(sorted({s[2] for s in proxy.seen})))
+            with proxy.lock:
+                seen = list(proxy.seen)
+            judge_off(check, seen, host, waited)
             want_status = "NO_UPDATER" if want_packaged else "UPDATE_DISABLED_BY_POLICY"
             check(f"the About window's check ends at {want_status}", about.get("status") == want_status, about)
 
@@ -191,6 +231,9 @@ def run_checks(run, net, args, check):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv == ["selftest"]:
+        return selftest()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--browser", required=True, help="the browser, or a wrapper that runs the Flatpak")
     ap.add_argument("--work", required=True, help="a folder the browser can read and write")

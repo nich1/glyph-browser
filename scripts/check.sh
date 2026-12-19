@@ -830,7 +830,7 @@ check_write_feed() { run_bash_selftest scripts/release/write-feed.sh; }
 
 # scripts/release/publish.sh, release.yml's notes and GitHub release: the
 # title, the notes' changes since the previous tag and filled placeholders,
-# a release of exactly the six files with SHA256SUMS, made as a draft then
+# a release of exactly the seven files with SHA256SUMS, made as a draft then
 # published, and refusals for a released tag, a tag at another commit and a
 # failed draft. Its selftest uses a stand-in gh.
 check_publish() { run_bash_selftest scripts/release/publish.sh; }
@@ -847,6 +847,9 @@ check_flatpak() { run_bash_selftest scripts/ci/flatpak.sh; }
 # Flatpak, still writes is-packaged-app and the DisableAppUpdate policy,
 # removes the updater, and refuses a folder that is not a Glyph package.
 check_flatpak_updates() { run_selftest flatpak/disable-updates.py; }
+# tests/runtime/flatpak_check.py's verdict with updates off: it fails with no
+# traffic through the proxy, a request to the feed, or a short watch.
+check_flatpak_verdict() { run_selftest tests/runtime/flatpak_check.py; }
 
 # Artifact names are unique in a run that calls other workflows: release.yml
 # calls the builds and test-windows.yml, all uploading into one run
@@ -991,6 +994,7 @@ check_write_feed
 check_publish
 check_flatpak
 check_flatpak_updates
+check_flatpak_verdict
 check_artifact_names
 check_decisions_dates
 check_regex_guard

@@ -1,6 +1,6 @@
-# Glyph as a Flatpak (docs/DECISIONS.md, Updates and Releases, chosen
-# 2026-12-19). It repackages the Linux tarball the build already makes, as
-# Mozilla's own Flatpak repackages its release tarball
+# Glyph as a Flatpak (docs/DECISIONS.md, Foundation, "Linux package",
+# chosen 2026-12-19). It repackages the Linux tarball the build already
+# makes, as Mozilla's own Flatpak repackages its release tarball
 # (python/mozbuild/mozbuild/repackaging/flatpak.py in Firefox 162.0): the
 # same runtime and base app, the tarball unpacked into /app/lib, a desktop
 # file, icons and metainfo, and the same sandbox permissions less one.
