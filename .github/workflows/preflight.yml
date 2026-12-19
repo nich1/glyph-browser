@@ -102,6 +102,19 @@ jobs:
           echo "version=$(tr -d '[:space:]' < version)" >> "$GITHUB_OUTPUT"
           echo "home=$HOME" >> "$GITHUB_OUTPUT"
 
+      # Apple has rotated the macOS SDK package away before (#159). A HEAD
+      # request for the one scripts/macos-sdk.py pins fails here in seconds,
+      # instead of after the source download and apply.
+      - name: Check the macOS SDK package is still served
+        if: steps.mozconfig.outputs.present == 'true' && matrix.platform == 'macos'
+        run: |
+          url="$(python3 scripts/macos-sdk.py url)"
+          if ! curl -sSfI --proto '=https' --retry 3 "$url" > /dev/null; then
+            echo "::error title=macOS SDK package gone::Apple no longer serves $url. Pick the package Apple serves now and update scripts/macos-sdk.py, as docs/BUILDING.md, Troubleshooting, says (#159)."
+            exit 1
+          fi
+          echo "Apple still serves $url"
+
       - name: Fetch and verify Firefox source
         id: fetch
         if: steps.mozconfig.outputs.present == 'true'
@@ -158,12 +171,25 @@ jobs:
           # build-windows.yml calls rustup from here.
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
+      # From build-macos.yml: the SDK Firefox pins is gone (#159), so
+      # scripts/macos-sdk.py installs one Apple still serves and bootstrap
+      # skips the SDK.
+      - name: Unpack the macOS SDK
+        if: steps.mozconfig.outputs.present == 'true' && matrix.platform == 'macos'
+        run: |
+          sdk="$(python3 scripts/macos-sdk.py install firefox-src "$HOME/.mozbuild")"
+          echo "MACOS_SDK_DIR=$sdk" >> "$GITHUB_ENV"
+
       - name: Bootstrap toolchains
         if: steps.mozconfig.outputs.present == 'true'
         working-directory: firefox-src
         run: |
           start=$(date +%s)
-          ./mach --no-interactive bootstrap --application-choice browser
+          if [[ "$PLATFORM" == macos ]]; then
+            ./mach --no-interactive bootstrap --application-choice browser --exclude MacOSX27.2.sdk
+          else
+            ./mach --no-interactive bootstrap --application-choice browser
+          fi
           if [[ "$PLATFORM" == windows-cross ]]; then
             # Configure does not bootstrap Rust outside Mozilla's CI, so Rust
             # and its Windows standard library come from rustup, at the
