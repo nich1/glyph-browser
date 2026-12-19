@@ -101,7 +101,7 @@ CHANNELS = ("release", "nightly")
 # "-" and the machine's CPU from GetNativeSystemInfo, or "unknown"
 # (UpdateUtils.sys.mjs:1005-1071, :1081-1084). x86 and IA64 Windows cannot
 # run an x64 build. macOS adds nothing to the ABI (UpdateUtils.sys.mjs:
-# 1073-1091 at 162.0), so the Intel build asks for Darwin_x86_64-gcc3, also
+# 1073-1091 at 162.0.1), so the Intel build asks for Darwin_x86_64-gcc3, also
 # when it runs under Rosetta 2 on Apple silicon (the ABI is the build's, not
 # the machine's). docs/release.md, section 1.7, has the table. The keys are
 # the platform names in the release's asset names (section 1.6).

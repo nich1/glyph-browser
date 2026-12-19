@@ -185,7 +185,7 @@ jobs:
       # ~/.mozbuild. --exclude skips the SDK, which the step above installed;
       # both architectures build with that one SDK.
       # Bootstrap adds rustup targets only for Windows and Android
-      # (python/mozboot/mozboot/base.py:484-516 at 162.0), so the Intel build
+      # (python/mozboot/mozboot/base.py:484-516 at 162.0.1), so the Intel build
       # adds Rust's x86_64-apple-darwin standard library itself.
       - name: Bootstrap toolchains
         working-directory: firefox-src
@@ -195,7 +195,7 @@ jobs:
           if [[ "$GLYPH_MACOS_ARCH" == x86_64 ]]; then
             rustup target add x86_64-apple-darwin
             # An x86 target needs nasm for AV1, FFVPX, JPEG and VPX
-            # (toolkit/moz.configure:2660-2672 at 162.0), which bootstrap on
+            # (toolkit/moz.configure:2660-2672 at 162.0.1), which bootstrap on
             # this arm64 host does not fetch; Homebrew's is on PATH.
             command -v nasm > /dev/null || brew install nasm
             nasm -v

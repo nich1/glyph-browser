@@ -59,7 +59,7 @@
 # Releases), so the macOS MARs (arm64 and x86_64) are checked by `mar -T` only.
 #
 # --arch picks the xz branch filter for the MAR's files: x86_64 gets --x86,
-# aarch64 none (python/mozbuild/mozbuild/repackaging/mar.py:20-26 at 162.0);
+# aarch64 none (python/mozbuild/mozbuild/repackaging/mar.py:20-26 at 162.0.1);
 # the updater's xz decoder accepts both on every platform
 # (modules/xz-embedded/moz.build:22-25).
 #
