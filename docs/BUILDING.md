@@ -308,10 +308,13 @@ otherwise on `main`'s latest. It checks the disk image's layout (one
 profile is made in `~/Library/Application Support/Glyph` and nothing in
 Firefox's `~/Library/Application Support/Firefox`, `~/Library/Caches/Firefox`
 or `~/Library/Application Support/Mozilla`. Then the same runtime checks as
-`test-windows.yml`; the network ones run as a separate user, `glyphnet`, whose
-connections a packet-filter rule refuses everywhere but the loopback
-interface (name lookups go through macOS's `mDNSResponder` and are not
-covered), after a self-test of the rule. Not run on macOS: the Windows
+`test-windows.yml`; the network ones run with the group `glyphnet`, whose
+connections a packet-filter (pf) rule refuses everywhere but the loopback
+interface, after a self-test of the rule. As `scripts/ci/net_guard.py` does
+on Linux, the rule must refuse something during the network harness check,
+which sends past the proxy on purpose, and nothing during the others. Name
+lookups go through macOS's `mDNSResponder`, not the browser, and are not
+covered. Not run on macOS: the Windows
 installer checks, and `tests/runtime/update_check.py`, because macOS gets no
 updates yet (`docs/DECISIONS.md`, Releases). macOS results do not gate a
 merge (`.claude/skills/merge/SKILL.md`); `nightly.yml` publishes a macOS build
