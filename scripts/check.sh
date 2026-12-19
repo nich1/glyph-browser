@@ -513,6 +513,13 @@ check_winicon() {
   run_selftest scripts/winicon.py
 }
 
+# scripts/macos-sdk.py, which installs the macOS SDK from a package Apple
+# still serves (#159), still refuses each change to Firefox's SDK pin or
+# minimum, a failed download and a wrong SDK.
+check_macos_sdk() {
+  run_selftest scripts/macos-sdk.py
+}
+
 # scripts/bench/bench.py, the Windows benchmark, still computes its
 # statistics and summary table, serves only files inside Speedometer's
 # folder, injects its result hook, and finds a browser's process tree.
@@ -722,7 +729,7 @@ check_unnumbered() {
   fi
 }
 
-# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_bench, check_bench_size, check_canvas_noise, check_net_guard, check_pgo_profile, check_omnija, check_patch_issues and check_feed do.
+# Runs SCRIPT's selftest, as check_winversion, check_winicon, check_macos_sdk, check_bench, check_bench_size, check_canvas_noise, check_net_guard, check_pgo_profile, check_omnija, check_patch_issues and check_feed do.
 run_selftest() {
   local name="$1 selftest"
   if [[ -z "$python" ]]; then
@@ -844,6 +851,13 @@ check_macos_build_needed() { run_bash_selftest scripts/ci/macos-build-needed.sh;
 # build's update version, keeps macOS empty, and on the release channel
 # refuses a platform without a signed MAR. Its selftest uses a stand-in mar.
 check_write_feed() { run_bash_selftest scripts/release/write-feed.sh; }
+
+# scripts/release/dry-run-builds.sh, the nightly dry run's choice of builds:
+# it offers main's newest tested build, push or scheduled, and installs an
+# older build of main when the published nightly is not older, so the proof
+# is always an update to a newer build (2026-12-19: a push build older than
+# the nightly was offered to it). Its selftest uses a local repository.
+check_dry_run_builds() { run_bash_selftest scripts/release/dry-run-builds.sh; }
 
 # scripts/release/publish.sh, release.yml's notes and GitHub release: the
 # title, the notes' changes since the previous tag and filled placeholders,
@@ -974,6 +988,7 @@ check_ledger
 check_try_checks
 check_winversion
 check_winicon
+check_macos_sdk
 check_check_package
 check_fetch_extensions
 check_bench
@@ -995,6 +1010,7 @@ check_nightly_macos
 check_nightly_download
 check_macos_build_needed
 check_write_feed
+check_dry_run_builds
 check_publish
 check_artifact_names
 check_decisions_dates
