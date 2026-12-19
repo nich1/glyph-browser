@@ -14,8 +14,9 @@
 # - meta checks the tag and the commit, and that the tag has no release yet.
 # - build-* are build-linux.yml, build-windows.yml and build-macos.yml called
 #   with channel release: each runs its own tests and makes its platform's
-#   unsigned MAR. test-windows is test-windows.yml called on this run's
-#   Windows build. No secrets.
+#   unsigned MAR (build-macos.yml two: Apple silicon and Intel).
+#   test-windows is test-windows.yml called on this run's Windows build. No
+#   secrets.
 # - stage gathers the packages, MARs and MAR tools (scripts/release/stage.sh)
 #   and writes the notes (scripts/release/publish.sh notes) into the run
 #   summary, with every file's SHA-256, before the owner is asked to approve.
@@ -24,8 +25,8 @@
 #   scripts/release/sign-mars.sh and checks them against
 #   keys/update/release_primary.der.
 # - feed-files writes update/release/<target>/update.xml
-#   (scripts/release/write-feed.sh); macOS offers nothing (DECISIONS,
-#   Releases). No secrets.
+#   (scripts/release/write-feed.sh); macOS, Apple silicon and Intel,
+#   offers nothing (DECISIONS, Releases). No secrets.
 # - publish writes SHA256SUMS and publishes the GitHub release, as a draft
 #   first (scripts/release/publish.sh release).
 # - feed, the only job with the feed repository's deploy key, checks every
@@ -237,6 +238,15 @@ jobs:
         with:
           name: glyph-macos-update
           path: dl/macos-arm64-update
+      # The Intel Mac build, from build-macos.yml's second matrix row.
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-macos-x86_64
+          path: dl/macos-x86_64
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-macos-x86_64-update
+          path: dl/macos-x86_64-update
       - name: Stage the builds
         env:
           VERSION: ${{ needs.meta.outputs.version }}

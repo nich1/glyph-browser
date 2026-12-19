@@ -16,8 +16,8 @@
 # (`mar -T`: one signature, channel glyph-C, the build's update version),
 # then runs scripts/release/feed.py on it. The nightly's tag is `nightly`; a
 # release's is v<STEM> and its display version STEM (feed.py, docstring).
-# macOS always offers nothing (docs/DECISIONS.md, Releases; feed.py refuses
-# it). A Windows or Linux platform without a signed MAR offers nothing on
+# macOS, the Apple-silicon and the Intel build alike, always offers nothing
+# (docs/DECISIONS.md, Releases; feed.py refuses it), even with a signed MAR. A Windows or Linux platform without a signed MAR offers nothing on
 # the nightly channel (a night whose build failed); on the release channel it
 # is an error, because a release ships every platform.
 # MAR names the `mar` tool (default: DIR/mar-tools/mar of --stage).
@@ -67,10 +67,10 @@ write_feed() {
   mkdir -p "$out"
 
   local platform name uv info
-  for platform in win64 linux-x86_64 macos-arm64; do
+  for platform in win64 linux-x86_64 macos-arm64 macos-x86_64; do
     name="glyph-$stem-$platform.complete.mar"
-    if [[ "$platform" == macos-arm64 ]] || [[ ! -f "$signed/$name" ]]; then
-      if [[ "$platform" != macos-arm64 && "$channel" == release ]]; then
+    if [[ "$platform" == macos-* ]] || [[ ! -f "$signed/$name" ]]; then
+      if [[ "$platform" != macos-* && "$channel" == release ]]; then
         die "no signed $name: a release offers every platform but macOS."
       fi
       # macOS offers nothing until the owner has tested a real update on a
@@ -150,12 +150,17 @@ EOF
   }
   local v=0.1.1-161.0.1 n=nightly-20261210-29e9985
 
-  setup release "$v" win64 linux-x86_64 macos-arm64
-  run pass "release, three platforms" "macos-arm64: offers nothing" --channel release --stem "$v"
+  setup release "$v" win64 linux-x86_64 macos-arm64 macos-x86_64
+  run pass "release, every platform: Apple silicon offers nothing" "macos-arm64: offers nothing" --channel release --stem "$v"
+  run pass "release, every platform: Intel Mac offers nothing" "macos-x86_64: offers nothing" --channel release --stem "$v"
   file_has "release: Windows offers the release's MAR" update/release/WINNT_x86_64-msvc-x64/update.xml \
     "releases/download/v$v/glyph-$v-win64.complete.mar"
   file_has "release: display version" update/release/Linux_x86_64-gcc3/update.xml "displayVersion=\"$v\""
   file_has "release: macOS empty" update/release/Darwin_aarch64-gcc3/update.xml "<updates></updates>"
+  file_has "release: Intel macOS empty, though its MAR is signed" update/release/Darwin_x86_64-gcc3/update.xml "<updates></updates>"
+  setup nightly "$n" win64 linux-x86_64 macos-arm64 macos-x86_64
+  run pass "nightly, every platform" "macos-x86_64: offers nothing" --channel nightly --stem "$n"
+  file_has "nightly: Intel macOS empty" update/nightly/Darwin_x86_64-gcc3/update.xml "<updates></updates>"
   setup release "$v" win64
   run fail "release without a Linux MAR" "a release offers every platform" --channel release --stem "$v"
   setup nightly "$n" win64

@@ -243,9 +243,20 @@ jobs:
             get "$LINUX" glyph-linux-x64-update linux-x86_64-update
             get "$LINUX" glyph-linux-x64-mar-tools mar-tools
           fi
+          # One macOS run builds both, Apple silicon and Intel
+          # (build-macos.yml's matrix), and succeeds only when both did. A
+          # run from before the Intel build has no Intel artifacts: that
+          # night publishes without the Intel disk image.
           if [ -n "$MACOS" ]; then
             get "$MACOS" glyph-macos macos
             get "$MACOS" glyph-macos-update macos-arm64-update
+            names="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MACOS/artifacts" --paginate --jq '.artifacts[].name')"
+            if grep -qx glyph-macos-x86_64 <<<"$names" && grep -qx glyph-macos-x86_64-update <<<"$names"; then
+              get "$MACOS" glyph-macos-x86_64 macos-x86_64
+              get "$MACOS" glyph-macos-x86_64-update macos-x86_64-update
+            else
+              echo "::warning::macOS build $MACOS has no Intel build (it predates it), so this nightly has no Intel disk image."
+            fi
           fi
           # The packages renamed to the stem, each MAR the build named for
           # this commit (so a MAR of another commit cannot slip in), and the

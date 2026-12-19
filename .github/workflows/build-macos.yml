@@ -1,9 +1,13 @@
-# Spike S1: can a free GitHub-hosted runner build Firefox for macOS?
-# Builds the pinned Firefox release natively on an Apple Silicon runner,
-# unsigned apart from the ad-hoc signatures the linker adds, and records time
-# and disk use. Native rather than cross-compiled from Linux: Apple's SDK
-# licence only covers Apple hardware, and a native build can be smoke tested.
-name: Build (macOS arm64)
+# Builds Glyph for macOS twice, in parallel, on Apple-silicon runners: for
+# Apple silicon (arm64, native) and for Intel Macs (x86_64, cross-compiled
+# with --target=x86_64-apple-darwin, build/mozconfig.macos). Two separate
+# downloads, not one universal app, so neither build waits for the other
+# (owner, 2026-12-19). Unsigned apart from the ad-hoc signatures the linker
+# adds; records time and disk use. On a Mac rather than cross-compiled from
+# Linux: Apple's SDK licence only covers Apple hardware, and the build can be
+# smoke tested on the runner, the Intel one under Rosetta 2.
+# (Spike S1 started this file: can a free runner build Firefox for macOS?)
+name: Build (macOS)
 
 on:
   # Docs-only changes can't affect the build (same filter as the Linux job).
@@ -65,10 +69,39 @@ env:
 
 jobs:
   build:
+    name: build (${{ matrix.platform }})
     # Standard arm64 runner for public repositories: 3 M1 cores, 7 GB RAM.
+    # Both architectures build on it. GitHub's only Intel image left,
+    # macos-15-intel, goes with macOS 15 in fall 2027, after which GitHub
+    # supports no Intel macOS runner (GitHub changelog, 2025-09-19, "macOS 13
+    # runner image is closing down"); cross-compiling outlives it.
     runs-on: macos-15
     timeout-minutes: 350
+    strategy:
+      # One architecture failing does not cancel the other.
+      fail-fast: false
+      matrix:
+        include:
+          # platform: the name in the release's asset names (docs/release.md,
+          # section 1.6) and scripts/ci/make-mar.sh's PLATFORM.
+          # arch: GLYPH_MACOS_ARCH for build/mozconfig.macos; lipo: what
+          # `lipo -archs` prints for a binary built for it.
+          # The arm64 artifact names predate the Intel build and are kept.
+          - platform: macos-arm64
+            arch: aarch64
+            lipo: arm64
+            artifact: glyph-macos
+            update-artifact: glyph-macos-update
+          - platform: macos-x86_64
+            arch: x86_64
+            lipo: x86_64
+            artifact: glyph-macos-x86_64
+            update-artifact: glyph-macos-x86_64-update
     env:
+      # The CPU build/mozconfig.macos builds for.
+      GLYPH_MACOS_ARCH: ${{ matrix.arch }}
+      GLYPH_MACOS_PLATFORM: ${{ matrix.platform }}
+      GLYPH_MACOS_LIPO: ${{ matrix.lipo }}
       # build/mozconfig turns sccache on, but this job keeps no cache between
       # runs yet, so cap what it writes to the disk that also holds swap.
       SCCACHE_CACHE_SIZE: 2G
@@ -96,6 +129,8 @@ jobs:
           echo "CPUs: $(sysctl -n hw.ncpu), RAM: $(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 )) GB"
           xcode-select -p
           df -h "$HOME"
+          # Rosetta 2 runs the Intel build's smoke test on this arm64 runner.
+          if arch -x86_64 /usr/bin/true 2> /dev/null; then echo "Rosetta 2: present"; else echo "Rosetta 2: absent"; fi
 
       # GitHub lists 14 GB of SSD for this runner, but runs have shown about
       # 44 GB free before this step and over 200 GB after. Firefox needs about
@@ -138,11 +173,18 @@ jobs:
 
       # On a macOS host this downloads Mozilla's clang, lld, Rust tools and the
       # macOS 26.5 SDK (the minimum Firefox 161 accepts) into ~/.mozbuild.
+      # Bootstrap adds rustup targets only for Windows and Android
+      # (python/mozboot/mozboot/base.py:484-516 at 162.0), so the Intel build
+      # adds Rust's x86_64-apple-darwin standard library itself.
       - name: Bootstrap toolchains
         working-directory: firefox-src
         run: |
           start=$(date +%s)
           ./mach --no-interactive bootstrap --application-choice browser
+          if [[ "$GLYPH_MACOS_ARCH" == x86_64 ]]; then
+            rustup target add x86_64-apple-darwin
+            rustup show
+          fi
           echo "BOOTSTRAP_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
           ls -d ~/.mozbuild/MacOSX*.sdk || echo "No bootstrapped SDK found"
           df -h "$HOME"
@@ -171,6 +213,9 @@ jobs:
       # executable's from --with-app-name (Contents/MacOS/glyph: CFBundleExecutable
       # is @MOZ_APP_NAME@ in browser/app/macbuild/Contents/Info.plist.in).
       # macOS has no `timeout`; perl's alarm stands in.
+      # The Intel build runs here under Rosetta 2, which macOS uses for an
+      # x86_64-only executable on Apple silicon; it fails without it rather
+      # than skipping, so an untested build is never uploaded as tested.
       - name: Smoke test
         working-directory: firefox-src
         run: |
@@ -180,6 +225,16 @@ jobs:
           echo "App bundle: $app"
           ls "$app/Contents/MacOS"
           file "$app/Contents/MacOS/glyph"
+          # Built for the CPU asked for, and only that one (not universal).
+          for bin in glyph XUL; do
+            archs="$(lipo -archs "$app/Contents/MacOS/$bin")"
+            echo "$bin: $archs"
+            [[ "$archs" == "$GLYPH_MACOS_LIPO" ]] || { echo "$bin is built for '$archs', not $GLYPH_MACOS_LIPO." >&2; exit 1; }
+          done
+          if [[ "$GLYPH_MACOS_LIPO" != "$(uname -m)" ]] && ! arch -x86_64 /usr/bin/true 2> /dev/null; then
+            echo "This $(uname -m) runner has no Rosetta 2, so the $GLYPH_MACOS_LIPO build cannot be started here." >&2
+            exit 1
+          fi
           codesign -dv "$app/Contents/MacOS/glyph" 2>&1 || true
           "$app/Contents/MacOS/glyph" --version
           with_timeout 120 "$app/Contents/MacOS/glyph" --headless \
@@ -255,11 +310,12 @@ jobs:
         if: always()
         run: |
           {
-            echo "## S1 measurements (macOS arm64)"
+            echo "## Measurements ($GLYPH_MACOS_PLATFORM)"
             echo ""
             echo "| Step | Value |"
             echo "|---|---|"
             echo "| Firefox version | $(cat version) |"
+            echo "| Built for | $GLYPH_MACOS_ARCH, on $(uname -m) |"
             echo "| Runner | $(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 )) GB RAM |"
             echo "| Free disk space | $(( ${FREE_DISK_SECONDS:-0} / 60 )) min |"
             echo "| Fetch and verify | $(( ${FETCH_SECONDS:-0} / 60 )) min |"
@@ -275,7 +331,7 @@ jobs:
       - name: Upload build
         uses: actions/upload-artifact@v7
         with:
-          name: glyph-macos
+          name: ${{ matrix.artifact }}
           path: firefox-src/obj-glyph/dist/*.dmg
           retention-days: 7
           if-no-files-found: error
@@ -309,13 +365,13 @@ jobs:
           hdiutil detach "$mnt"
           tar -tf "$RUNNER_TEMP/glyph-app.tar" | cut -d/ -f1 | sort -u
           out="$RUNNER_TEMP/update"
-          bash scripts/ci/make-mar.sh macos-arm64 "$RUNNER_TEMP/glyph-app.tar" "$RUNNER_TEMP/application.ini" "$out"
+          bash scripts/ci/make-mar.sh "$GLYPH_MACOS_PLATFORM" "$RUNNER_TEMP/glyph-app.tar" "$RUNNER_TEMP/application.ini" "$out"
           ls -l "$out"
 
       - name: Upload the MAR and application.ini
         uses: actions/upload-artifact@v7
         with:
-          name: glyph-macos-update
+          name: ${{ matrix.update-artifact }}
           path: ${{ runner.temp }}/update/
           retention-days: 7
           if-no-files-found: error

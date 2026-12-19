@@ -17,7 +17,7 @@ map. Parallel changes that each listed their new file here kept conflicting.
 | `version` | The pinned Firefox release version | In use: 162.0 |
 | `keys/` | Mozilla's release signing key, used to verify the source; LibreWolf's signing key, used to verify the LibreWolf the benchmark compares with (`scripts/bench/fetch-librewolf.sh`); Glyph's update certificates (`update/`) | In use |
 | `scripts/` | Build and check scripts, each described in its header. Entry points: `check.sh`, the one verification command; `fetch.sh` gets the Firefox source; `apply.sh` applies Glyph (a stage per feature in `apply.d`); `check-package.py` checks a package (`checks/`); `ledger.py` checks `docs/ledger/` | In use |
-| `build/` | `mozconfig`, the Firefox build options; `mozconfig.macos` adds the Apple Silicon target | In use: Glyph branding, executable `glyph` |
+| `build/` | `mozconfig`, the Firefox build options; `mozconfig.macos` adds the macOS target, Apple silicon or Intel (`GLYPH_MACOS_ARCH`) | In use: Glyph branding, executable `glyph` |
 | `.github/` | CI workflows, each described in its header. `checks.yml` runs `scripts/check.sh` on every pull request; one `build-*.yml` per platform (about 80 minutes on Linux); `preflight.yml` configures all three; `nightly.yml` and `release.yml` publish; `upstream-watch.yml` watches for Firefox releases | In use |
 | `docs/` | Product and process documents, each described in its first lines. Start with `DECISIONS.md` (authoritative), `PLAN.md` (milestones) and `BUILDING.md`; `DEFAULTS.md` maps decisions to Firefox settings; `ledger/` records what went wrong in each pull request, `ledger.md` how | In use |
 | `.claude/` | Agent roles (`agents/`) and procedures (`skills/`) | In use |

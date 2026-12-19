@@ -8,9 +8,9 @@
 #   scripts/ci/make-mar.sh nightly-stem [REV]
 #   scripts/ci/make-mar.sh selftest
 #
-# PLATFORM         win64, linux-x86_64 or macos-arm64: the platform in the
-#                  release's asset names (docs/release.md, section 1.6), the
-#                  keys of TARGETS in scripts/release/feed.py.
+# PLATFORM         win64, linux-x86_64, macos-arm64 or macos-x86_64: the
+#                  platform in the release's asset names (docs/release.md,
+#                  section 1.6), the keys of TARGETS in scripts/release/feed.py.
 # PACKAGE          what `mach repackage mar` accepts, a .zip or a .tar with a
 #                  single top-level folder (python/mozbuild/mozbuild/repackaging/
 #                  mar.py:29-58): the glyph-*.tar.xz (Linux), the
@@ -56,7 +56,12 @@
 # with `mar -T`, and for Windows and Linux runs feed.py on it, so a name or
 # version the feed would refuse fails the build, not the release. feed.py
 # refuses any macOS update while the macOS feed stays empty (docs/DECISIONS.md,
-# Releases), so the macOS MAR is checked by `mar -T` only.
+# Releases), so the macOS MARs (arm64 and x86_64) are checked by `mar -T` only.
+#
+# --arch picks the xz branch filter for the MAR's files: x86_64 gets --x86,
+# aarch64 none (python/mozbuild/mozbuild/repackaging/mar.py:20-26 at 162.0);
+# the updater's xz decoder accepts both on every platform
+# (modules/xz-embedded/moz.build:22-25).
 #
 # It also reads the package's own update channel, the default of
 # app.update.channel that picks the feed (toolkit/modules/UpdateUtils.sys.mjs:
@@ -126,7 +131,7 @@ import re, sys, tarfile, zipfile
 
 pkg, platform, channel = sys.argv[1:]
 other = {"release": "nightly", "nightly": "release"}[channel]
-if platform == "macos-arm64":
+if platform.startswith("macos-"):
     suffix = ".app/Contents/Frameworks/ChannelPrefs.framework/ChannelPrefs"
 else:
     suffix = "/defaults/pref/channel-prefs.js"
@@ -144,7 +149,7 @@ files = found()
 if len(files) != 1:
     sys.exit(f"expected one *{suffix} in {pkg}, found {len(files)}")
 data = files[0]
-if platform == "macos-arm64":
+if platform.startswith("macos-"):
     def has(c):
         return re.search(rb"(?<![\x20-\x7e])" + c.encode() + rb"\x00", data) is not None
     if not has(channel) or has(other):
@@ -161,9 +166,9 @@ PY
 make_mar() {
   local platform="$1" package="$2" ini="$3" out="$4" arch marker gate marker_channel uv
   case "$platform" in
-    win64 | linux-x86_64) arch=x86_64 ;;
+    win64 | linux-x86_64 | macos-x86_64) arch=x86_64 ;;
     macos-arm64) arch=aarch64 ;;
-    *) die "platform '$platform' is not win64, linux-x86_64 or macos-arm64." ;;
+    *) die "platform '$platform' is not win64, linux-x86_64, macos-arm64 or macos-x86_64." ;;
   esac
   check_inputs
   [[ -f "$package" ]] || die "no package at $package."
@@ -216,7 +221,7 @@ make_mar() {
   ! grep -qE "Signature block found with [1-9]" <<<"$info" || die "$name is signed; the build makes it unsigned."
   printf '%s\n' "$uv" > "$out/update-version.txt"
 
-  if [[ "$platform" != macos-arm64 ]]; then
+  if [[ "$platform" != macos-* ]]; then
     local tag=nightly feed
     local display=()
     if [[ "$channel" == release ]]; then
@@ -384,6 +389,15 @@ EOF
   PKG=pkg.tar run pass "nightly, macOS: no feed check" "update version 161.0.1.812" macos-arm64 GLYPH_UPDATE_CHANNEL=nightly
   expect_true "nightly, macOS: named for macos-arm64" test -f "out/$(nightly_name macos-arm64)"
   expect_true "nightly, macOS: arch aarch64" grep -qx 'arch=aarch64' "out/$(nightly_name macos-arm64)"
+  fresh on nightly 161.0.1.812
+  pkg mac nightly
+  PKG=pkg.tar run pass "nightly, Intel Mac: no feed check" "update version 161.0.1.812" macos-x86_64 GLYPH_UPDATE_CHANNEL=nightly
+  expect_true "nightly, Intel Mac: named for macos-x86_64" test -f "out/$(nightly_name macos-x86_64)"
+  expect_true "nightly, Intel Mac: arch x86_64" grep -qx 'arch=x86_64' "out/$(nightly_name macos-x86_64)"
+  fresh on release 161.0.1.812
+  pkg mac release
+  PKG=pkg.tar run pass "release, Intel Mac" "update channel is release" macos-x86_64 GLYPH_UPDATE_CHANNEL=release GLYPH_VERSION=0.1.1-161.0.1
+  expect_true "release, Intel Mac: named glyph-0.1.1-161.0.1-macos-x86_64.complete.mar" test -f out/glyph-0.1.1-161.0.1-macos-x86_64.complete.mar
 
   fresh on release 161.0.1.812
   rm pkg.tar
@@ -415,6 +429,9 @@ EOF
   fresh on nightly 161.0.1.812
   pkg mac both
   run fail "macOS ChannelPrefs names both channels" "'release': True" macos-arm64 GLYPH_UPDATE_CHANNEL=nightly
+  fresh on nightly 161.0.1.812
+  pkg mac release
+  run fail "Intel Mac ChannelPrefs says release, built for nightly" "ChannelPrefs holds 'nightly': False" macos-x86_64 GLYPH_UPDATE_CHANNEL=nightly
   fresh on nightly 161.0.1.812
   pkg tar both
   run fail "channel-prefs.js sets the channel twice" "does not set" linux-x86_64 GLYPH_UPDATE_CHANNEL=nightly

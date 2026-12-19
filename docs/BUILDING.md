@@ -142,25 +142,41 @@ checks both without running them (`scripts/check-package.py`,
 `scripts/ci/check-installer.py`); `test-windows.yml` runs them on Windows (see
 "Windows at runtime" below).
 
-**macOS** builds on CI: `.github/workflows/build-macos.yml` builds natively
-on a `macos-15` Apple Silicon runner (3 cores, 7 GB RAM) with
-`build/mozconfig.macos`, which sources `build/mozconfig` and adds
-`--target=aarch64-apple-darwin`. The build step took 94 and 103 minutes
-(runs 47579532707 and 47552448997), with no compiler cache kept between runs.
-The job mounts the `.dmg`, runs `scripts/check-package.py --run` on the
+**macOS** builds on CI: `.github/workflows/build-macos.yml` builds twice,
+in parallel, on `macos-15` Apple Silicon runners (3 cores, 7 GB RAM each),
+with `build/mozconfig.macos`, which sources `build/mozconfig` and adds the
+target that `GLYPH_MACOS_ARCH` picks:
+
+| Matrix job | `GLYPH_MACOS_ARCH` | Target | Artifacts |
+|---|---|---|---|
+| `build (macos-arm64)` | `aarch64` (also when unset) | `aarch64-apple-darwin`, native | `glyph-macos`, `glyph-macos-update` |
+| `build (macos-x86_64)` | `x86_64` | `x86_64-apple-darwin`, cross-compiled for Intel Macs | `glyph-macos-x86_64`, `glyph-macos-x86_64-update` |
+
+They are two downloads, not one universal app, so neither build waits for
+the other. The Intel build uses the same bootstrapped clang, lld and macOS
+SDK; it adds Rust's `x86_64-apple-darwin` standard library with `rustup
+target add`, because `mach bootstrap` adds Rust targets only for Windows and
+Android. GitHub's only Intel macOS runner, `macos-15-intel`, goes in fall
+2027, which is why the Intel build is cross-compiled instead.
+The arm64 build step took 94 and 103 minutes (runs 47579532707 and
+47552448997), with no compiler cache kept between runs; neither architecture
+keeps one.
+Each job checks with `lipo -archs` that `glyph` and `XUL` are built for its
+CPU only, mounts the `.dmg`, runs `scripts/check-package.py --run` on the
 `Glyph.app` inside it (settings in `Contents/Resources`, the `glyph`
-executable in `Contents/MacOS`), and uploads the `.dmg` as the `glyph-macos`
-artifact. The app is unsigned apart from the
+executable in `Contents/MacOS`), and uploads the `.dmg`. The Intel build's
+smoke test runs on the arm64 runner under Rosetta 2, and fails if the runner
+has none; nothing runs it on a real Intel Mac. The app is unsigned apart from the
 linker's ad-hoc signature, so macOS asks for a one-time approval in System
-Settings. It also uploads `glyph-macos-update` (see "The unsigned MAR"
+Settings. Each job also uploads its unsigned MAR (see "The unsigned MAR"
 below), made from a `.tar` of the disk image's `Glyph.app`.
 
 ## The unsigned MAR
 
 Each build job ends by running `scripts/ci/make-mar.sh` on its package (the
 Linux tarball, the Windows zip, a `.tar` of the macOS `Glyph.app`) and
-uploads the result as `glyph-linux-x64-update`, `glyph-windows-x64-update` or
-`glyph-macos-update`:
+uploads the result as `glyph-linux-x64-update`, `glyph-windows-x64-update`,
+`glyph-macos-update` or `glyph-macos-x86_64-update`:
 
 - `application.ini` from the package, always; the feed reads its build ID and
   Firefox version (docs/release.md, section 1.7);

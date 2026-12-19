@@ -15,8 +15,9 @@ which also has a `SHA256SUMS` file to check the download against.
 - **Windows** (10 and 11, 64-bit): `glyph-1.0.0-162.0-win64-setup.exe`. The
   installer is not code-signed yet, so Windows SmartScreen warns you before it
   runs. Click **More info**, then **Run anyway**.
-- **macOS** (Apple silicon; Intel Macs are not supported yet):
-  `glyph-1.0.0-162.0-macos-arm64.dmg`. Glyph is not signed by Apple yet, so
+- **macOS** (Apple silicon): `glyph-1.0.0-162.0-macos-arm64.dmg`. Glyph 1.0
+  has no build for Intel Macs; releases after it add one,
+  `glyph-<version>-macos-x86_64.dmg`. Glyph is not signed by Apple yet, so
   macOS stops it the first time. Open the disk image, drag Glyph to
   Applications and open it. When macOS says it can't verify Glyph, choose
   **Done**. Open System Settings, then Privacy & Security, scroll down to
