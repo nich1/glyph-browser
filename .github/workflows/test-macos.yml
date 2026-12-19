@@ -33,6 +33,7 @@ on:
   # (.github/zizmor.yml): the job's `if:` takes only successful runs of main
   # not triggered by a pull request, and the token can only read.
   workflow_run: # zizmor: ignore[dangerous-triggers]
+    # build-macos.yml's name: a change to it must change this too.
     workflows: ["Build (macOS arm64)"]
     types: [completed]
     branches: [main]
@@ -151,14 +152,15 @@ jobs:
                 exit 1
               fi
             fi
-            field() { gh run view "$run" --repo "$GITHUB_REPOSITORY" --json "$1" --jq ".$1"; }
-            name="$(field workflowName)"
+            # By the workflow's file, not its name, which may change.
+            field() { gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq ".$1"; }
+            path="$(field path)"
             conclusion="$(field conclusion)"
-            sha="$(field headSha)"
-            branch="$(field headBranch)"
+            sha="$(field head_sha)"
+            branch="$(field head_branch)"
             event="$(field event)"
-            if [ "$name" != "Build (macOS arm64)" ] || [ "$conclusion" != "success" ]; then
-              echo "Run $run is \"$name\" with conclusion \"$conclusion\"; need a successful Build (macOS arm64) run." >&2
+            if [ "${path%@*}" != ".github/workflows/build-macos.yml" ] || [ "$conclusion" != "success" ]; then
+              echo "Run $run is of $path with conclusion \"$conclusion\"; need a successful run of build-macos.yml." >&2
               exit 1
             fi
             if [ -n "$INPUT_RUN" ]; then
