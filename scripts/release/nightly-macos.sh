@@ -7,7 +7,8 @@
 #
 # Prints, alone on stdout, the run id of a successful Build (macOS arm64) run of main that
 # built SHA, and whose macOS runtime test (test-macos.yml, titled "macOS
-# runtime test of build <run id>") passed; or prints nothing, with a
+# runtime test of build <run id>", run from main and not for a pull request)
+# passed; or prints nothing, with a
 # ::warning:: on stderr saying why, when there is no such build. EVENT is the kind of
 # build the nightly takes for Windows and Linux: schedule for the nightly,
 # push for nightly.yml's dry run. A macOS build of that kind is preferred,
@@ -17,11 +18,14 @@
 #
 # macOS is never required: a nightly without it still publishes Windows and
 # Linux (docs/BUILDING.md: macOS results do not gate merges). Exits 0 with
-# or without a build; exits 1 only on bad arguments or when gh fails.
+# or without a build, also when gh fails (with a warning, and no build);
+# exits 1 only on bad arguments.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die() { echo "nightly-macos.sh: $*" >&2; exit 1; }
+# A failure that leaves macOS out of this nightly, not the nightly out.
+skip() { echo "::warning::No macOS build in this nightly: $*" >&2; exit 0; }
 
 pick() {
   local sha="" event="" repo="${GITHUB_REPOSITORY:-}"
@@ -39,17 +43,24 @@ pick() {
 
   local other=push
   [[ "$event" == schedule ]] || other=schedule
-  # Titles of the passing macOS runtime tests.
-  local passed
-  passed="$(gh run list --repo "$repo" --workflow test-macos.yml --status success --limit 200 \
-    --json displayTitle --jq '.[].displayTitle')" || die "gh could not list the macOS runtime tests."
+  # Titles of the passing macOS runtime tests run from main: a test run
+  # from another branch (by hand, or for a pull request, whose branch may
+  # also be called main in a fork) runs that branch's version of the test.
+  local listed passed="" branch tevent title
+  listed="$(gh run list --repo "$repo" --workflow test-macos.yml --status success --limit 200 \
+    --json displayTitle,headBranch,event --jq '.[] | "\(.headBranch)|\(.event)|\(.displayTitle)"')" \
+    || skip "gh could not list the macOS runtime tests."
+  while IFS='|' read -r branch tevent title; do
+    [[ "$branch" == main && "$tevent" != pull_request* ]] || continue
+    passed="$passed$title"$'\n'
+  done <<<"$listed"
   local kind runs run untested=""
   for kind in "$event" "$other"; do
     runs="$(gh run list --repo "$repo" --workflow build-macos.yml --branch main --event "$kind" \
       --status success --commit "$sha" --limit 20 --json databaseId --jq '.[].databaseId')" \
-      || die "gh could not list the macOS builds."
+      || skip "gh could not list the macOS builds."
     for run in $runs; do
-      [[ "$run" =~ ^[0-9]+$ ]] || die "gh gave a run id '$run'."
+      [[ "$run" =~ ^[0-9]+$ ]] || skip "gh gave a run id '$run'."
       if grep -qxF "macOS runtime test of build $run" <<<"$passed"; then
         echo "macOS: build $run ($kind) of $sha passed its runtime test." >&2
         printf '%s\n' "$run"
@@ -77,7 +88,12 @@ selftest() {
 echo "gh $*" >> "$GH_DATA/log"
 args="$*"
 case "$args" in
-  *"--workflow test-macos.yml"*) cat "$GH_DATA/tests" 2> /dev/null ;;
+  *"--workflow test-macos.yml"*)
+    # $GH_DATA/tests: one "title|branch|event" per line (branch main and
+    # event workflow_run when left out), printed as the script's --jq does.
+    [ -f "$GH_DATA/tests" ] && while IFS='|' read -r title branch event; do
+      printf '%s|%s|%s\n' "${branch:-main}" "${event:-workflow_run}" "$title"
+    done < "$GH_DATA/tests" ;;
   *"--workflow build-macos.yml"*"--event schedule"*) cat "$GH_DATA/schedule" 2> /dev/null ;;
   *"--workflow build-macos.yml"*"--event push"*) cat "$GH_DATA/push" 2> /dev/null ;;
   *) echo "unexpected gh call: $args" >&2; exit 2 ;;
@@ -114,8 +130,9 @@ EOF
   builds="$(grep -F -- "--workflow build-macos.yml" "$t/d/log")"
   tests="$(grep -F -- "--workflow test-macos.yml" "$t/d/log")"
   if grep -qF -- "--commit $sha" <<<"$builds" && grep -qF -- "--branch main" <<<"$builds" \
-      && grep -qF -- "--status success" <<<"$builds" && grep -qF -- "--status success" <<<"$tests"; then
-    echo "ok   builds asked for by commit, branch main and success; tests by success"
+      && grep -qF -- "--status success" <<<"$builds" && grep -qF -- "--status success" <<<"$tests" \
+      && grep -qF -- "displayTitle,headBranch,event" <<<"$tests"; then
+    echo "ok   builds asked for by commit, branch main and success; tests by success, with branch and event"
   else
     echo "FAIL builds not asked for by commit, main and success, or tests by success:"; sed 's/^/  /' "$t/d/log"; fails=$((fails + 1))
   fi
@@ -157,15 +174,30 @@ EOF
   run "no macOS build" "" "no successful macOS build of $sha" ok "${args[@]}"
 
   setup
+  echo 111 > "$t/d/schedule"
+  printf '%s\n' "macOS runtime test of build 111|ci/other|workflow_dispatch" > "$t/d/tests"
+  run "a test run from another branch does not count" "" "have no passing macOS runtime test" ok "${args[@]}"
+  setup
+  echo 111 > "$t/d/schedule"
+  printf '%s\n' "macOS runtime test of build 111|main|pull_request" > "$t/d/tests"
+  run "a test run for a pull request does not count" "" "have no passing macOS runtime test" ok "${args[@]}"
+  setup
+  echo 111 > "$t/d/schedule"
+  printf '%s\n' "macOS runtime test of build 111|main|workflow_dispatch" > "$t/d/tests"
+  run "a test run by hand from main counts" 111 "" ok "${args[@]}"
+
+  setup
   echo "1x1" > "$t/d/schedule"
-  run "a run id that is not a number" "" "gave a run id" fail "${args[@]}"
+  run "a run id that is not a number" "" "gave a run id" ok "${args[@]}"
 
   setup
   echo test-macos.yml > "$t/d/fail"
-  run "gh fails to list the tests" "" "gh could not list the macOS runtime tests" fail "${args[@]}"
+  run "gh fails to list the tests: no macOS, no failure" "" "::warning::No macOS build in this nightly: gh could not list the macOS runtime tests" ok "${args[@]}"
   setup
   echo build-macos.yml > "$t/d/fail"
-  run "gh fails to list the builds" "" "gh could not list the macOS builds" fail "${args[@]}"
+  echo "macOS runtime test of build 111" > "$t/d/tests"
+  echo 111 > "$t/d/schedule"
+  run "gh fails to list the builds: no macOS, no failure" "" "::warning::No macOS build in this nightly: gh could not list the macOS builds" ok "${args[@]}"
 
   setup
   run "short sha" "" "full 40-character" fail --sha 0123456 --event schedule --repo nich1/glyph-browser

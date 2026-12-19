@@ -420,10 +420,11 @@ jobs:
       # AppKit refuses a process of a user that does not own the login
       # session (a first try as a separate user crashed in
       # -[NSWindow initWithContentRect:...] at startup, in
-      # xpc_connection_set_target_uid, "API Misuse"). Not covered, as on
-      # Windows: name lookups, which macOS sends through mDNSResponder, a
-      # system process, not the browser; and a count of what was refused
-      # (no pf logging is read).
+      # xpc_connection_set_target_uid, "API Misuse"). Not covered: name
+      # lookups (DNS through mDNSResponder, as on Windows through its DNS
+      # client), ICMP, and connections that system daemons (trustd,
+      # nsurlsessiond, XPC services) make for the browser, all of which run
+      # as other processes or outside the group's TCP and UDP sockets.
       # The self-test proves the rule is what refuses the group: a connection
       # to a reserved address (192.0.2.1, TEST-NET-1, RFC 5737) must fail at
       # once and add to the block rule's packet count, which pf keeps per

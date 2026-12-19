@@ -612,6 +612,29 @@ def selftest():
             if want not in out.getvalue():
                 problems.append(f"selftest: macOS profile location, {label}: want '{want}', got:\n"
                                 + out.getvalue()[-1500:])
+
+        # check_profile_location picks each platform's check by sys.platform.
+        saved_platform = sys.platform
+        g = globals()
+        names = ("profile_location_linux", "profile_location_windows", "profile_location_macos")
+        saved_funcs = {n: g[n] for n in names}
+        try:
+            for platform, want in (("linux", "profile_location_linux"), ("win32", "profile_location_windows"),
+                                   ("darwin", "profile_location_macos"), ("freebsd14", "SKIP")):
+                cases += 1
+                called = []
+                for n in names:
+                    g[n] = lambda *a, n=n, **k: called.append(n)
+                sys.platform = platform
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    check_profile_location(tmp / "pkg", "glyph")
+                got = called or (["SKIP"] if out.getvalue().startswith("SKIP  profile location") else [])
+                if got != [want]:
+                    problems.append(f"selftest: profile location on {platform}: want {want}, got {got or 'nothing'}")
+        finally:
+            sys.platform = saved_platform
+            g.update(saved_funcs)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return cases, problems

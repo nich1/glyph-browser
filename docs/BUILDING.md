@@ -158,7 +158,8 @@ below), made from a `.tar` of the disk image's `Glyph.app`, and
 `test-macos.yml` compares the app with (see "macOS at runtime" below).
 Besides pushes and pull requests, it runs once a day at 00:17 UTC on `main`
 for the nightly, unless `main`'s head already has a macOS build that
-succeeded or is still running (the run's `changed` job then cancels it);
+succeeded or is still running, or a scheduled one that failed (the run's
+`changed` job, `scripts/ci/macos-build-needed.sh`, then cancels it);
 like the push builds, without profile-guided optimisation.
 
 ## The unsigned MAR
@@ -312,9 +313,10 @@ or `~/Library/Application Support/Mozilla`. Then the same runtime checks as
 connections a packet-filter (pf) rule refuses everywhere but the loopback
 interface, after a self-test of the rule. As `scripts/ci/net_guard.py` does
 on Linux, the rule must refuse something during the network harness check,
-which sends past the proxy on purpose, and nothing during the others. Name
-lookups go through macOS's `mDNSResponder`, not the browser, and are not
-covered. Not run on macOS: the Windows
+which sends past the proxy on purpose, and nothing during the others. Not
+covered: name lookups (through macOS's `mDNSResponder`), ICMP, and what
+system daemons such as `trustd` or `nsurlsessiond` fetch for the browser.
+Not run on macOS: the Windows
 installer checks, and `tests/runtime/update_check.py`, because macOS gets no
 updates yet (`docs/DECISIONS.md`, Releases). macOS results do not gate a
 merge (`.claude/skills/merge/SKILL.md`); `nightly.yml` publishes a macOS build

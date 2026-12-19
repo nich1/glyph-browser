@@ -129,7 +129,7 @@ channel or the other, not both.
 | What was tested | The same commit, rebuilt; the release workflow runs the same tests on the exact files it ships before anything is signed | The exact bytes that were tested |
 | Artifacts | Fresh | Main's artifacts are kept 7 days (`retention-days: 7` in the build workflows), so a release must come from a build less than a week old, or retention must grow and eat storage |
 | Commit and provenance | The tag's commit is the build's commit, by construction | The workflow must find the build run of exactly that commit; the nightly's fix in #49 (matching the test run by name) shows this is easy to get wrong |
-| macOS | Built for the release | Main has no macOS build until #4 merges, and then only if it runs on every push |
+| macOS | Built for the release | Main's macOS builds (push and daily scheduled, `build-macos.yml`) are not made with profile-guided optimisation, and none is made for a docs-only push |
 | Time to release | One more build, whose wall time was 1h14m to 3h02m in the Windows runs above | Minutes |
 | Cost | Three builds per release | Nothing per release, but see Channel |
 

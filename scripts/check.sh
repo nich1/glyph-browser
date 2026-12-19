@@ -824,9 +824,20 @@ check_stage() { run_bash_selftest scripts/release/stage.sh; }
 
 # scripts/release/nightly-macos.sh, nightly.yml's pick of the macOS build: a
 # successful build of main of the nightly's commit whose macOS runtime test
-# passed, the nightly's kind of build first, or none. Its selftest uses a
-# stand-in gh.
+# passed, the nightly's kind of build first, or none, also when gh fails.
+# Its selftest uses a stand-in gh.
 check_nightly_macos() { run_bash_selftest scripts/release/nightly-macos.sh; }
+
+# scripts/release/nightly-download.sh, nightly.yml's download of the builds:
+# Windows and Linux are required, a macOS build that fails to download is
+# left out whole. Its selftest uses a stand-in gh.
+check_nightly_download() { run_bash_selftest scripts/release/nightly-download.sh; }
+
+# scripts/ci/macos-build-needed.sh, build-macos.yml's `changed` job: a
+# scheduled run builds main's head unless another push or scheduled build of
+# it succeeded, is running, or is a scheduled build that failed. Its
+# selftest uses a stand-in gh.
+check_macos_build_needed() { run_bash_selftest scripts/ci/macos-build-needed.sh; }
 
 # scripts/release/write-feed.sh, the feed-files job of nightly.yml and
 # release.yml: it offers only a MAR with one signature, its channel and its
@@ -981,6 +992,8 @@ check_push_feed
 check_feed_urls
 check_stage
 check_nightly_macos
+check_nightly_download
+check_macos_build_needed
 check_write_feed
 check_publish
 check_artifact_names

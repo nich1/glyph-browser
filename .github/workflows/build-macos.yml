@@ -25,7 +25,7 @@ on:
   # macOS build of the commit they built, with test-macos.yml after it. A
   # push build is skipped for docs-only commits, so it is not always there.
   # Skipped when main has not changed or already has a macOS build of its
-  # head (the "changed" job). Not built with profile-guided optimisation, as
+  # head, or a scheduled one that failed (the "changed" job). Not built with profile-guided optimisation, as
   # the push builds are not (docs/BUILDING.md).
   schedule:
     - cron: "17 0 * * *"
@@ -75,7 +75,9 @@ env:
 jobs:
   # Scheduled runs only: when main's head already has a macOS build that
   # succeeded or is still running (its push build, or an earlier scheduled
-  # one), there is nothing to build. The run then cancels itself, so
+  # one), or a scheduled build that failed (so a broken head is not rebuilt
+  # every day; a new commit is), there is nothing to build
+  # (scripts/ci/macos-build-needed.sh). The run then cancels itself, so
   # test-macos.yml, which starts only after a successful run, does not start
   # for it, and nightly.yml takes the other build. Skipped for every other
   # event; the build job accepts that.
@@ -89,26 +91,27 @@ jobs:
     outputs:
       build: ${{ steps.compare.outputs.build }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
       - name: Look for a macOS build of main's head
         id: compare
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Push and scheduled runs of this workflow on main, of this commit,
-          # other than this run, that succeeded or have not finished.
-          others="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-macos.yml/runs?branch=main&head_sha=$GITHUB_SHA&per_page=100" \
-            --jq '.workflow_runs[] | select(.id != (env.GITHUB_RUN_ID | tonumber))
-                  | select(.event == "push" or .event == "schedule")
-                  | select(.status != "completed" or .conclusion == "success")
-                  | "\(.id) \(.event) \(.status) \(.conclusion)"')"
-          if [ -z "$others" ]; then
-            echo "No macOS build of $GITHUB_SHA on main yet. Building."
-            echo "build=true" >> "$GITHUB_OUTPUT"
+          # Another push or scheduled run of this workflow on main, of this
+          # commit, that succeeded, has not finished, or is a scheduled run
+          # that failed (scripts/ci/macos-build-needed.sh): then nothing to
+          # build until main moves.
+          build="$(bash scripts/ci/macos-build-needed.sh --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID")"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          if [ "$build" = true ]; then
+            echo "Building."
             exit 0
           fi
-          echo "::notice::main's head $GITHUB_SHA already has a macOS build: $others. Nothing to build today."
-          echo "build=false" >> "$GITHUB_OUTPUT"
+          echo "::notice::Nothing to build today: see the line above."
           gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
           # The cancel ends this job within seconds. Still running after that,
           # the run would end successful with nothing built: fail instead.
