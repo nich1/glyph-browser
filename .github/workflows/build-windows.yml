@@ -79,7 +79,7 @@ env:
   # mach ends a build with a desktop notification; on a macOS runner
   # terminal-notifier hung for 3.5 hours after a finished build until the job
   # timed out. MOZ_NOSPAM turns the notification off
-  # (python/mozbuild/mozbuild/base.py:652 at 162.0).
+  # (python/mozbuild/mozbuild/base.py:652 at 162.0.1).
   MOZ_NOSPAM: "1"
   OBJDIR: firefox-src/obj-glyph-win64
   # Profile-guided optimisation: the scheduled nightly build, and builds that
@@ -89,7 +89,7 @@ env:
   # Firefox's own Windows PGO is split the same way: the instrumented build
   # is cross-compiled, its training run needs Windows, and the optimised
   # build is cross-compiled from the profile (taskcluster/kinds/
-  # generate-profile/kind.yml, win64-shippable/opt, at 162.0).
+  # generate-profile/kind.yml, win64-shippable/opt, at 162.0.1).
   GLYPH_PGO_BUILD: ${{ github.event_name == 'schedule' || inputs.pgo == true }}
 
 jobs:

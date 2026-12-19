@@ -28,16 +28,16 @@ clears the input:
   browser/components/preferences/config/privacy.mjs:3550-3561).
 - messaging-system-action.glyph.firstrun.dns: "mullvad" or "cloudflare"
   set network.trr.uri to that provider's URL (modules/libpref/init/
-  all.js:3248, string, default ""), as Settings' provider menu does for a
+  all.js:3244, string, default ""), as Settings' provider menu does for a
   provider it lists (config/privacy.mjs:3731-3732); "quad9", Glyph's
   default, clears it so glyph.cfg's value applies; "custom" writes nothing
-  (the screen opens Settings). network.trr.custom_uri (all.js:3251) is not
+  (the screen opens Settings). network.trr.custom_uri (all.js:3247) is not
   written: the menu shows "Custom" whenever network.trr.uri equals it
   (config/privacy.mjs:3705-3717), and it lists the three providers from
   doh-rollout.provider-list (settings/glyph.cfg).
 - messaging-system-action.glyph.firstrun.suggest: bool false sets
   browser.search.suggest.enabled to false, true clears its user value
-  (modules/libpref/init/all.js:3440, bool, default true; read by
+  (modules/libpref/init/all.js:3436, bool, default true; read by
   toolkit/components/search/SearchSuggestionController.sys.mjs:23).
 
 Any other value, or a value of another type, is ignored and cleared.
@@ -164,7 +164,7 @@ index 0000000..9581083
 +  suggest: INPUT_PREFIX + "suggest",
 +});
 +
-+// Firefox 162.0's prefs.
++// Firefox 162.0.1's prefs.
 +const PREF_TRR_MODE = "network.trr.mode";
 +const PREF_TRR_URI = "network.trr.uri";
 +const PREF_TRR_CUSTOM_URI = "network.trr.custom_uri";
