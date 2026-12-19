@@ -835,6 +835,13 @@ check_stage() { run_bash_selftest scripts/release/stage.sh; }
 # refuses a platform without a signed MAR. Its selftest uses a stand-in mar.
 check_write_feed() { run_bash_selftest scripts/release/write-feed.sh; }
 
+# scripts/release/dry-run-builds.sh, the nightly dry run's choice of builds:
+# it offers main's newest tested build, push or scheduled, and installs an
+# older build of main when the published nightly is not older, so the proof
+# is always an update to a newer build (2026-12-19: a push build older than
+# the nightly was offered to it). Its selftest uses a local repository.
+check_dry_run_builds() { run_bash_selftest scripts/release/dry-run-builds.sh; }
+
 # scripts/release/publish.sh, release.yml's notes and GitHub release: the
 # title, the notes' changes since the previous tag and filled placeholders,
 # a release of exactly the six files with SHA256SUMS, made as a draft then
@@ -983,6 +990,7 @@ check_push_feed
 check_feed_urls
 check_stage
 check_write_feed
+check_dry_run_builds
 check_publish
 check_artifact_names
 check_decisions_dates

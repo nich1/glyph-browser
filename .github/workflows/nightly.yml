@@ -42,7 +42,10 @@
 # installs the current nightly with its own installer on Windows and lets
 # that installed browser check the feed feed-files wrote (from 127.0.0.1,
 # tests/runtime/update_check.py --feed): it must ask for its channel's and
-# target's file, choose the newer build's MAR and download it.
+# target's file, choose the newer build's MAR and download it. The dry run
+# offers main's newest tested build, push or scheduled; when the nightly is
+# not older than that, proof installs an older build of main in its place
+# (scripts/release/dry-run-builds.sh), so the offer is always newer.
 name: Nightly
 
 on:
@@ -87,9 +90,17 @@ jobs:
       linux: ${{ steps.pick.outputs.linux }}
       macos: ${{ steps.pick.outputs.macos }}
       prev: ${{ steps.pick.outputs.prev }}
+      base: ${{ steps.pick.outputs.base }}
       stem: ${{ steps.stem.outputs.stem }}
       author: ${{ steps.stem.outputs.author }}
     steps:
+      # Full history, for the commit's date and author, and for the dry
+      # run's choice of builds (scripts/release/dry-run-builds.sh).
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
       - name: Pick the newest tested build of main
         id: pick
         env:
@@ -105,12 +116,18 @@ jobs:
           }
           # The nightly's builds are the scheduled ones, built with
           # profile-guided optimisation. The dry run tests this pipeline, not
-          # the build, and needs a build newer than the published nightly,
-          # which is usually the newest scheduled one: it takes main's push
-          # builds.
+          # the build: it offers main's newest tested build, push or
+          # scheduled, and names in base an older build for proof to install
+          # when the published nightly is not older than that
+          # (scripts/release/dry-run-builds.sh).
           event=schedule
-          [ "$EVENT" != pull_request ] || event=push
-          read -r run sha < <(newest "$event") || true
+          base=
+          if [ "$EVENT" = pull_request ]; then
+            builds="$(bash scripts/release/dry-run-builds.sh)"
+            read -r run sha event base <<< "$builds"
+          else
+            read -r run sha < <(newest "$event") || true
+          fi
           if ! [[ "${run:-}" =~ ^[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{40}$ ]]; then
             # The dry run needs a build to test the pipeline on. The daily
             # nightly does not: GitHub can start a scheduled build hours
@@ -135,14 +152,7 @@ jobs:
             exit 0
           fi
           prev="$(gh release view nightly --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)"
-          if [ "$EVENT" = pull_request ]; then
-            # The dry run proves the installed nightly updates to a newer
-            # build, so it needs one.
-            if [ "$prev" = "$sha" ]; then
-              echo "The nightly is already $sha, the newest tested build of main; the dry run needs a newer one. Re-run it once main's next build has passed the Windows runtime test." >&2
-              exit 1
-            fi
-          elif [ "$prev" = "$sha" ] && [ "$FORCE" != "true" ]; then
+          if [ "$EVENT" != pull_request ] && [ "$prev" = "$sha" ] && [ "$FORCE" != "true" ]; then
             # Nothing newer succeeded. Normal when the latest scheduled build
             # skipped itself (cancelled, main unchanged) or built the same
             # commit again; otherwise main changed and that day's build failed,
@@ -171,7 +181,7 @@ jobs:
           }
           linux="$(same build-linux.yml "$event")"
           macos="$(same build-macos.yml push)"
-          echo "Windows build $run, Linux build ${linux:-none}, macOS build ${macos:-none}, of $sha; the nightly was ${prev:-none}."
+          echo "Windows build $run, Linux build ${linux:-none}, macOS build ${macos:-none}, of $sha; the nightly was ${prev:-none}.${base:+ The dry run installs build $base.}"
           {
             echo "publish=true"
             echo "windows=$run"
@@ -179,14 +189,8 @@ jobs:
             echo "macos=$macos"
             echo "sha=$sha"
             echo "prev=$prev"
+            echo "base=$base"
           } >> "$GITHUB_OUTPUT"
-
-      # Full history, for the commit's date and author.
-      - uses: actions/checkout@v7
-        if: steps.pick.outputs.publish == 'true'
-        with:
-          persist-credentials: false
-          fetch-depth: 0
 
       - name: Name the nightly
         id: stem
@@ -525,13 +529,17 @@ jobs:
 
   # The dry run's proof, on Windows: the nightly testers have now (the release
   # asset, installed with its own installer) checks the feed feed-files wrote,
-  # served from 127.0.0.1, and must choose and download the newer build.
+  # served from 127.0.0.1, and must choose and download the newer build. When
+  # the nightly is not older than the offered build, an older build of main
+  # (pick's base, from its run's installer artifact) stands in for it.
   proof:
     needs: [pick, feed-files]
     if: always() && github.event_name == 'pull_request' && needs.feed-files.result == 'success'
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
+      # The base build's installer artifact.
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@v7
@@ -549,12 +557,18 @@ jobs:
         with:
           name: nightly-staged
           path: ${{ runner.temp }}/stage
-      - name: Download the published nightly's installer
+      - name: Download the published nightly's installer, or the older build's
         env:
           GH_TOKEN: ${{ github.token }}
           PREV: ${{ needs.pick.outputs.prev }}
+          BASE: ${{ needs.pick.outputs.base }}
         run: |
           set -euo pipefail
+          if [ -n "$BASE" ]; then
+            gh run download "$BASE" --repo "$GITHUB_REPOSITORY" -n glyph-windows-x64-installer -D "$RUNNER_TEMP/installer"
+            ls -l "$RUNNER_TEMP/installer"
+            exit 0
+          fi
           now="$(gh release view nightly --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)"
           [ "$now" = "$PREV" ] || { echo "The nightly moved from $PREV to $now during the run." >&2; exit 1; }
           gh release download nightly --repo "$GITHUB_REPOSITORY" --pattern '*-win64-setup.exe' --dir "$RUNNER_TEMP/installer"
@@ -562,10 +576,10 @@ jobs:
 
       # As test-windows.yml: silent, for the current user, into
       # %LOCALAPPDATA%\Programs\Glyph.
-      - name: Install the published nightly
+      - name: Install the published nightly, or the older build
         shell: pwsh
         run: |
-          $found = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'installer') -Filter '*-win64-setup.exe')
+          $found = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'installer') -Filter '*.exe')
           if ($found.Count -ne 1) { throw "Expected one installer, found $($found.Count)." }
           Write-Output "Installing $($found[0].Name)"
           $p = Start-Process -FilePath $found[0].FullName -ArgumentList '/S' -Wait -PassThru
@@ -594,6 +608,12 @@ jobs:
           newer="$(tr -d '[:space:]' < "$temp/stage/mars/win64/update-version.txt")"
           echo "Installed nightly: update version $installed, accepts MAR channel $accepted. Offered: $STEM, update version $newer."
           [ "$accepted" = glyph-nightly ] || { echo "The installed nightly accepts '$accepted', not glyph-nightly." >&2; exit 1; }
+          # Refusing an offer that is not newer is right, and proves nothing:
+          # the pair must be older, then newer (scripts/release/dry-run-builds.sh).
+          if [ "$installed" = "$newer" ] || [ "$(printf '%s\n' "$installed" "$newer" | sort -V | tail -n 1)" != "$newer" ]; then
+            echo "The offered build ($newer) is not newer than the installed one ($installed); the dry run picked the wrong pair." >&2
+            exit 1
+          fi
           python tests/runtime/update_check.py --install "$(cygpath -w "$install")" \
             --feed "$(cygpath -w "$temp/feed")" --channel nightly --target WINNT_x86_64-msvc-x64 \
             --mar "$(cygpath -w "$temp/signed/glyph-$STEM-win64.complete.mar")" \

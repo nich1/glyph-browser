@@ -464,8 +464,21 @@ installer on a Windows runner and lets it check the feed `feed-files` wrote,
 served from 127.0.0.1 (`tests/runtime/update_check.py --feed`): it must ask
 for `update/nightly/WINNT_x86_64-msvc-x64/update.xml`, choose the newer
 build and download its MAR, and must not choose its own update version. The
-dry run tests this pipeline, not the build, so it takes main's newest
-tested push build, which needs to be newer than the nightly.
+dry run tests this pipeline, not the build. It offers main's newest build,
+push or scheduled, that passed the Windows runtime test: the newest commit,
+since an update version's build number is the commit count
+(`scripts/updater.sh`). When the published nightly is not older than that
+build (once a build is published it is usually the newest, and a docs-only
+commit gets a scheduled build but no push build), `proof` installs an older
+build of main instead: the newest successful Windows build of an older
+commit whose installer artifact has not expired (7 days). It fails when there
+is none, and it fails before the update check if the offered update version
+is not higher than the installed one, since refusing such an offer is right
+and proves nothing. `scripts/release/dry-run-builds.sh` chooses the two
+builds; its selftest (`scripts/check.sh`) covers the day it was written for,
+2026-12-19, when main's newest push build (fd58113, update version
+162.0.0.118) was offered to the nightly of 8695111 (162.0.0.119), which
+rightly refused it (run 50532276994).
 
 ## 3. What M5 needs from it
 
@@ -567,7 +580,8 @@ them with `gh secret set --env release` and `--env nightly` (plan step 0).
 - Environment secrets are only given to jobs on the allowed refs, and
   workflows run for a fork's pull request receive no secrets at all.
 - No job consumes an artifact made by a pull-request run: the release builds
-  its own; the nightly picks `push` builds of main, as #49 does.
+  its own; the nightly picks scheduled builds of main, and its dry run
+  push or scheduled builds of main.
 - Caches: tag and main runs cannot restore a pull request's caches (section
   1.3); release builds save none.
 - Every event value reaches scripts through `env:`, and `checks.yml`'s
