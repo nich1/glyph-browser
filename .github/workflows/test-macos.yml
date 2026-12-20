@@ -572,10 +572,25 @@ jobs:
           echo ok > "$dir/index.html"
           # Server and client both of the group, as the browser and the
           # checks' harness are.
-          "$RUNNER_TEMP/guarded" python3 -m http.server 8765 --bind 127.0.0.1 --directory "$dir" > /dev/null 2>&1 &
+          "$RUNNER_TEMP/guarded" python3 -m http.server 8765 --bind 127.0.0.1 --directory "$dir" > "$RUNNER_TEMP/server.log" 2>&1 &
           server=$!
-          sleep 3
-          got="$("$RUNNER_TEMP/guarded" /usr/bin/curl -s --max-time 5 http://127.0.0.1:8765/index.html || true)"
+          # Until the server listens (up to 20 s; the Intel runner is slower).
+          for _ in $(seq 20); do
+            lsof -nP -iTCP:8765 -sTCP:LISTEN > /dev/null 2>&1 && break
+            sleep 1
+          done
+          lsof -nP -iTCP:8765 -sTCP:LISTEN || echo "Nothing listens on 127.0.0.1:8765."
+          before="$(blocked)" crc=0
+          got="$("$RUNNER_TEMP/guarded" /usr/bin/curl -sS --max-time 5 http://127.0.0.1:8765/index.html)" || crc=$?
+          after="$(blocked)"
+          echo "guarded to 127.0.0.1: curl exit $crc; the block rule matched $before packets before, $after after."
+          if [ "$got" != ok ]; then
+            # Whether the server answers a process outside the group.
+            echo "unguarded to 127.0.0.1: $(/usr/bin/curl -sS --max-time 5 http://127.0.0.1:8765/index.html 2>&1 || true)"
+            echo "server log:"; cat "$RUNNER_TEMP/server.log" || true
+            sudo pfctl -s rules 2>&1 | grep -vi altq || true
+            sudo pfctl -s Anchors 2>&1 | grep -vi altq || true
+          fi
           kill "$server" || true
           pkill -f "http.server 8765" || true
           [ "$got" = ok ] || { echo "The guarded curl could not reach 127.0.0.1 behind the rule (got \"$got\")." >&2; exit 1; }
