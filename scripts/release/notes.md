@@ -12,7 +12,7 @@ Glyph @VERSION@, a privacy-focused desktop browser, based on Firefox @FIREFOX@.@
 
 Glyph on macOS doesn't update itself yet: install each new release from its disk image.
 
-**Linux** (x86-64): `glyph-@VERSION@-linux-x86_64.tar.xz`. Extract it and run `glyph` in the extracted folder.
+**Linux** (x86-64): `glyph-@VERSION@-linux-x86_64.tar.xz`. Extract it and run `glyph` in the extracted folder. Or install the Flatpak, `glyph-@VERSION@-linux-x86_64.flatpak`, with `flatpak install --user glyph-@VERSION@-linux-x86_64.flatpak` (Flatpak offers the runtime it needs from Flathub) and start Glyph from your applications menu. Glyph isn't on Flathub, and the Flatpak doesn't update itself: install each new release's bundle the same way.
 
 **Updates.** Installed Glyph on Windows and the Linux tarball check for a new release every 6 hours, download it in the background and install it when you restart Glyph. The `.complete.mar` files are those updates, signed with Glyph's key.
 

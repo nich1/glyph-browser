@@ -35,8 +35,9 @@ rebuilds the tagged commit for Windows, macOS and Linux with the **release**
 update channel, runs the same tests main's builds get, and makes one unsigned
 complete MAR per platform inside each build job. After the owner approves the
 `release` environment, a small signing job, the only job that sees the
-signing secret, signs the MARs and verifies them. A publish job writes
-`SHA256SUMS` and the notes, and publishes the GitHub release. A feed job,
+signing secret, signs the MARs and verifies them. A Flatpak job repackages
+the Linux tarball as a Flatpak bundle and tests it (section 1.8). A publish
+job writes `SHA256SUMS` and the notes, and publishes the GitHub release. A feed job,
 the only job holding the feed repository's deploy key, writes `update.xml` for
 each target of the `release` channel to `nich1/glyph-updates`, last, once every
 MAR URL resolves. The nightly does the same daily with the **nightly** channel
@@ -97,6 +98,7 @@ meta ──► build-linux ───► compat (information) ─┐
 | `test-windows` | windows-2025 | `contents: read`, `actions: read` | none | `test-windows.yml` called on this run's installer and zip. Must pass |
 | `compat` | ubuntu | `contents: read` | none | The top-sites smoke test on the Linux build, for information, as on main today |
 | `sign` | ubuntu | `contents: read` | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` | Environment `release`. Signs and verifies the four MARs: Windows, Linux and both macOS builds (section 1.4) |
+| `flatpak` | ubuntu | `contents: read` | none | `flatpak.yml` called on the staged Linux tarball: the Flatpak bundle, tested (section 1.8). `sign` waits for it |
 | `publish` | ubuntu | `contents: write` | none | `SHA256SUMS`, notes, the GitHub release (section 1.6) |
 | `feed` | ubuntu | `contents: read` | `GLYPH_FEED_DEPLOY_KEY` | Environment `feed`. Writes the `release` channel's `update.xml` files (section 1.7) |
 
@@ -247,18 +249,21 @@ Names follow `v0.1.0-beta.1`'s pattern, with the version of DECISIONS.md, Versio
 | Windows installer | `glyph-0.1.1-161.0.1-win64-setup.exe` |
 | macOS disk images | `glyph-0.1.1-161.0.1-macos-arm64.dmg` (Apple silicon), `glyph-0.1.1-161.0.1-macos-x86_64.dmg` (Intel) |
 | Linux tarball | `glyph-0.1.1-161.0.1-linux-x86_64.tar.xz` |
+| Linux Flatpak bundle (section 1.8) | `glyph-0.1.1-161.0.1-linux-x86_64.flatpak` |
 | Signed complete MARs | `glyph-0.1.1-161.0.1-win64.complete.mar`, `-macos-arm64.complete.mar`, `-macos-x86_64.complete.mar`, `-linux-x86_64.complete.mar` |
 | Checksums | `SHA256SUMS`: every file above, in `sha256sum` format |
 
 The `publish` job:
 
-1. writes `SHA256SUMS` over the **signed** MARs and the four packages;
+1. writes `SHA256SUMS` over the **signed** MARs, the four packages and the
+   Flatpak bundle;
 2. fills the notes template: the title "Glyph 1.0.0 (Firefox 162.0)", or
    "Glyph 0.1.1 Beta (Firefox 161.0.1)" before 1.0 ("Beta" is a label until
    1.0, DECISIONS.md, Versions),
    what changed since the previous `v*` tag (first lines of the commits),
    install notes per platform (SmartScreen on Windows, the macOS approval
-   above, "extract and run `glyph`" on Linux), and how to check
+   above, "extract and run `glyph`" or `flatpak install --user` on Linux),
+   and how to check
    `SHA256SUMS` on each platform. The Windows notes carry this line, pointing
    at the README section that `test-windows.yml` keeps honest: "Glyph
    installs for your account only. To install it for all users, in Program
@@ -392,7 +397,8 @@ this version, the MAR tools; a release needs all three platforms),
 `sign-mars.sh` (checked against `keys/update/release_primary.der`),
 `write-feed.sh` (the signed MAR's signature count, channel and update
 version, then `feed.py`; a release without a Windows or Linux MAR fails),
-`check-feed-urls.sh` and `push-feed.sh`. `scripts/release/publish.sh` writes
+`check-feed-urls.sh` and `push-feed.sh`. `flatpak` calls `flatpak.yml` on
+the staged tarball (section 1.8), and `sign` waits for it. `scripts/release/publish.sh` writes
 the notes from `scripts/release/notes.md` in `stage`, where the run summary
 shows them with every file's SHA-256 before the approval, and makes the
 release in `publish`. Differences from the design above:
@@ -412,6 +418,45 @@ release in `publish`. Differences from the design above:
   selftests in `scripts/check.sh`, and `scripts/check.sh` checks that no two
   workflows of its run upload the same artifact name
   (`scripts/ci/artifact-names.py`).
+
+### 1.8 The Linux Flatpak
+
+The owner chose Flatpak as Glyph's Linux package on 2026-12-19
+([DECISIONS.md](DECISIONS.md), Linux package): a bundle file attached to
+each release and each nightly, installed by hand, not on Flathub, and with
+no Flatpak repository for updates yet.
+
+- **What it is.** `flatpak/io.github.nich1.Glyph.yml` repackages the Linux
+  tarball, as Mozilla's own Flatpak repackages Firefox's
+  (`python/mozbuild/mozbuild/repackaging/flatpak.py` in Firefox 162.0.1): the
+  runtime `org.freedesktop.Platform` 25.08 and Mozilla's base app
+  `org.mozilla.firefox.BaseApp` 25.08 (that file's lines 25-28), the tarball
+  in `/app/lib/glyph`, a desktop file, the icons of `branding/glyph`,
+  metainfo, and Firefox's own Flatpak permissions (`flatpak.py:241-272`)
+  without `--persist=.mozilla`, with Glyph's D-Bus name. The app ID is
+  `io.github.nich1.Glyph`. Releases are on the Flatpak branch `stable`,
+  nightlies on `nightly`.
+- **Glyph's updater is off in it.** Firefox turns its updater off inside
+  any Flatpak (`isPackagedApp`, `xpcom/base/nsSystemInfo.cpp:1759-1761`;
+  `toolkit/mozapps/update/UpdateServiceStub.sys.mjs:210-216`), and
+  `flatpak/disable-updates.py` adds `is-packaged-app` and the
+  `DisableAppUpdate` policy, each of which turns it off alone, and deletes
+  the `updater` program. The feed is never asked from the Flatpak; users
+  install the next bundle by hand.
+- **The build.** `.github/workflows/flatpak.yml`, called by `release.yml`
+  and `nightly.yml` on the tarball `stage` staged, installs flatpak and
+  flatpak-builder from Ubuntu's archive and the runtime, SDK and base app
+  from Flathub at the commits pinned in `flatpak/flathub-pins.txt` (the
+  `.flatpakrepo` file, with Flathub's key, pinned by SHA-256), runs
+  `scripts/ci/flatpak.sh build`, then installs the bundle and tests it:
+  no updater files, it starts and quits when asked, a local page loads,
+  the profile is made in the app's data folder, and
+  `tests/runtime/flatpak_check.py` sees no request to the feed from the
+  Flatpak (while its proxy does see the browser's other traffic) and sees
+  the unchanged tarball ask it. Its run summary shows the bundle's
+  SHA-256. On a pull request that changes the Flatpak it builds from the
+  published nightly's tarball, checked against that nightly's `SHA256SUMS`
+  first.
 
 ## 2. The nightly feeds the nightly channel
 
@@ -441,8 +486,8 @@ workflow also feeds the `nightly` update channel:
    1.5) and the reverse.
 4. Replacing the release deletes the previous nightly's MARs, so the order
    is: the `feed` job empties `update/nightly/*/update.xml`; the release is
-   replaced with installer, tarball, `.dmg`, the signed MARs and
-   `SHA256SUMS`; then the `feed` job writes the new nightly files. A client
+   replaced with installer, tarball, Flatpak bundle (section 1.8), `.dmg`,
+   the signed MARs and `SHA256SUMS`; then the `feed` job writes the new nightly files. A client
    that checks in between sees no update, which is harmless; one that is
    mid-download retries at its next check.
 5. A platform whose build of that commit failed gets an empty file for that
@@ -455,7 +500,9 @@ built, not of the build or the publishing, so the build's MARs and
 `scripts/ci/make-mar.sh nightly-stem`.
 
 **As built** (pull request 7 of section 7): `.github/workflows/nightly.yml`
-runs `pick`, `stage` (no secrets), `sign` (environment `nightly`, the two
+runs `pick`, `stage` (no secrets), `flatpak` (`flatpak.yml` on the staged
+tarball, no secrets; a night whose bundle fails publishes without it, with
+a warning), `sign` (environment `nightly`, the two
 signing secrets, `scripts/release/sign-mars.sh --cert
 keys/update/nightly_aurora_level3_primary.der`), `feed-files`
 (`scripts/release/feed.py`, no secrets), `feed-empty`, `publish` and `feed`

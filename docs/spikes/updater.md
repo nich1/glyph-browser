@@ -441,7 +441,7 @@ Repeat steps 1 to 12 with the Windows build from S1, with these differences:
 5. **Windows install location.** With the maintenance service off, Program Files installs show a UAC prompt on every update. Should the installer default to a per-user install (`%LOCALAPPDATA%`, as Chrome does) so updates are silent?
 6. **BITS.** Keep BITS downloads on Windows (the default; no extra data, but a system service does the download) or turn them off for one simpler download path? Decided 2026-12-07: off (`build/mozconfig.win64`).
 7. **Partial MARs.** Agree to ship complete MARs only for v1?
-8. **Linux packaging.** The updater fits the tarball only. If Glyph ships Flatpak, AppImage or distro packages, those turn the updater off (the `DisableAppUpdate` policy) and update through their own channel. Which formats ship?
+8. **Linux packaging.** The updater fits the tarball only. If Glyph ships Flatpak, AppImage or distro packages, those turn the updater off (the `DisableAppUpdate` policy) and update through their own channel. Which formats ship? Answered 2026-12-19: a Flatpak bundle, with the updater off (docs/release.md, section 1.8).
 9. **Check interval and prompting.** Should `app.update.interval` be 6 h, like official Firefox? Silent download and install on restart (Firefox's default), or ask first?
 10. **macOS (outside S3).** Unsigned builds plus the updater are untested. An in-place update may trigger Gatekeeper's approval again. Elevated updates check Mozilla's Apple team ID (`update-programs.configure:86-111`), so they need `--enable-mac-elevated-updates-with-generic-certs` or no elevation. Defer the macOS updater until code signing?
 11. **Losing both keys.** Is "users reinstall manually" an acceptable worst case, given the two-key backup plan?
