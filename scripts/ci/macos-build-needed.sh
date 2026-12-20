@@ -70,6 +70,8 @@ selftest() {
   # A stand-in gh: prints $GH_DATA/runs, or for a run's jobs
   # $GH_DATA/jobs-<id> (the build jobs' conclusions, "," for a new line), as the script's --jq
   # does; fails if $GH_DATA/fail exists, or for jobs if $GH_DATA/failjobs.
+  # With $GH_DATA/jobs-<id>.json it runs the script's own --jq on that JSON
+  # instead, with jq, so the filter itself is tested.
   cat > "$t/bin/gh" <<'GH'
 #!/usr/bin/env bash
 echo "gh $*" >> "$GH_DATA/log"
@@ -77,7 +79,12 @@ echo "gh $*" >> "$GH_DATA/log"
 case "$2" in
   */actions/runs/*/jobs*)
     [ -f "$GH_DATA/failjobs" ] && exit 1
-    id="${2#*/actions/runs/}"; cat "$GH_DATA/jobs-${id%%/*}" 2> /dev/null ;;
+    id="${2#*/actions/runs/}"; id="${id%%/*}"
+    if [ -f "$GH_DATA/jobs-$id.json" ]; then
+      [ "$3" = --jq ] || exit 1
+      jq -r "$4" "$GH_DATA/jobs-$id.json"; exit
+    fi
+    cat "$GH_DATA/jobs-$id" 2> /dev/null ;;
   *) cat "$GH_DATA/runs" 2> /dev/null ;;
 esac
 exit 0
@@ -91,6 +98,7 @@ GH
     if [[ "${1:-}" == FAIL ]]; then : > "$t/d/fail"; shift; fi
     if [[ "${1:-}" == FAILJOBS ]]; then : > "$t/d/failjobs"; shift; fi
     while [[ "${1:-}" == jobs-* ]]; do echo "${1#*=}" | tr , '\n' > "$t/d/${1%%=*}"; shift; done
+    if [[ "${1:-}" == JOBSJSON=* ]]; then cp "${1#*=}" "$t/d/jobs-4.json"; shift; fi
     printf '%s\n' "$@" > "$t/d/runs"
     out="$(env PATH="$t/bin:$PATH" GH_DATA="$t/d" bash "$here/macos-build-needed.sh" --sha "$sha" --run-id 9 --repo nich1/glyph-browser 2> "$t/err")" || rc=$?
     if [[ "$expect" == ok && $rc -ne 0 ]] || [[ "$expect" == fail && $rc -eq 0 ]]; then
@@ -127,6 +135,29 @@ GH
   run "gh fails" fail "" FAIL "5 push completed success"
   run "gh fails to list a run's jobs" fail "" FAILJOBS jobs-4=failure "4 schedule completed failure"
   run "this run is left out" ok true jobs-9=failure "9 schedule completed failure"
+
+  # The --jq filter run on a real jobs listing's shape (GitHub's "List jobs
+  # for a workflow run"): it must pick the matrix rows "build (...)" by name
+  # and leave `changed` and the Intel smoke test out. Needs jq, which the
+  # Checks workflow's runner has; required there ($CI), skipped elsewhere.
+  if command -v jq > /dev/null; then
+    jobs() { # arm64 x86_64 smoke changed
+      printf '{"total_count":4,"jobs":[{"name":"changed","conclusion":"%s"},{"name":"build (macos-arm64)","conclusion":"%s"},{"name":"build (macos-x86_64)","conclusion":"%s"},{"name":"smoke test (macos-x86_64 on Intel)","conclusion":"%s"}]}' "$4" "$1" "$2" "$3"
+    }
+    jrun() { # name want arm64 x86_64 smoke changed
+      local name="$1" want="$2"; shift 2
+      jobs "$@" > "$t/jobs.json"
+      run "$name" ok "$want" "JOBSJSON=$t/jobs.json" "4 schedule completed failure"
+    }
+    jrun "jq: the x86_64 build failed: not again" false success failure skipped success
+    jrun "jq: the arm64 build failed: not again" false failure success skipped success
+    jrun "jq: only the Intel smoke test failed: build" true success success failure success
+    jrun "jq: only changed failed: build" true skipped skipped skipped failure
+  elif [[ -n "${CI:-}" ]]; then
+    echo "FAIL jq is not installed, so the --jq filter was not tested"; fails=$((fails + 1))
+  else
+    echo "skip the --jq filter test: jq is not installed (it runs in CI)"
+  fi
 
   if ((fails)); then echo "macos-build-needed.sh selftest: $fails failed"; return 1; fi
   echo "macos-build-needed.sh selftest: all passed"
