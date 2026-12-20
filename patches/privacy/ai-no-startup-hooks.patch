@@ -4,7 +4,7 @@ docs/DECISIONS.md (AI features) records the owner's choice of 2026-12-13:
 the remaining AI startup code is removed. Smart Window is locked off
 (browser.smartwindow.enabled false, settings/glyph.cfg; the AIControls
 policy blocks it), and the link preview and chatbot prefs are locked false.
-Line numbers are Firefox 162.0's.
+Line numbers are Firefox 162.0.1's.
 
 What still ran, and what depended on it:
 

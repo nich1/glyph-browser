@@ -2,7 +2,7 @@ Glyph: never import or sync the remaining AI Remote Settings collections.
 
 docs/DECISIONS.md (AI features) records the owner's choice of 2026-12-13:
 the remaining AI data collections are removed. Line numbers are Firefox
-162.0's.
+162.0.1's.
 
 The seven collections:
 - Smart Window's telemetry prompts and triggers, "ai-window-telemetry-prompts"

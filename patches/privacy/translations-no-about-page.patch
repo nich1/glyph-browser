@@ -5,7 +5,7 @@ about:translations is removed. Page translation is already off
 (browser.translations.enable locked false, settings/glyph.cfg, and the
 AIControls policy) and translations-off.patch keeps the page from reading
 the language models, but the page itself still opened. Line numbers are
-Firefox 162.0's.
+Firefox 162.0.1's.
 
 What this patch changes:
 

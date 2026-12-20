@@ -4,7 +4,7 @@ the module behind it (docs/shield.md, section 3.1 and decision 1).
 GlyphShield.sys.mjs keeps Glyph's list of sites, glyph.shield.stricterSites
 (base domains, comma-separated), and merges it into Firefox's
 privacy.fingerprintingProtection.granularOverrides (modules/libpref/init/
-all.js:799, default ""), as two entries per site:
+all.js:795, default ""), as two entries per site:
 {"firstPartyDomain": site, "overrides": "+AllTargets"} and the same with
 "thirdPartyDomain": "*". +AllTargets adds every target
 (toolkit/components/resistfingerprinting/RFPTargets.inc:129-139). Firefox
@@ -32,7 +32,7 @@ up first in {site, *} and then in {site} (nsRFPService.cpp:3055-3076).
   address (nsRFPService.cpp:3042-3046), so the module refuses those and the
   switch is hidden there.
 - Firefox reads privacy.baselineFingerprintingProtection.granularOverrides
-  (all.js:807) and then the pref above (FingerprintingWebCompatService.sys.mjs:
+  (all.js:803) and then the pref above (FingerprintingWebCompatService.sys.mjs:
   171-222). Firefox 161 stopped at the first that was not a JSON array,
   importing nothing after it; Firefox 162 skips only that pref (:181-200).
   A locked pref reads its default (modules/libpref/Preferences.cpp:1291).
@@ -265,7 +265,7 @@ index 0000000..e2aa1c9
 +
 +const OBSERVED_PREFS = [PREF_SITES, PREF_OVERRIDES];
 +
-+// Read by Firefox before PREF_OVERRIDES (modules/libpref/init/all.js:807).
++// Read by Firefox before PREF_OVERRIDES (modules/libpref/init/all.js:803).
 +const PREF_BASELINE_OVERRIDES =
 +  "privacy.baselineFingerprintingProtection.granularOverrides";
 +

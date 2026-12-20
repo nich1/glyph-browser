@@ -8,7 +8,7 @@ starts headless with a fresh profile and Glyph's own settings, driven over
 Marionette by tests/compat/run.py's Browser, with WATCH, the stop observer of
 tests/runtime/newtab_network_check.py.
 
-Firefox 162.0 has two ways for a system request to leave without the user's
+Firefox 162.0.1 has two ways for a system request to leave without the user's
 proxy, and Glyph locks the pref behind each one false in settings/glyph.cfg
 (issue #118):
 

@@ -66,7 +66,7 @@ LOCKPREF = _cp.LOCKPREF
 
 # Prefs Firefox Suggest's enterprise policy sets (docs/DEFAULTS.md, "Firefox
 # Suggest"); reported for their value, not checked against glyph.cfg.
-# Names: browser/app/profile/firefox.js:598, :610, :631 at Firefox 162.0.
+# Names: browser/app/profile/firefox.js:598, :610, :631 at Firefox 162.0.1.
 EXTRA_PREFS = [
     "browser.urlbar.suggest.quicksuggest.all",
     "browser.urlbar.suggest.quicksuggest.sponsored",
@@ -74,12 +74,12 @@ EXTRA_PREFS = [
 ]
 # Mozilla's site fixes (docs/site-interventions.md). The add-on's id is in
 # browser/extensions/webcompat/manifest.json:8; its interventions switch is
-# extensions.webcompat.enable_interventions (modules/libpref/init/all.js:4220,
+# extensions.webcompat.enable_interventions (modules/libpref/init/all.js:4243,
 # read at browser/extensions/webcompat/lib/interventions.js:444-447, where a
 # missing pref counts as on; this run is stricter and counts it as off);
-# granularOverrides (all.js:800) is where
+# granularOverrides (all.js:795) is where
 # Glyph's own per-site fixes go; remoteOverrides.enabled
-# (StaticPrefList.yaml:18684) lets Mozilla's remote overrides apply.
+# (StaticPrefList.yaml:18811) lets Mozilla's remote overrides apply.
 WEBCOMPAT_ID = "webcompat@mozilla.org"
 WEBCOMPAT_SWITCH = "extensions.webcompat.enable_interventions"
 WEBCOMPAT_PREFS = [

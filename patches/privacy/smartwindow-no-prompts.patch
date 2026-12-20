@@ -1,7 +1,7 @@
 Glyph: remove Smart Window's prompts (the ai-window-prompts collection).
 
 docs/DECISIONS.md (AI features) records the owner's choice of 2026-12-12 to
-remove Smart Window's prompt list. Line numbers are Firefox 162.0's.
+remove Smart Window's prompt list. Line numbers are Firefox 162.0.1's.
 
 Where it was read. AIWindow.init runs in every window at startup, as a
 browser-window-delayed-startup listener (browser/components/aiwindow/ui/

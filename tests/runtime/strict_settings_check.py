@@ -100,7 +100,7 @@ if (doc.getElementById("glyphStrictEnabled")) {
 return doc.getElementById("etpStatusItem") ? "no-card" : "loading";
 """
 
-# Helpers shared by the check scripts. Pref names are Firefox 162.0's, cited
+# Helpers shared by the check scripts. Pref names are Firefox 162.0.1's, cited
 # in patches/ui/040-strict-mode-module.patch and 080-strict-mode-settings.patch,
 # except glyph.strict.*, Glyph's own.
 HEAD = """

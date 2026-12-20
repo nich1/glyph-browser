@@ -19,7 +19,7 @@ a setting is a failure.
    (`glyph --ProfileManager` from the install folder, `glyph.exe` on
    Windows; then *Create Profile*), or on a clean user
    account. Do not import anything from another browser.
-3. **Stock Firefox next to it.** Have stock Firefox 162.0 (the version in
+3. **Stock Firefox next to it.** Have stock Firefox 162.0.1 (the version in
    `version`) installed with its own fresh profile. When a step fails in
    Glyph, repeat it there: if it fails in stock Firefox too, the problem is
    not Glyph's (record it, but it does not block a release).
@@ -261,7 +261,7 @@ to 255 pixels per read, each colour channel by at most 3, alpha never.
 `tests/runtime/canvas_noise_check.py` checks that on every build, in a local
 page. A canvas handed to a worker with `transferControlToOffscreen()` is not
 noised yet (issue #128). These rows check what it cannot: whether real sites still work. Do each
-in Glyph and in stock Firefox 162.0, side by side.
+in Glyph and in stock Firefox 162.0.1, side by side.
 
 | ID | Steps | Pass |
 |---|---|---|

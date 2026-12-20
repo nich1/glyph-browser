@@ -24,7 +24,7 @@ and in the Windows runtime test (`test-windows.yml`).
 Use a fresh profile. Open the Browser Console (Ctrl+Shift+J; menu Tools >
 Browser Tools > Browser Console). It accepts input when
 `devtools.chrome.enabled` is true, which is the default in builds without
-`MOZILLA_OFFICIAL` such as Glyph's (`modules/libpref/init/all.js:3943-3951`);
+`MOZILLA_OFFICIAL` such as Glyph's (`modules/libpref/init/all.js:3939-3947`);
 if the console has no input line, set it to true in `about:config`.
 
 ## 1. Load the module
