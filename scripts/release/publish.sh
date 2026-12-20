@@ -18,9 +18,10 @@
 #        install notes per platform and how to check SHA256SUMS. Run in a
 #        checkout with full history and tags.
 # release
-#        DIR must hold exactly the release's six files: the Windows
-#        installer, the macOS disk image, the Linux tarball and the three
-#        signed complete MARs, named glyph-<version>-<platform>... It writes
+#        DIR must hold exactly the release's seven files: the Windows
+#        installer, the macOS disk image, the Linux tarball, the Linux
+#        Flatpak bundle (flatpak.yml) and the three signed complete MARs,
+#        named glyph-<version>-<platform>... It writes
 #        DIR/SHA256SUMS over them, creates the release as a draft with every
 #        file, then publishes it, so the page never shows half the files.
 #        It is a pre-release while Glyph is below 1.0. TAG must already
@@ -134,14 +135,14 @@ release() {
 
   local want have f
   want="$(printf '%s\n' "glyph-$version-win64-setup.exe" "glyph-$version-macos-arm64.dmg" \
-    "glyph-$version-linux-x86_64.tar.xz" "glyph-$version-win64.complete.mar" \
+    "glyph-$version-linux-x86_64.tar.xz" "glyph-$version-linux-x86_64.flatpak" "glyph-$version-win64.complete.mar" \
     "glyph-$version-macos-arm64.complete.mar" "glyph-$version-linux-x86_64.complete.mar" | LC_ALL=C sort)"
   have="$(cd "$dir" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort)"
   [[ "$have" == "$want" ]] || die "$dir must hold exactly:
 $want
 It holds:
 $have"
-  # $want is six plain file names, one per line: split on purpose.
+  # $want is seven plain file names, one per line: split on purpose.
   # shellcheck disable=SC2086
   for f in $want; do [[ -s "$dir/$f" ]] || die "$f is empty."; done
 
@@ -245,7 +246,7 @@ EOF
   files() {
     rm -rf "$d"; mkdir -p "$d"
     local f
-    for f in "glyph-$v-win64-setup.exe" "glyph-$v-macos-arm64.dmg" "glyph-$v-linux-x86_64.tar.xz" \
+    for f in "glyph-$v-win64-setup.exe" "glyph-$v-macos-arm64.dmg" "glyph-$v-linux-x86_64.tar.xz" "glyph-$v-linux-x86_64.flatpak" \
       "glyph-$v-win64.complete.mar" "glyph-$v-macos-arm64.complete.mar" "glyph-$v-linux-x86_64.complete.mar"; do
       echo "$f" > "$d/$f"
     done
@@ -263,7 +264,7 @@ EOF
   else
     bad "release: gh calls" "$(cat "$t/gh.log")"
   fi
-  if (cd "$d" && sha256sum -c --quiet SHA256SUMS) && [[ "$(wc -l < "$d/SHA256SUMS")" -eq 6 ]]; then ok "release: SHA256SUMS covers the six files"; else bad "release: SHA256SUMS"; fi
+  if (cd "$d" && sha256sum -c --quiet SHA256SUMS) && [[ "$(wc -l < "$d/SHA256SUMS")" -eq 7 ]]; then ok "release: SHA256SUMS covers the seven files"; else bad "release: SHA256SUMS"; fi
   if grep -qF "$d/SHA256SUMS" "$t/gh.log"; then ok "release: SHA256SUMS is attached"; else bad "release: SHA256SUMS not attached" "$(cat "$t/gh.log")"; fi
   files
   expect "release: no tag yet" "push the tag first" fail rel
@@ -279,6 +280,8 @@ EOF
   expect "release: already released" "already has a release" fail rel GH_HAS_RELEASE=1 GH_TAG_AT="$sha"
   files; rm "$d/glyph-$v-macos-arm64.complete.mar"
   expect "release: a missing MAR" "must hold exactly" fail rel GH_TAG_AT="$sha"
+  files; rm "$d/glyph-$v-linux-x86_64.flatpak"
+  expect "release: no Flatpak bundle" "must hold exactly" fail rel GH_TAG_AT="$sha"
   files; echo x > "$d/glyph-$v-win64.partial.mar"
   expect "release: an extra file" "must hold exactly" fail rel GH_TAG_AT="$sha"
   files; : > "$d/glyph-$v-win64.complete.mar"
