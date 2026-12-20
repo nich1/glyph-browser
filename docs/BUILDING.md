@@ -160,7 +160,7 @@ below), made from a `.tar` of the disk image's `Glyph.app`, and
 `test-macos.yml` compares the app with (see "macOS at runtime" below).
 Besides pushes and pull requests, it runs once a day at 00:17 UTC on `main`
 for the nightly, unless `main`'s head already has a macOS build that
-succeeded or is still running, or a scheduled one that failed (the run's
+succeeded or is still running, or a scheduled one whose build job failed (the run's
 `changed` job, `scripts/ci/macos-build-needed.sh`, then cancels it);
 like the push builds, without profile-guided optimisation.
 

@@ -472,7 +472,9 @@ the `nightly` update channel:
    macOS is built without it, by its own scheduled run at 00:17 UTC, or by
    the push build of the same commit, which the scheduled run then leaves
    alone (a push build is skipped for a docs-only commit, so it is not
-   always there). The Windows and Linux scheduled builds run once a day at
+   always there). If a macOS build passes but its `test-macos.yml` run
+   fails, nothing tests that build again by itself, so macOS stays out of
+   the nightlies until `main` moves or someone re-runs that test by hand. The Windows and Linux scheduled builds run once a day at
    00:17 UTC and skip themselves (the run cancels itself) when main has not
    changed since the last successful one, and the pick then does nothing. Without a scheduled
    Windows build of a newer commit that passed the Windows runtime test there

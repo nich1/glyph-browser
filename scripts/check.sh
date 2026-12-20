@@ -842,7 +842,7 @@ check_nightly_download() { run_bash_selftest scripts/release/nightly-download.sh
 
 # scripts/ci/macos-build-needed.sh, build-macos.yml's `changed` job: a
 # scheduled run builds main's head unless another push or scheduled build of
-# it succeeded, is running, or is a scheduled build that failed. Its
+# it succeeded, is running, or is a scheduled run whose build job failed. Its
 # selftest uses a stand-in gh.
 check_macos_build_needed() { run_bash_selftest scripts/ci/macos-build-needed.sh; }
 

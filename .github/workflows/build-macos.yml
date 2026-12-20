@@ -25,7 +25,7 @@ on:
   # macOS build of the commit they built, with test-macos.yml after it. A
   # push build is skipped for docs-only commits, so it is not always there.
   # Skipped when main has not changed or already has a macOS build of its
-  # head, or a scheduled one that failed (the "changed" job). Not built with profile-guided optimisation, as
+  # head, or a scheduled one whose build job failed (the "changed" job). Not built with profile-guided optimisation, as
   # the push builds are not (docs/BUILDING.md).
   schedule:
     - cron: "17 0 * * *"
@@ -75,7 +75,7 @@ env:
 jobs:
   # Scheduled runs only: when main's head already has a macOS build that
   # succeeded or is still running (its push build, or an earlier scheduled
-  # one), or a scheduled build that failed (so a broken head is not rebuilt
+  # one), or a scheduled run whose build job failed (so a broken head is not rebuilt
   # every day; a new commit is), there is nothing to build
   # (scripts/ci/macos-build-needed.sh). The run then cancels itself, so
   # test-macos.yml, which starts only after a successful run, does not start

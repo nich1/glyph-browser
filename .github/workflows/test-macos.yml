@@ -96,6 +96,10 @@ jobs:
     env:
       APP: /Applications/Glyph.app
       EXE: /Applications/Glyph.app/Contents/MacOS/glyph
+      # Each browser log of the checks (with Marionette's messages) is
+      # copied here (tests/compat/run.py, keep_log), and uploaded when a
+      # step fails.
+      GLYPH_BROWSER_LOGS: ${{ runner.temp }}/browser-logs
     steps:
       - uses: actions/checkout@v7
         with:
@@ -439,7 +443,7 @@ jobs:
           gid="$(dscl . -read /Groups/glyphnet PrimaryGroupID | awk '{ print $2 }')"
           [[ "$gid" =~ ^[0-9]+$ ]] || { echo "No group id for glyphnet: '$gid'." >&2; exit 1; }
           # Runs its arguments as this user with glyphnet as the only group,
-          # keeping HOME, PATH and TMPDIR.
+          # keeping HOME, PATH, TMPDIR and GLYPH_BROWSER_LOGS.
           cat > "$RUNNER_TEMP/guarded" <<EOF
           #!/bin/bash
           exec sudo /usr/bin/perl -e '
@@ -450,7 +454,7 @@ jobs:
             POSIX::setuid(\$uid) or die "setuid: \$!";
             die "group is \$) not \$gid" unless (split " ", \$))[0] == \$gid;
             exec @ARGV or die "exec: \$!";
-          ' "$gid" "$(id -u)" /usr/bin/env HOME="\$HOME" PATH="\$PATH" TMPDIR="\${TMPDIR:-/tmp}" "\$@"
+          ' "$gid" "$(id -u)" /usr/bin/env HOME="\$HOME" PATH="\$PATH" TMPDIR="\${TMPDIR:-/tmp}" GLYPH_BROWSER_LOGS="\$GLYPH_BROWSER_LOGS" "\$@"
           EOF
           chmod +x "$RUNNER_TEMP/guarded"
           cat "$RUNNER_TEMP/guarded"
@@ -597,6 +601,15 @@ jobs:
 
       # If a check fails: any crash report macOS wrote for Glyph in the last
       # hour, and its log lines.
+      - name: Upload the browser logs
+        if: failure() && steps.install.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-logs-macos
+          path: ${{ runner.temp }}/browser-logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Startup diagnostics
         if: failure() && steps.install.outcome == 'success'
         run: |
