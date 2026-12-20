@@ -547,12 +547,14 @@ check_bench_profile() {
 check_fetch_librewolf() { run_bash_selftest scripts/bench/fetch-librewolf.sh; }
 
 # PowerShell scripts (scripts/bench/run-on-pc.ps1, run on the owner's own PC)
-# work in Windows PowerShell 5.1:
+# are written in syntax Windows PowerShell 5.1 reads:
 #   - they parse;
 #   - they use no syntax added in PowerShell 7 (??, ??=, ?., ?[], &&, ||,
 #     the ternary operator, clean blocks). CI parses with pwsh 7, whose
 #     grammar accepts those, so the tokens and syntax tree are scanned for
 #     them rather than trusting the parse alone;
+#   - it checks syntax only: not cmdlets or parameters that only PowerShell 7
+#     has, nor the `e and `u{} string escapes, which 5.1 does not know;
 #   - they are ASCII, unless they start with a UTF-8 byte-order mark:
 #     Windows PowerShell 5.1 reads a file without one in the system's code
 #     page, so any other character would be read as something else.
@@ -561,7 +563,7 @@ check_fetch_librewolf() { run_bash_selftest scripts/bench/fetch-librewolf.sh; }
 # non-ASCII character, and accepts non-ASCII text after a byte-order mark
 # (the clean block only on pwsh: in 5.1 `clean { }` is a valid command call).
 check_powershell() {
-  local name="PowerShell scripts parse in Windows PowerShell 5.1 and are ASCII" ps="" files=() f out tmp case want
+  local name="PowerShell scripts: syntax Windows PowerShell 5.1 parses (not cmdlets or escapes), ASCII" ps="" files=() f out tmp case want
   if command -v pwsh > /dev/null 2>&1; then ps=pwsh
   elif command -v powershell.exe > /dev/null 2>&1; then ps=powershell.exe
   else skip "$name: neither pwsh nor powershell.exe found"; return; fi
@@ -603,7 +605,10 @@ PS
       if command -v cygpath > /dev/null 2>&1; then p="$(cygpath -w "$f")"; fi
       paths+=("$p")
     done
-    out="$("$ps" -NoProfile -NonInteractive -File "$scan" "${paths[@]}" 2>&1 | tr -d '\r')" || bad+=("$ps failed: $out")
+    # MSYS_NO_PATHCONV: Git Bash would otherwise convert /tmp/... arguments
+    # itself, so the selftest could not tell whether the cygpath lines above
+    # work. With it, only they do (Linux ignores the variable).
+    out="$(MSYS_NO_PATHCONV=1 "$ps" -NoProfile -NonInteractive -File "$scan" "${paths[@]}" 2>&1 | tr -d '\r')" || bad+=("$ps failed: $out")
     [[ -z "$out" ]] || bad+=("$out")
     if ((${#bad[@]})); then printf '%s\n' "${bad[@]}"; fi
   }
@@ -611,17 +616,19 @@ PS
   printf '$a = $b ?? 1\n' > "$tmp/coalesce.ps1"
   printf '$a ??= 1\n' > "$tmp/coalesce-assign.ps1"
   printf '$a = ${b}?.c\n' > "$tmp/null-member.ps1"
+  printf '$a = ${b}?[0]\n' > "$tmp/null-index.ps1"
   printf 'git status && git log\n' > "$tmp/chain.ps1"
+  printf 'git status || git log\n' > "$tmp/chain-or.ps1"
   printf '$a = $b ? 1 : 2\n' > "$tmp/ternary.ps1"
   printf 'function f { clean { 1 } }\n' > "$tmp/clean.ps1"
   printf 'Write-Host "caf\xc3\xa9"\n' > "$tmp/accent.ps1"
   printf '\xef\xbb\xbfWrite-Host "caf\xc3\xa9"\n' > "$tmp/bom.ps1"
   out="$(ps_problems "$tmp"/syntax.ps1 "$tmp"/coalesce.ps1 "$tmp"/coalesce-assign.ps1 "$tmp"/null-member.ps1 \
-    "$tmp"/chain.ps1 "$tmp"/ternary.ps1 "$tmp"/clean.ps1 "$tmp"/accent.ps1 "$tmp"/bom.ps1)"
+    "$tmp"/null-index.ps1 "$tmp"/chain.ps1 "$tmp"/chain-or.ps1 "$tmp"/ternary.ps1 "$tmp"/clean.ps1 "$tmp"/accent.ps1 "$tmp"/bom.ps1)"
   local missed=()
   # Line 1 is the parser's or the scan's own report; a file PowerShell could
   # not read says line 0.
-  for case in syntax coalesce coalesce-assign null-member chain ternary clean; do
+  for case in syntax coalesce coalesce-assign null-member null-index chain chain-or ternary clean; do
     # In Windows PowerShell 5.1 `clean { }` is a call to a command named
     # clean, which is valid there; only pwsh's grammar has the clean block.
     [[ "$case" == clean && "$ps" != pwsh ]] && continue

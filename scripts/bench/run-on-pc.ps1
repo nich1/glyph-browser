@@ -288,6 +288,30 @@ function Write-OutsideReport($Before, [datetime]$Since, [string]$Path) {
     Write-Host "What was written outside the work folder: $Path"
 }
 
+# The processes a run may leave behind: those started from the work folder,
+# and those whose command line names it (Chrome runs from its own folder on
+# a profile there). The folder must be followed by \, a quote, white space or
+# the end, so D:\b never matches D:\backup. This script and the processes
+# that started it are never chosen.
+function Get-LeftoverProcess([string]$Folder, $Processes, [int]$Self) {
+    $byId = @{}
+    foreach ($p in $Processes) { $byId[[int]$p.ProcessId] = $p }
+    $keep = @{}
+    $id = $Self
+    while ($id -and -not $keep.ContainsKey($id)) {
+        $keep[$id] = $true
+        if (-not $byId.ContainsKey($id)) { break }
+        $id = [int]$byId[$id].ParentProcessId
+    }
+    $base = $Folder.TrimEnd('\')
+    $pattern = [regex]::Escape($base) + '(\\|"|\s|$)'
+    return @($Processes | Where-Object {
+        -not $keep.ContainsKey([int]$_.ProcessId) -and (
+            ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($base + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+            ($_.CommandLine -and [regex]::IsMatch($_.CommandLine, $pattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)))
+    })
+}
+
 # Keeps Windows from sleeping or turning the display off while the run goes
 # on; undone at the end (it applies to this process only).
 function Set-KeepAwake([bool]$On) {
@@ -564,10 +588,7 @@ try {
     # leave one. Ended here: processes started from the work folder, and
     # those whose command line names it (Chrome runs from its own folder,
     # on a profile in the work folder).
-    $leftover = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($WorkDir + '\', [StringComparison]::OrdinalIgnoreCase)) -or
-        ($_.CommandLine -and $_.CommandLine.IndexOf($WorkDir, [StringComparison]::OrdinalIgnoreCase) -ge 0))
-    })
+    $leftover = @(Get-LeftoverProcess $WorkDir @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue) $PID)
     foreach ($p in $leftover) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
     try { Write-OutsideReport $before $started (Join-Path $OutDir 'outside-work-folder.md') } catch { Write-Warning "could not list what was written outside the work folder: $_" }
     if ($KeepWorkDir) {
