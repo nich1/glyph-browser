@@ -201,16 +201,21 @@ jobs:
           # the build job's runner comment). cpu: what `uname -m` and
           # `lipo -archs` print there. suffix: ends this row's artifact
           # names; the arm64 ones predate the Intel row and are kept.
+          # reset: whether the network guard's block rule answers a refused
+          # TCP connection with a reset there (see "Block the network
+          # checks from the network").
           - platform: macos-arm64
             runner: macos-15
             artifact: glyph-macos
             cpu: arm64
             suffix: macos
+            reset: "true"
           - platform: macos-x86_64
             runner: macos-15-intel
             artifact: glyph-macos-x86_64
             cpu: x86_64
             suffix: macos-x86_64
+            reset: "false"
     env:
       APP: /Applications/Glyph.app
       EXE: /Applications/Glyph.app/Contents/MacOS/glyph
@@ -220,6 +225,7 @@ jobs:
       GLYPH_BROWSER_LOGS: /tmp/glyph-browser-logs
       CPU: ${{ matrix.cpu }}
       SUFFIX: ${{ matrix.suffix }}
+      RESET: ${{ matrix.reset }}
     steps:
 
       - uses: actions/checkout@v7
@@ -477,8 +483,12 @@ jobs:
       # own user but with the group glyphnet, through the wrapper
       # $RUNNER_TEMP/guarded, and a packet-filter (pf) rule refuses every TCP
       # and UDP packet that a socket of that group sends anywhere but the
-      # loopback interface. A refused connection fails at once and the
-      # checks' stop observer reports it. pf matches a socket's group for TCP
+      # loopback interface. On macos-15 a refused connection fails at once
+      # (the rule's reset reaches the socket); on macos-15-intel the rule
+      # matched and dropped the packets but no reset reached the socket, so
+      # the connection waited for its timeout (curl exit 28 after 8 s, the
+      # rule's count up by 7, run 50645951195). Either way the checks' stop
+      # observer reports it and the rule's count goes up. pf matches a socket's group for TCP
       # and UDP only (pf.conf(5), "group"). The user stays the runner's:
       # AppKit refuses a process of a user that does not own the login
       # session (a first try as a separate user crashed in
@@ -489,9 +499,9 @@ jobs:
       # nsurlsessiond, XPC services) make for the browser, all of which run
       # as other processes or outside the group's TCP and UDP sockets.
       # The self-test proves the rule is what refuses the group: a connection
-      # to a reserved address (192.0.2.1, TEST-NET-1, RFC 5737) must fail at
-      # once and add to the block rule's packet count, which pf keeps per
-      # rule; a server on 127.0.0.1 must still answer, with both ends in the
+      # to a reserved address (192.0.2.1, TEST-NET-1, RFC 5737) must fail
+      # (at once where the row's reset is true) and add to the block rule's
+      # packet count, which pf keeps per rule; a server on 127.0.0.1 must still answer, with both ends in the
       # group. With the rule or the wrapper's group gone, the count does not
       # move and the self-test fails.
       - name: Block the network checks from the network
@@ -550,8 +560,13 @@ jobs:
           secs=$(( $(date +%s) - start ))
           after="$(blocked)"
           echo "guarded to 192.0.2.1: curl exit $rc after ${secs}s; the block rule matched $before packets before, $after after."
-          # 7: could not connect; a timeout would be 28.
-          [ "$rc" = 7 ] && [ "$secs" -lt 5 ] || { echo "The guarded connection was not refused at once." >&2; exit 1; }
+          # 7: could not connect; a timeout is 28.
+          if [ "$RESET" = true ]; then
+            [ "$rc" = 7 ] && [ "$secs" -lt 5 ] || { echo "The guarded connection was not refused at once." >&2; exit 1; }
+          else
+            [ "$rc" = 7 ] || [ "$rc" = 28 ] || { echo "The guarded connection did not fail to connect (curl exit $rc)." >&2; exit 1; }
+            [ "$rc" = 7 ] || echo "::notice::No reset reached the socket on this runner: a connection the rule refuses waits for its timeout. The rule's count still shows it."
+          fi
           [ "$after" -gt "$before" ] || { echo "The block rule did not match the guarded connection." >&2; exit 1; }
           dir="$(mktemp -d)"
           echo ok > "$dir/index.html"

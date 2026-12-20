@@ -377,7 +377,11 @@ Firefox's `~/Library/Application Support/Firefox`, `~/Library/Caches/Firefox`
 or `~/Library/Application Support/Mozilla`. Then the same runtime checks as
 `test-windows.yml`; the network ones run with the group `glyphnet`, whose
 connections a packet-filter (pf) rule refuses everywhere but the loopback
-interface, after a self-test of the rule. As `scripts/ci/net_guard.py` does
+interface, after a self-test of the rule. On `macos-15` the rule's reset
+makes a refused connection fail at once; on `macos-15-intel` no reset
+reached the socket and the self-test's connection waited for its timeout
+(run 50645951195), so there the self-test requires only that the connection
+fails and that the rule counted it. As `scripts/ci/net_guard.py` does
 on Linux, the rule must refuse something during the network harness check,
 which sends past the proxy on purpose, and nothing during the others. Not
 covered: name lookups (through macOS's `mDNSResponder`), ICMP, and what
