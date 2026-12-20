@@ -75,7 +75,9 @@ Default: a new folder under %TEMP%.
 Keep the work folder (the unpacked browsers) instead of deleting it.
 
 .PARAMETER CheckOnly
-Check the prerequisites and print the plan; download and run nothing.
+Check the prerequisites and print the plan; download and run nothing. When
+a Glyph build is to come from CI, `gh auth status` asks api.github.com
+whether gh is signed in.
 
 .PARAMETER AllowRunningBrowsers
 Run even though a browser is already running (its load skews the numbers).
@@ -126,6 +128,21 @@ function Write-Step([string]$Message) {
 }
 
 # ------------------------------------------------------------ prerequisites
+
+# A full path, relative paths counted from PowerShell's current location.
+function Resolve-FullPath([string]$Path) {
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $full = [IO.Path]::GetFullPath($full).TrimEnd('\')
+    if ($full.EndsWith(':')) { $full += '\' }
+    return $full
+}
+
+# Whether one folder is the other or inside it (either way round).
+function Test-PathOverlap([string]$First, [string]$Second) {
+    $one = $First.TrimEnd('\') + '\'
+    $two = $Second.TrimEnd('\') + '\'
+    return $one.StartsWith($two, [StringComparison]::OrdinalIgnoreCase) -or $two.StartsWith($one, [StringComparison]::OrdinalIgnoreCase)
+}
 
 # Runs a native command with its error output dropped. Windows PowerShell 5.1
 # turns a native program's error output into errors once it is redirected,
@@ -358,8 +375,14 @@ if (-not $AllowRunningBrowsers) {
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 if (-not $OutDir) { $OutDir = Join-Path $env:USERPROFILE "glyph-bench\$stamp" }
 if (-not $WorkDir) { $WorkDir = Join-Path ([IO.Path]::GetTempPath()) "glyph-bench-$stamp" }
-$OutDir = [IO.Path]::GetFullPath($OutDir)
-$WorkDir = [IO.Path]::GetFullPath($WorkDir)
+# Relative paths count from PowerShell's current location, as Test-Path and
+# Copy-Item read them, not from the process's working directory.
+$OutDir = Resolve-FullPath $OutDir
+$WorkDir = Resolve-FullPath $WorkDir
+# The work folder is deleted at the end: the results must not be in it, and
+# it must not be in the results.
+if (Test-PathOverlap $OutDir $WorkDir) { Stop-Run "the results folder ($OutDir) and the work folder ($WorkDir) overlap; the work folder is deleted at the end, so give two separate folders." }
+if (Test-PathOverlap $Root $WorkDir) { Stop-Run "the work folder ($WorkDir) overlaps this checkout ($Root); give a folder outside it." }
 if ((Test-Path -LiteralPath $WorkDir) -and @(Get-ChildItem -LiteralPath $WorkDir -Force).Count) { Stop-Run "the work folder $WorkDir is not empty." }
 if ((Test-Path -LiteralPath (Join-Path $OutDir 'results.json'))) { Stop-Run "$OutDir already holds a results.json." }
 $drive = [IO.Path]::GetPathRoot($WorkDir)
@@ -388,7 +411,7 @@ Write-Host "Work folder (deleted at the end$(if ($KeepWorkDir) { ': no, -KeepWor
 Write-Host "Results:    $OutDir"
 if ($CheckOnly) {
     Write-Host ''
-    Write-Host 'Prerequisites OK. -CheckOnly: nothing downloaded or run.'
+    Write-Host 'Prerequisites OK. -CheckOnly: nothing downloaded or run (gh auth status, when gh is needed, asks api.github.com).'
     exit 0
 }
 
@@ -433,13 +456,14 @@ try {
     $glyphZip = ''
     $source = ''
     if ($GlyphExe) {
+        $GlyphExe = Resolve-FullPath $GlyphExe
         New-Item -ItemType Directory -Force -Path $glyphDir | Out-Null
         Copy-Item -LiteralPath (Split-Path -Parent $GlyphExe) -Destination (Join-Path $glyphDir 'glyph') -Recurse
         $glyph = Join-Path $glyphDir ('glyph\' + (Split-Path -Leaf $GlyphExe))
         $source = "copy of the installed $GlyphExe"
     } else {
         if ($GlyphPackage) {
-            $glyphZip = (Resolve-Path -LiteralPath $GlyphPackage).Path
+            $glyphZip = Resolve-FullPath $GlyphPackage
             $source = "$(Split-Path -Leaf $glyphZip) given by hand"
         } else {
             if (-not $GlyphRun) {
@@ -449,6 +473,12 @@ try {
             $json = & $gh run view $GlyphRun --repo $Repo --json workflowName,conclusion,headSha,headBranch,event
             if ($LASTEXITCODE -ne 0) { Stop-Run "gh could not read run $GlyphRun." }
             $info = ($json -join "`n") | ConvertFrom-Json
+            # Never a fork's build: as bench.yml's "Pick the build", only
+            # runs of code from this repository.
+            $headRepo = "$(& $gh api "repos/$Repo/actions/runs/$GlyphRun" --jq .head_repository.full_name)".Trim()
+            if ($LASTEXITCODE -ne 0 -or $headRepo -ne $Repo) {
+                Stop-Run "run $GlyphRun built code from '$headRepo'; need a build of a branch of $Repo, never a fork's."
+            }
             if ($info.workflowName -ne 'Build (Windows x64)' -or $info.conclusion -ne 'success') {
                 Stop-Run "run $GlyphRun is '$($info.workflowName)' with conclusion '$($info.conclusion)'; need a successful Build (Windows x64) run."
             }
@@ -531,10 +561,14 @@ try {
     $env:TEMP = $saved.TEMP; $env:TMP = $saved.TMP; $env:TMPDIR = $saved.TMPDIR; $env:PATH = $saved.PATH
     $env:GLYPH_BENCH_FIREFOX_VERSION = $saved.FFV
     # bench.py ends every browser it started; a run stopped with Ctrl+C may
-    # leave one, and only processes started from the work folder are ended.
-    Get-Process -ErrorAction SilentlyContinue | Where-Object {
-        try { $_.Path -and $_.Path.StartsWith($WorkDir, [StringComparison]::OrdinalIgnoreCase) } catch { $false }
-    } | Stop-Process -Force -ErrorAction SilentlyContinue
+    # leave one. Ended here: processes started from the work folder, and
+    # those whose command line names it (Chrome runs from its own folder,
+    # on a profile in the work folder).
+    $leftover = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($WorkDir + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+        ($_.CommandLine -and $_.CommandLine.IndexOf($WorkDir, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+    })
+    foreach ($p in $leftover) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
     try { Write-OutsideReport $before $started (Join-Path $OutDir 'outside-work-folder.md') } catch { Write-Warning "could not list what was written outside the work folder: $_" }
     if ($KeepWorkDir) {
         Write-Host "Work folder kept: $WorkDir"

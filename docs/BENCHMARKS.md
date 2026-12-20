@@ -121,16 +121,17 @@ allowed one under "Allowed to give no result".
 `scripts/bench/run-on-pc.ps1` runs the same harness on a Windows PC, for
 the owner's final run (owner's decision of 2026-12-13: CI plus a final run
 on the owner's own PC, on demand). It calls the same `bench.py run` and
-`size.py report` as the workflow's manual run, with the same defaults
-(Glyph, Firefox, LibreWolf and Chrome; settings `both`; startup, memory and
-Speedometer; three rounds), and writes `results.json` and `summary.md` in
+`size.py report` as the workflow's manual run, with the same defaults for
+what is measured (Glyph, Firefox, LibreWolf and Chrome; settings `both`;
+startup, memory and Speedometer; three rounds), and writes `results.json` and `summary.md` in
 the same format as the `bench-results` artifact. A PC run and a CI run can
 so be read with the same tools; `results.json`'s `runner` names the PC's
 CPU and memory, and its `source` starts with `PC run:`.
 
 From a clone of this repository, in PowerShell (Windows PowerShell 5.1 or
 PowerShell 7), first check what it needs, without downloading or running
-anything:
+anything (when Glyph is to come from CI, `gh auth status` asks
+api.github.com whether `gh` is signed in):
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bench\run-on-pc.ps1 -CheckOnly
@@ -169,18 +170,22 @@ installer; the script itself never asks for them:
 **Which Glyph.** One of:
 
 - by default, the `glyph-windows-x64` artifact of the latest successful
-  scheduled (nightly, PGO) "Build (Windows x64)" run of main, the build the
-  nightly benchmark measures; `-GlyphRun ID` picks another run. Downloaded
+  scheduled (PGO) "Build (Windows x64)" run of main, the build the
+  published nightly is made from (DECISIONS.md, Channels). The manual
+  workflow run defaults instead to main's latest push build, which has no
+  PGO (Where it runs, above). `-GlyphRun ID` picks another run. Downloaded
   with `gh run download` from github.com. GitHub artifacts carry no
-  signature: what vouches for it is the owner's signed-in `gh` over HTTPS
-  from this repository's own run, which the script checks is a successful
-  "Build (Windows x64)" run. It prints the zip's SHA-256;
+  signature: what vouches for it is the owner's signed-in `gh` over HTTPS,
+  and the script's checks, as the workflow's "Pick the build" step makes
+  them, that the run is a successful "Build (Windows x64)" run of code
+  from this repository, never a fork's (`head_repository.full_name`, read
+  with `gh api`). It prints the zip's SHA-256;
 - `-GlyphPackage FILE`: a Glyph package zip already on the PC (the
   artifact's `glyph-*.win64.zip`), optionally checked against
   `-GlyphSha256`;
 - `-GlyphExe PATH`: an installed Glyph. Its folder is copied into the work
-  folder and the copy is measured, so the installed Glyph is never started
-  and its updater state is untouched.
+  folder and the copy is measured, so the installed Glyph is never
+  started.
 
 Firefox is then fetched at the version the Glyph build is based on (its
 `application.ini`), not this checkout's `version` file, so the control
@@ -193,16 +198,15 @@ unchanged in what they check:
 
 | What | From | Checked by |
 |---|---|---|
-| Glyph (unless `-GlyphPackage` or `-GlyphExe`) | github.com, this repository's Actions artifact | `gh` over HTTPS; the run must be a successful "Build (Windows x64)" run |
+| Glyph (unless `-GlyphPackage` or `-GlyphExe`) | github.com, this repository's Actions artifact | `gh` over HTTPS; the run must be a successful "Build (Windows x64)" run of this repository's code, not a fork's |
 | Firefox | archive.mozilla.org | `fetch-firefox.sh`: `SHA512SUMS` signed by the key in `keys/`, the installer against `SHA512SUMS` |
 | LibreWolf | dl.librewolf.net | `fetch-librewolf.sh`: the pinned SHA-256, the published `.sha256sum` and the signature by the pinned key |
 | Speedometer 3.1 | github.com/WebKit/Speedometer | `fetch-speedometer.sh`: git checks the pinned commit's hash |
 | JetStream, MotionMark, the video (only when `-Metrics` names them) | as in the table under "What is compared" | `fetch-benchmark.sh` |
 
-Every measured page is then served from 127.0.0.1, as on CI; the browsers'
-own background traffic (Firefox's update check, Chrome's component
-updates, LibreWolf installing uBlock Origin on each new profile) happens as
-it does on CI.
+Every measured page is then served from 127.0.0.1, as on CI. The script
+does not block the browsers' own background connections; whatever they
+make on CI (Noise and limits, below) they can make on the PC too.
 
 **Where it writes.**
 
@@ -211,25 +215,33 @@ it does on CI.
   `TMP` and `TMPDIR` there for the run, every profile `bench.py` makes and
   the throwaway `gpg` keyrings of the fetch scripts. It is deleted at the
   end, also when the run fails or is stopped with Ctrl+C (`-KeepWorkDir`
-  keeps it), after any process still running from it is ended.
+  keeps it), after any process still running from it, or whose command
+  line names it (Chrome on a profile there), is ended.
+- The two must not overlap: the script refuses a results folder inside the
+  work folder or the other way round, and a work folder inside this
+  checkout, before creating anything. Relative paths count from
+  PowerShell's current location.
 - The results, `%USERPROFILE%\glyph-bench\<date-time>` (`-OutDir`):
   `results.json`, `summary.md` and `outside-work-folder.md`.
 
-**Your own browsers are never touched.** Every launch gets a new, empty
-profile folder in the work folder (`--user-data-dir` for Chrome, `-profile`
-for the others), so no real profile, saved password, cookie or history is
-read or written, and nothing reads Windows' Credential Manager. The
+**Your own profiles are not used.** Every launch gets a new, empty
+profile folder in the work folder, named on the command line
+(`--user-data-dir` for Chrome, `-profile` for the others: `bench.py`'s
+`command`). The script itself reads no stored credential and passes no
+token; `gh`, when it downloads Glyph, uses the sign-in that `gh auth
+login` stored for it, which the script never reads. The
 real-site measurement (`sites`) cannot run: its replay adds a certificate
 authority to Windows' Root store, which `bench.py` does only on a GitHub
 runner (`may_trust_ca`; Replay, below), and the script refuses `sites`
 before downloading anything.
 
-What the browsers themselves write outside their profile was not audited.
-So that nothing goes unseen, the script writes `outside-work-folder.md`:
+What the browsers themselves write outside the profile folder they are
+given was not audited against their source. So the owner can see what
+changed in the likely places, the script writes `outside-work-folder.md`:
 files changed under `%APPDATA%` and `%LOCALAPPDATA%`'s `Mozilla`, `Glyph`,
 `LibreWolf` and `Google\Chrome\User Data` folders and under any
-`Mozilla*`, `Glyph*` or `LibreWolf*` folder in `%ProgramData%` (where
-Firefox-family builds keep update state) since the run started; registry
+`Mozilla*`, `Glyph*` or `LibreWolf*` folder in `%ProgramData%` since the
+run started; registry
 keys added under `HKCU\Software\Mozilla`, `Glyph`, `LibreWolf` and
 `Google\Chrome`; and scheduled tasks added. It lists them and deletes none:
 the same places hold the owner's own browsers' state.
@@ -245,6 +257,10 @@ and after" does for runs on different CPUs, rather than raw numbers across
 machines.
 
 ## What is compared
+
+On CI (a PC run, `run-on-pc.ps1`, differs where "On your own PC" says:
+Firefox at the Glyph build's own Firefox version, and the PC's installed
+Chrome):
 
 | Browser | Where it comes from |
 |---|---|
@@ -1169,48 +1185,66 @@ that holds across CPUs; "PGO before and after", above):
 | Speedometer | own | 0.80 | 0.84 | 0.85 |
 | Speedometer | matched | 0.97 | 0.97 | |
 
-**What the numbers show**, by the rule under "Reading the results" (a
-difference smaller than both browsers' spreads is no difference):
+**What the numbers show.** The rule under "Reading the results" treats a
+difference smaller than the spreads of the two browsers as no difference.
+Here the gap is measured against the second browser's median: smaller
+than both spreads is **no difference**, larger than both is **a
+difference**, and between the two spreads the rule does not settle it. A
+spread from two samples (n=2) says little.
 
-- **Speedometer, own defaults:** Glyph scored below Firefox in all three
-  runs, by 15 to 20%, more than either browser's spread in each. Chrome
-  scored highest in all three. LibreWolf gave no own-defaults score in
-  either run: every attempt stopped with Speedometer's "invalid 0-time
-  total", the allowed failure of its Resist Fingerprinting clock (Noise and
-  limits, below).
-- **Speedometer, matched:** Glyph scored 0.97 of Firefox in both runs, a
-  gap of 3%, within the spreads in run 50645242738 (4.7% and 8.2%) and
-  about their size in run 50645260981 (2.8% and 3.6%): no difference to
-  speak of. With two runs, that suggests that on this build most of the
-  own-defaults gap comes with the settings that differ (uBlock Origin,
-  Fingerprinting Protection and the others in the matched table) rather
-  than with the build: the ratio closes mostly because Firefox scores less
-  with them. Which of them costs most is what the feature cost map
-  measures. LibreWolf matched scored 0.90
-  and 0.94 of Firefox matched: within its spread (14.5%) in run
-  50645242738, beyond both spreads in run 50645260981, where its median is
-  from two runs. "Firefox matched" scored below "Firefox" in both runs.
-- **Memory, own defaults:** Glyph used about twice Firefox's memory in all
-  three runs (2.04 to 2.18 times), far beyond the spreads;
+- **Speedometer, own defaults:** a difference in all three runs: Glyph
+  scored 0.80, 0.84 and 0.85 of Firefox, a gap of 15 to 20% against
+  spreads of at most 12.9%. Firefox's medians in both manual runs, and
+  Glyph's in run 50601081500, are from two runs each (n=2), whose spreads
+  (4.0%, 0.0% and 5.4%) mean little. Chrome scored above Firefox in all
+  three, a difference each time. LibreWolf gave no own-defaults score in
+  either manual run: every attempt stopped with Speedometer's "invalid
+  0-time total", the allowed failure of its Resist Fingerprinting clock
+  (Noise and limits, below).
+- **Speedometer, matched:** Glyph scored 0.97 of Firefox in both runs. In
+  run 50645242738 that 2.7% gap is no difference (spreads 4.7% and 8.2%);
+  in run 50645260981 the 3.0% gap lies between the spreads (2.8% and
+  3.6%), which the rule does not settle. Against own defaults, the ratio
+  moves for different reasons in the two runs: in run 50645242738 Glyph
+  matched scored 10.2% more than Glyph and Firefox matched 9.6% less than
+  Firefox; in run 50645260981 Glyph matched scored 2.1% more (no
+  difference) and Firefox matched 11.9% less (a difference). So the
+  settings the matched pass gives every browser (the matched table under
+  Settings passes) cost
+  Firefox Speedometer score in both runs; whether they also help Glyph is
+  not settled by these two runs. Which setting costs what is for the
+  feature cost map. LibreWolf matched scored 0.90 and 0.94 of Firefox
+  matched: between the spreads in run 50645242738 (8.2% and 14.5%), a
+  difference in run 50645260981 (6.1% against 3.6% and 4.5%), where
+  LibreWolf matched's median is from two runs (n=2).
+- **Memory, own defaults:** a difference in all three runs: Glyph used
+  2.04 to 2.18 times Firefox's memory, against spreads of at most 15.2%;
   `docs/perf/memory.md` traces that to uBlock Origin compiling its filter
-  lists on each new profile. LibreWolf used 733 MB in run 50645242738 and
-  962 MB, level with Glyph, in run 50645260981, with a spread of 32%
-  there.
-- **Memory, matched:** with uBlock Origin in all three, Glyph and Firefox
-  were within their spreads in both runs (1013 against 977 MB, 1095
-  against 1247 MB): no difference. LibreWolf's median was the lowest of
-  the three in both runs (757 and 948 MB): beyond the spreads in run
-  50645242738, where it is two samples, and within LibreWolf's own spread
-  (33%) in run 50645260981.
-- **Cold startup, own defaults:** Glyph took 1.16 to 1.22 times Firefox's
-  time in each run. Only run 50645260981 shows it by the rule (spreads of 7%);
-  in the other two, outlying launches give Glyph a spread of 54 and 103%,
-  larger than the gap. LibreWolf was within 2% of Glyph in both runs.
-  Chrome started fastest in two runs of three; in run 50645242738 its
-  spread was 130%.
-- **Cold startup, matched:** Glyph took 0.89 and 0.96 of Firefox's time,
-  and LibreWolf 1.03 and 1.09 of it, all within the spreads: no
-  difference between the three.
+  lists on each new profile. LibreWolf used 733 MB (a difference from both
+  Glyph and Firefox) in run 50645242738, and 962 MB, no difference from
+  Glyph's 968 MB, in run 50645260981, with a spread of 31.8% there.
+- **Memory, matched** (uBlock Origin in all three): in run 50645242738
+  Glyph's 1013 MB against Firefox's 977 MB is no difference (3.7% against
+  spreads of 6.5% and 20.8%). In run 50645260981 Glyph's 1095 MB is 12.2%
+  under Firefox's 1247 MB, between Glyph's spread (18.2%) and Firefox's
+  (0.0%, from two readings, n=2): not settled. LibreWolf matched was the
+  lowest median in both runs: 757 MB, a difference from both in run
+  50645242738, where it is two readings (n=2); 948 MB in run 50645260981,
+  no difference from Glyph and not settled against Firefox.
+- **Cold startup, own defaults:** Glyph took 1.22, 1.16 and 1.19 times
+  Firefox's time. Only run 50645260981 shows a difference (15.5% against
+  spreads of 7.0% and 7.3%); in the other two, outlying launches give
+  Glyph spreads of 102.8% and 54.3%, larger than the gap, so by the rule
+  they show no difference. LibreWolf was 2.2% and 1.6% from Glyph: no
+  difference. Chrome had the lowest median in runs 50645260981 and
+  50601081500: a difference from Firefox in the first (35.0% against 27.5%
+  and 7.3%), no difference in the second (22.7% against 26.7% and 24.2%);
+  in run 50645242738 its median was above Firefox's, with a spread of
+  129.6%.
+- **Cold startup, matched:** in run 50645242738 Glyph (0.89 of Firefox)
+  and LibreWolf (1.03) are no difference from Firefox. In run 50645260981
+  LibreWolf (1.09) is no difference, and Glyph (0.96, a 4.0% gap) lies
+  between Glyph's spread of 2.6% and Firefox's of 56.3%: not settled.
 
 **Failures**, which the sample counts above already leave out
 (`results.json`, `errors`, of each run):
@@ -1226,8 +1260,11 @@ difference smaller than both browsers' spreads is no difference):
   pages within 120 s; LibreWolf's own-defaults Speedometer as above;
 - run 50601081500: one Glyph Speedometer run gave no result within 2400 s.
 
-These are the "no report" launches of Noise and limits, below: a few in
-each run, spread over the Firefox-family browsers, cause not found.
+Apart from LibreWolf's allowed Speedometer failures, these are three kinds
+of a launch that never reported back (a startup with no report within 90
+s, a memory page that did not load within 120 s, a Speedometer run with no
+result within 2400 s), a few in each run and all in Firefox-family
+browsers; Noise and limits, below, describes them, cause not found.
 
 **Size**, the same in both runs (MB of 2^20 bytes; Download, above, does not
 compare across browsers):

@@ -547,51 +547,104 @@ check_bench_profile() {
 check_fetch_librewolf() { run_bash_selftest scripts/bench/fetch-librewolf.sh; }
 
 # PowerShell scripts (scripts/bench/run-on-pc.ps1, run on the owner's own PC)
-# parse, and are ASCII only: Windows PowerShell 5.1 reads a file without a
-# byte-order mark in the system's code page, so any other character would
-# be read as something else. Parsed with pwsh (on CI's Ubuntu runner) or
-# Windows PowerShell. First proves it reports a file with a syntax error and
-# one with a non-ASCII character.
+# work in Windows PowerShell 5.1:
+#   - they parse;
+#   - they use no syntax added in PowerShell 7 (??, ??=, ?., ?[], &&, ||,
+#     the ternary operator, clean blocks). CI parses with pwsh 7, whose
+#     grammar accepts those, so the tokens and syntax tree are scanned for
+#     them rather than trusting the parse alone;
+#   - they are ASCII, unless they start with a UTF-8 byte-order mark:
+#     Windows PowerShell 5.1 reads a file without one in the system's code
+#     page, so any other character would be read as something else.
+# Uses pwsh (on CI's Ubuntu runner) or Windows PowerShell. First proves, on
+# that host, that it reports a syntax error, each PowerShell 7 construct and a
+# non-ASCII character, and accepts non-ASCII text after a byte-order mark
+# (the clean block only on pwsh: in 5.1 `clean { }` is a valid command call).
 check_powershell() {
-  local name="PowerShell scripts parse and are ASCII" ps="" files=() f out tmp
+  local name="PowerShell scripts parse in Windows PowerShell 5.1 and are ASCII" ps="" files=() f out tmp case want
   if command -v pwsh > /dev/null 2>&1; then ps=pwsh
   elif command -v powershell.exe > /dev/null 2>&1; then ps=powershell.exe
   else skip "$name: neither pwsh nor powershell.exe found"; return; fi
   while IFS= read -r -d '' f; do
     [[ "$f" == *.ps1 && -f "$f" ]] && files+=("$f")
   done < <(repo_files)
-  # ps_problems FILE...: one line per file that does not parse or is not ASCII.
+  tmp="$(mktemp -d)"
+  cat > "$tmp/scan.ps1" <<'PS'
+foreach ($f in $args) {
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$errors)
+    foreach ($e in $errors) { Write-Output ($f + ':' + $e.Extent.StartLineNumber + ': ' + $e.Message) }
+    $ps7 = @('QuestionQuestion', 'QuestionQuestionEquals', 'QuestionDot', 'QuestionLBracket', 'AndAnd', 'OrOr')
+    foreach ($t in $tokens) {
+        if ($ps7 -contains $t.Kind.ToString()) {
+            Write-Output ($f + ':' + $t.Extent.StartLineNumber + ': ' + $t.Text + ' needs PowerShell 7')
+        }
+    }
+    $nodes = $ast.FindAll({ param($n)
+        @('TernaryExpressionAst', 'PipelineChainAst') -contains $n.GetType().Name -or
+        ($n.GetType().Name -eq 'NamedBlockAst' -and $n.BlockKind.ToString() -eq 'Clean') }, $true)
+    foreach ($n in $nodes) {
+        Write-Output ($f + ':' + $n.Extent.StartLineNumber + ': ' + $n.GetType().Name + ' needs PowerShell 7')
+    }
+}
+PS
+  # ps_problems FILE...: one line per problem.
   ps_problems() {
-    local f p list="" bad=()
+    local f p bad=() paths=() scan="$tmp/scan.ps1" bom
+    # Windows (Git Bash): any PowerShell there reads Windows paths, not /tmp/...
+    if command -v cygpath > /dev/null 2>&1; then scan="$(cygpath -w "$scan")"; fi
     for f in "$@"; do
-      if LC_ALL=C grep -q $'[^\t\r -~]' "$f"; then bad+=("$f: a character that is not printable ASCII"); fi
-      # Windows PowerShell cannot read Git Bash's /tmp/... paths.
+      bom="$(head -c 3 "$f" | od -An -tx1 | tr -d ' \n')"
+      if [[ "$bom" != efbbbf ]] && LC_ALL=C grep -q $'[^\t\r -~]' "$f"; then
+        bad+=("$f: a character that is not printable ASCII, and no UTF-8 byte-order mark")
+      fi
       p="$f"
-      if [[ "$ps" == powershell.exe ]] && command -v cygpath > /dev/null 2>&1; then p="$(cygpath -w "$f")"; fi
-      list+="'${p//\'/\'\'}',"
+      if command -v cygpath > /dev/null 2>&1; then p="$(cygpath -w "$f")"; fi
+      paths+=("$p")
     done
-    out="$("$ps" -NoProfile -NonInteractive -Command "foreach (\$f in @(${list%,})) { \$e = \$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath \$f).Path, [ref]\$null, [ref]\$e); foreach (\$x in \$e) { Write-Output (\$f + ':' + \$x.Extent.StartLineNumber + ': ' + \$x.Message) } }" 2>&1 | tr -d '\r')" || bad+=("$ps failed: $out")
+    out="$("$ps" -NoProfile -NonInteractive -File "$scan" "${paths[@]}" 2>&1 | tr -d '\r')" || bad+=("$ps failed: $out")
     [[ -z "$out" ]] || bad+=("$out")
     if ((${#bad[@]})); then printf '%s\n' "${bad[@]}"; fi
   }
-  tmp="$(mktemp -d)"
   printf 'function f {\n' > "$tmp/syntax.ps1"
+  printf '$a = $b ?? 1\n' > "$tmp/coalesce.ps1"
+  printf '$a ??= 1\n' > "$tmp/coalesce-assign.ps1"
+  printf '$a = ${b}?.c\n' > "$tmp/null-member.ps1"
+  printf 'git status && git log\n' > "$tmp/chain.ps1"
+  printf '$a = $b ? 1 : 2\n' > "$tmp/ternary.ps1"
+  printf 'function f { clean { 1 } }\n' > "$tmp/clean.ps1"
   printf 'Write-Host "caf\xc3\xa9"\n' > "$tmp/accent.ps1"
-  out="$(ps_problems "$tmp/syntax.ps1" "$tmp/accent.ps1")"
-  rm -rf "$tmp"
-  # Line 1 is the parser's own report; a file it could not read says line 0.
-  if [[ "$out" != *"syntax.ps1:1: "* || "$out" != *"accent.ps1: a character"* ]]; then
-    fail "$name" "selftest: a file with a syntax error and one with a non-ASCII character were not both reported:" "$out"
+  printf '\xef\xbb\xbfWrite-Host "caf\xc3\xa9"\n' > "$tmp/bom.ps1"
+  out="$(ps_problems "$tmp"/syntax.ps1 "$tmp"/coalesce.ps1 "$tmp"/coalesce-assign.ps1 "$tmp"/null-member.ps1 \
+    "$tmp"/chain.ps1 "$tmp"/ternary.ps1 "$tmp"/clean.ps1 "$tmp"/accent.ps1 "$tmp"/bom.ps1)"
+  local missed=()
+  # Line 1 is the parser's or the scan's own report; a file PowerShell could
+  # not read says line 0.
+  for case in syntax coalesce coalesce-assign null-member chain ternary clean; do
+    # In Windows PowerShell 5.1 `clean { }` is a call to a command named
+    # clean, which is valid there; only pwsh's grammar has the clean block.
+    [[ "$case" == clean && "$ps" != pwsh ]] && continue
+    [[ "$out" == *"$case.ps1:1: "* ]] || missed+=("$case.ps1 was not reported")
+  done
+  [[ "$out" == *"accent.ps1: a character"* ]] || missed+=("accent.ps1 (non-ASCII, no byte-order mark) was not reported")
+  [[ "$out" != *bom.ps1* ]] || missed+=("bom.ps1 (UTF-8 with a byte-order mark) was reported")
+  if ((${#missed[@]})); then
+    rm -rf "$tmp"
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "selftest on $ps:" "${missed[@]}" "${lines[@]}"
     return
   fi
-  if ((${#files[@]} == 0)); then pass "$name (none)"; return; fi
+  if ((${#files[@]} == 0)); then rm -rf "$tmp"; pass "$name (none)"; return; fi
   out="$(ps_problems "${files[@]}")"
+  rm -rf "$tmp"
   if [[ -n "$out" ]]; then
     local lines=()
     mapfile -t lines <<<"$out"
     fail "$name" "${lines[@]}"
   else
-    pass "$name (${#files[@]})"
+    pass "$name (${#files[@]}, $ps)"
   fi
 }
 
