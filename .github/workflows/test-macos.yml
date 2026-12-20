@@ -537,10 +537,19 @@ jobs:
           EOF
           chmod +x "$RUNNER_TEMP/refused"
           "$RUNNER_TEMP/guarded" /usr/bin/id
+          # pf leaves the loopback interface alone: the system's own ruleset
+          # (/etc/pf.conf, which loads Apple's anchors, this one's parent)
+          # with `set skip on lo0` before it. On macos-15-intel, with pf on
+          # and only the pass rule below for lo0, even a connection outside
+          # the group to 127.0.0.1 timed out and the block rule's reset never
+          # arrived (run 50650634519). Loaded before the anchor's rules.
+          { echo 'set skip on lo0'; cat /etc/pf.conf; } | sudo pfctl -f - 2>&1 | grep -vi altq || true
+          sudo pfctl -s Interfaces -i lo0 -v 2>&1 | grep -vi altq || true
           # Every packet out on the loopback interface passes, with no state:
           # a stateful pass only matches a connection's first packet, so the
           # browser's own reply (Marionette's SYN-ACK to the harness, both of
-          # the group) would fall through to the block rule.
+          # the group) would fall through to the block rule. Kept in case the
+          # skip above does not hold.
           printf '%s\n' 'pass out quick on lo0 all no state' 'block return out quick proto { tcp, udp } group glyphnet' \
             | sudo pfctl -a com.apple/glyph-net-guard -f - 2>&1
           sudo pfctl -E 2>&1 | grep -v '^$' || true
@@ -576,10 +585,10 @@ jobs:
           server=$!
           # Until the server listens (up to 20 s; the Intel runner is slower).
           for _ in $(seq 20); do
-            lsof -nP -iTCP:8765 -sTCP:LISTEN > /dev/null 2>&1 && break
+            sudo lsof -nP -iTCP:8765 -sTCP:LISTEN > /dev/null 2>&1 && break
             sleep 1
           done
-          lsof -nP -iTCP:8765 -sTCP:LISTEN || echo "Nothing listens on 127.0.0.1:8765."
+          sudo lsof -nP -iTCP:8765 -sTCP:LISTEN || echo "Nothing listens on 127.0.0.1:8765."
           before="$(blocked)" crc=0
           got="$("$RUNNER_TEMP/guarded" /usr/bin/curl -sS --max-time 5 http://127.0.0.1:8765/index.html)" || crc=$?
           after="$(blocked)"
