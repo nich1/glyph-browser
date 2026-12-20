@@ -7,10 +7,11 @@
 A called workflow (`uses: ./.github/workflows/<file>.yml`) uploads its
 artifacts into the caller's run, and artifact names are unique within a run:
 a second upload of the same name fails the job that makes it. release.yml
-calls the three build workflows and test-windows.yml in one run, so the
-names each of them uploads (test-windows.yml's firstrun-screens-windows,
-strict-settings-windows, shield-windows and the rest) must not appear in
-another of them or in release.yml itself (docs/release.md, section 1.2).
+calls the three build workflows, test-windows.yml and test-macos.yml in one
+run, so the names each of them uploads (test-windows.yml's
+firstrun-screens-windows, strict-settings-windows, shield-windows and the
+rest, test-macos.yml's -macos ones) must not appear in another of them or in
+release.yml itself (docs/release.md, section 1.2).
 
 The check reads every `actions/upload-artifact` step's `name:` in a caller
 and in each workflow it calls, and fails when two different workflows of
@@ -22,7 +23,10 @@ cannot be checked and fails too, so a clash cannot hide behind one.
 The one expression it reads is `${{ matrix.KEY }}` in a job whose matrix is
 a plain `include:` list, as build-macos.yml's: the name becomes one name per
 row, each row must give KEY a value, and two rows that make the same name
-fail, in any workflow (the rows run in one run). Any other matrix, or a row
+fail, in any workflow (the rows run in one run). A plain name in such a
+job is made once per row too, so it fails unless the step's `if:` is
+`matrix.KEY == 'VALUE'` and only one row has that value (as
+build-macos.yml's glyph-macos-settings upload). Any other matrix, or a row
 without KEY, leaves the name an expression, which fails.
 """
 
@@ -37,6 +41,8 @@ WORKFLOWS = ".github/workflows"
 
 
 MATRIX_REF = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
+# A step's `if:` that picks matrix rows: matrix.KEY == 'VALUE'.
+ROW_IF = re.compile(r"\s*(?:\$\{\{\s*)?matrix\.([A-Za-z0-9_-]+)\s*==\s*'([^']*)'\s*(?:\}\}\s*)?")
 
 
 def matrix_rows(job):
@@ -51,14 +57,19 @@ def matrix_rows(job):
     return rows
 
 
-def expand(name, job):
-    """NAME once per matrix row, with each ${{ matrix.KEY }} replaced, or
-    [NAME] unchanged when it cannot be expanded."""
-    if not MATRIX_REF.search(name):
-        return [name]
+def expand(name, job, step=None):
+    """NAME once per matrix row the step runs for (all rows, unless its `if:`
+    is matrix.KEY == 'VALUE'), with each ${{ matrix.KEY }} replaced, or
+    [NAME] unchanged when it cannot be expanded or the job has no such
+    matrix."""
     rows = matrix_rows(job)
     if rows is None:
         return [name]
+    picked = ROW_IF.fullmatch(str((step or {}).get("if", "")))
+    if picked:
+        rows = [r for r in rows if str(r.get(picked.group(1), "")) == picked.group(2)]
+    if not MATRIX_REF.search(name):
+        return [name] * len(rows)
     out = []
     for row in rows:
         keys = MATRIX_REF.findall(name)
@@ -75,7 +86,7 @@ def uploads(doc):
         for step in job.get("steps") or []:
             uses = str(step.get("uses", ""))
             if uses.startswith("actions/upload-artifact@"):
-                names.extend(expand(str((step.get("with") or {}).get("name", "artifact")), job))
+                names.extend(expand(str((step.get("with") or {}).get("name", "artifact")), job, step))
     return names
 
 
@@ -85,7 +96,7 @@ def matrix_clashes(doc):
     for job in (doc.get("jobs") or {}).values():
         for step in job.get("steps") or []:
             if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
-                made = expand(str((step.get("with") or {}).get("name", "artifact")), job)
+                made = expand(str((step.get("with") or {}).get("name", "artifact")), job, step)
                 found.extend(sorted({n for n in made if made.count(n) > 1}))
     return found
 
@@ -146,8 +157,11 @@ def check():
 def selftest():
     fails = 0
 
-    def wf(uploads_=(), calls=(), alt=False, matrix=None):
+    def wf(uploads_=(), calls=(), alt=False, matrix=None, step_if=None):
         steps = [{"uses": "actions/upload-artifact@v7", "with": {"name": n}} for n in uploads_]
+        if step_if is not None:
+            for st in steps:
+                st["if"] = step_if
         jobs = {"a": {"runs-on": "x", "steps": steps}}
         if matrix is not None:
             jobs["a"]["strategy"] = {"matrix": matrix}
@@ -202,6 +216,13 @@ def selftest():
     case("a matrix name and another expression", {"release.yml": wf([], ["mac.yml"]),
                                                   "mac.yml": wf(["${{ matrix.a }}-${{ inputs.x }}"], matrix=rows)},
          "a name made by an expression")
+    case("a plain name in a matrix job: one per row", {"mac.yml": wf(["glyph-macos-settings"], matrix=rows)},
+         "'glyph-macos-settings' from two rows of one matrix")
+    case("a plain name for one row", {"mac.yml": wf(["glyph-macos-settings"], matrix=rows,
+                                                    step_if="matrix.a == 'glyph-macos'")}, None)
+    case("a plain name behind another if:", {"mac.yml": wf(["glyph-macos-settings"], matrix=rows,
+                                                                   step_if="${{ matrix.c == 'z' || true }}")},
+         "from two rows of one matrix")
     case("no calls, no check", {"a.yml": wf(["x"]), "b.yml": wf(["x"])}, None)
     print("artifact-names.py selftest: " + (f"{fails} failed" if fails else "all passed"))
     return 1 if fails else 0

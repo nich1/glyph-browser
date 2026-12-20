@@ -26,6 +26,15 @@ on:
       - "**/*.md"
       - ".claude/**"
       - "LICENSE"
+  # The nightly's macOS build: main, once a day, at the same time as the
+  # scheduled Linux and Windows builds, so nightly.yml at 09:00 UTC finds a
+  # macOS build of the commit they built, with test-macos.yml after it. A
+  # push build is skipped for docs-only commits, so it is not always there.
+  # Skipped when main has not changed or already has a macOS build of its
+  # head, or a scheduled one whose build job failed (the "changed" job). Not built with profile-guided optimisation, as
+  # the push builds are not (docs/BUILDING.md).
+  schedule:
+    - cron: "17 0 * * *"
   # By hand, for either update channel.
   workflow_dispatch:
     inputs:
@@ -54,9 +63,9 @@ on:
 # build, but builds on main always finish (a macOS job takes about two hours,
 # so cancelling would leave main without one after a few merges).
 # A release build of main (called, or dispatched) has its own group, so main's
-# push builds never replace it while it waits.
+# push builds never replace it while it waits. So does the scheduled build.
 concurrency:
-  group: build-macos-${{ github.ref }}-${{ inputs.channel || 'nightly' }}
+  group: build-macos-${{ github.ref }}-${{ inputs.channel || 'nightly' }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -70,8 +79,56 @@ env:
   MOZ_NOSPAM: "1"
 
 jobs:
+  # Scheduled runs only: when main's head already has a macOS build that
+  # succeeded or is still running (its push build, or an earlier scheduled
+  # one), or a scheduled run whose build job failed (so a broken head is not rebuilt
+  # every day; a new commit is), there is nothing to build
+  # (scripts/ci/macos-build-needed.sh). The run then cancels itself, so
+  # test-macos.yml, which starts only after a successful run, does not start
+  # for it, and nightly.yml takes the other build. Skipped for every other
+  # event; the build job accepts that.
+  changed:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # Find the builds of main's head, and cancel this run.
+      actions: write
+    outputs:
+      build: ${{ steps.compare.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Look for a macOS build of main's head
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Another push or scheduled run of this workflow on main, of this
+          # commit, that succeeded, has not finished, or is a scheduled run
+          # that failed (scripts/ci/macos-build-needed.sh): then nothing to
+          # build until main moves.
+          build="$(bash scripts/ci/macos-build-needed.sh --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID")"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          if [ "$build" = true ]; then
+            echo "Building."
+            exit 0
+          fi
+          echo "::notice::Nothing to build today: see the line above."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          # The cancel ends this job within seconds. Still running after that,
+          # the run would end successful with nothing built: fail instead.
+          sleep 120
+          echo "::error::This run did not cancel itself." >&2
+          exit 1
+
   build:
     name: build (${{ matrix.platform }})
+    needs: changed
+    if: ${{ !cancelled() && (needs.changed.result == 'skipped' || needs.changed.outputs.build == 'true') }}
     # Standard arm64 runner for public repositories: 3 M1 cores, 7 GB RAM.
     # Both architectures build on it. GitHub's only Intel image left,
     # macos-15-intel, goes with macOS 15 in fall 2027, after which GitHub
@@ -399,6 +456,23 @@ jobs:
         with:
           name: ${{ matrix.update-artifact }}
           path: ${{ runner.temp }}/update/
+          retention-days: 7
+          if-no-files-found: error
+
+      # The settings this build was made from, for test-macos.yml to compare
+      # the package with, as build-windows.yml keeps them for test-windows.yml:
+      # a pull request's build checks out its merge with main, a commit the
+      # run does not record. The same files for both rows, so only the
+      # arm64 row uploads them (artifact names are unique in a run).
+      - name: Upload the settings the build used
+        if: matrix.platform == 'macos-arm64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-macos-settings
+          path: |
+            settings/glyph.cfg
+            settings/policies.json
+            extensions/extensions.json
           retention-days: 7
           if-no-files-found: error
 

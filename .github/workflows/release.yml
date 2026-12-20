@@ -8,14 +8,16 @@
 #
 #   meta ─┬─► build-linux ───────────────────┐
 #         ├─► build-windows ─► test-windows ─┼─► stage ─┬──────────► sign ─► feed-files ─► publish ─► feed
-#         └─► build-macos ───────────────────┘          └─► flatpak ─┘ [release env,                [feed env,
+#         └─► build-macos ───► test-macos ───┘          └─► flatpak ─┘ [release env,                [feed env,
 #                                                                       owner approves]             deploy key]
 #
 # - meta checks the tag and the commit, and that the tag has no release yet.
 # - build-* are build-linux.yml, build-windows.yml and build-macos.yml called
 #   with channel release: each runs its own tests and makes its platform's
 #   unsigned MAR (build-macos.yml two: Apple silicon and Intel).
-#   test-windows is test-windows.yml called on this run's Windows build. No
+#   test-windows is test-windows.yml called on this run's Windows build,
+#   test-macos is test-macos.yml called on its Apple-silicon macOS build
+#   (the Intel build's test is build-macos.yml's smoke-intel job). No
 #   secrets.
 # - stage gathers the packages, MARs and MAR tools (scripts/release/stage.sh)
 #   and writes the notes (scripts/release/publish.sh notes) into the run
@@ -182,6 +184,10 @@ jobs:
     needs: meta
     permissions:
       contents: read
+      # A ceiling, not a grant, as for build-windows: only build-macos.yml's
+      # "changed" job asks for it, and that job runs only on a scheduled
+      # build, never here.
+      actions: write
     uses: ./.github/workflows/build-macos.yml # zizmor: ignore[self-repository]
     with:
       channel: release
@@ -200,9 +206,22 @@ jobs:
     with:
       sha: ${{ needs.meta.outputs.sha }}
 
+  # The macOS runtime test on this run's own macOS build, as test-windows
+  # above: a release ships every platform (scripts/release/stage.sh --all),
+  # so its macOS disk image is tested before anything is signed. Its
+  # artifact names end in -macos.
+  test-macos:
+    needs: [meta, build-macos]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/test-macos.yml # zizmor: ignore[self-repository]
+    with:
+      sha: ${{ needs.meta.outputs.sha }}
+
   # The builds' files under the release's names, and the notes. No secrets.
   stage:
-    needs: [meta, build-linux, build-windows, build-macos, test-windows]
+    needs: [meta, build-linux, build-windows, build-macos, test-windows, test-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

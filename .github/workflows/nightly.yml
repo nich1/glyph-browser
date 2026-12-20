@@ -7,8 +7,10 @@
 # of main, the one built with profile-guided optimisation at 00:17 UTC
 # (build-windows.yml, docs/BUILDING.md; docs/DECISIONS.md, Channels), and
 # only if the Windows runtime test (test-windows.yml) passed for that same
-# build, with the scheduled Linux build and the macOS push build of the same
-# commit when they succeeded. A nightly is never a build without
+# build, with the scheduled Linux build of the same commit when it succeeded,
+# and a macOS build of the same commit when it succeeded and passed the macOS
+# runtime test (test-macos.yml; scripts/release/nightly-macos.sh). A missing
+# Linux or macOS build never stops the nightly. A nightly is never a build without
 # profile-guided optimisation: without such a build of a newer commit there
 # is no nightly that day. When main has not changed, the scheduled builds
 # skip themselves and this does nothing; when main changed but the day's
@@ -30,7 +32,8 @@
 # - feed-files writes update/nightly/<target>/update.xml with
 #   scripts/release/write-feed.sh and feed.py, as release.yml does: Windows
 #   and Linux offer their MAR, a platform without one offers nothing, macOS
-#   always offers nothing (DECISIONS, Releases). No secrets.
+#   always offers nothing (DECISIONS, Releases): its disk image and signed
+#   MAR are published, but no installed Mac is offered an update. No secrets.
 # - flatpak builds the Linux tarball into a Flatpak bundle and tests it
 #   (flatpak.yml; docs/DECISIONS.md, chosen 2026-12-19). A night without a
 #   Linux build has no bundle; a night whose bundle failed publishes without
@@ -100,8 +103,9 @@ jobs:
       stem: ${{ steps.stem.outputs.stem }}
       author: ${{ steps.stem.outputs.author }}
     steps:
-      # Full history, for the commit's date and author, and for the dry
-      # run's choice of builds (scripts/release/dry-run-builds.sh).
+      # Full history, for the commit's date and author, for the dry run's
+      # choice of builds (scripts/release/dry-run-builds.sh), and for
+      # scripts/release/nightly-macos.sh.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -178,15 +182,22 @@ jobs:
             exit 0
           fi
           # The Linux build of the same commit and event (scheduled: with
-          # profile-guided optimisation), and the macOS push build, if they
-          # succeeded. macOS has no scheduled build: it gets no updates yet
-          # (docs/DECISIONS.md, Releases).
+          # profile-guided optimisation), if it succeeded.
           same() { # workflow event
             gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --branch main --event "$2" \
               --status success --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty'
           }
           linux="$(same build-linux.yml "$event")"
-          macos="$(same build-macos.yml push)"
+          # A macOS build of the same commit (scheduled or push, without
+          # profile-guided optimisation) whose macOS runtime test passed, or
+          # none, with a warning. macOS still offers no update
+          # (docs/DECISIONS.md, Releases; write-feed.sh below). The script
+          # takes none when gh fails; any other failure of it also leaves
+          # macOS out, never the nightly.
+          if ! macos="$(bash scripts/release/nightly-macos.sh --sha "$sha" --event "$event")"; then
+            echo "::warning::No macOS build in this nightly: scripts/release/nightly-macos.sh failed."
+            macos=""
+          fi
           echo "Windows build $run, Linux build ${linux:-none}, macOS build ${macos:-none}, of $sha; the nightly was ${prev:-none}.${base:+ The dry run installs build $base.}"
           {
             echo "publish=true"
@@ -242,32 +253,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$STEM" =~ ^nightly-[0-9]{8}-[0-9a-f]{7}$ ]] || { echo "Bad stem '$STEM'." >&2; exit 1; }
-          # Each artifact into the folder scripts/release/stage.sh reads.
-          get() { # run artifact folder
-            gh run download "$1" --repo "$GITHUB_REPOSITORY" -n "$2" -D "dl/$3"
-          }
-          get "$WINDOWS" glyph-windows-x64-installer win64
-          get "$WINDOWS" glyph-windows-x64-update win64-update
-          if [ -n "$LINUX" ]; then
-            get "$LINUX" glyph-linux-x64 linux
-            get "$LINUX" glyph-linux-x64-update linux-x86_64-update
-            get "$LINUX" glyph-linux-x64-mar-tools mar-tools
-          fi
-          # One macOS run builds both, Apple silicon and Intel
-          # (build-macos.yml's matrix), and succeeds only when both did. A
-          # run from before the Intel build has no Intel artifacts: that
-          # night publishes without the Intel disk image.
-          if [ -n "$MACOS" ]; then
-            get "$MACOS" glyph-macos macos
-            get "$MACOS" glyph-macos-update macos-arm64-update
-            names="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MACOS/artifacts" --paginate --jq '.artifacts[].name')"
-            if grep -qx glyph-macos-x86_64 <<<"$names" && grep -qx glyph-macos-x86_64-update <<<"$names"; then
-              get "$MACOS" glyph-macos-x86_64 macos-x86_64
-              get "$MACOS" glyph-macos-x86_64-update macos-x86_64-update
-            else
-              echo "::warning::macOS build $MACOS has no Intel build (it predates it), so this nightly has no Intel disk image."
-            fi
-          fi
+          # Each artifact into the folder scripts/release/stage.sh reads; a
+          # macOS build (Apple silicon or Intel, both from build-macos.yml's
+          # one run) whose artifacts can't be downloaded is left out.
+          bash scripts/release/nightly-download.sh --windows "$WINDOWS" --linux "$LINUX" --macos "$MACOS" --to dl
           # The packages renamed to the stem, each MAR the build named for
           # this commit (so a MAR of another commit cannot slip in), and the
           # Linux build's MAR tools. A night without a Linux build signs
@@ -502,6 +491,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ needs.pick.outputs.windows }}
+          MACOS: ${{ needs.pick.outputs.macos }}
           SHA: ${{ needs.pick.outputs.sha }}
           PREV: ${{ needs.pick.outputs.prev }}
           STEM: ${{ needs.pick.outputs.stem }}
@@ -515,6 +505,14 @@ jobs:
             echo
             echo "**For testing, not everyday use.** The Windows installer (\`$exe\`, Windows 10 and 11, 64-bit) installs over a release or an earlier nightly and keeps your profile. Builds aren't code-signed: if SmartScreen warns, choose More info, then Run anyway. Report what breaks in Issues, with the file name below."
             echo
+            if [ -f "out/glyph-$STEM-macos-arm64.dmg" ]; then
+              echo "**macOS** (Apple silicon): \`glyph-$STEM-macos-arm64.dmg\`. It isn't signed by Apple: the first time you open it, macOS stops it. Choose Done, then open System Settings, Privacy & Security, and choose Open Anyway next to the message about Glyph. A Mac nightly doesn't update itself: download the next one by hand."
+              echo
+            fi
+            if [ -f "out/glyph-$STEM-macos-x86_64.dmg" ]; then
+              echo "**macOS** (Intel): \`glyph-$STEM-macos-x86_64.dmg\`. Not sure which Mac you have? Apple menu, About This Mac: \"Chip\" means Apple silicon, \"Processor\" means Intel. It isn't signed by Apple either: the first time you open it, choose Done, then Open Anyway in System Settings, Privacy & Security. It doesn't update itself."
+              echo
+            fi
             echo "**Updates.** An installed nightly checks for the next nightly every 6 hours, downloads it in the background and installs it when you restart Glyph. The \`.complete.mar\` files are those updates, signed with Glyph's key. The Linux tarball updates itself too; macOS doesn't yet."
             echo
             if [ "$FLATPAK" = success ]; then
@@ -530,6 +528,14 @@ jobs:
               echo
             fi
             echo "Built by run $RUN; the Windows runtime test passed for this build."
+            if [ -f "out/glyph-$STEM-macos-arm64.dmg" ]; then
+              echo
+              echo "The macOS disk image is from run $MACOS, of the same commit; the macOS runtime test passed for it."
+            fi
+            if [ -f "out/glyph-$STEM-macos-x86_64.dmg" ]; then
+              echo
+              echo "The Intel macOS disk image is from the same run $MACOS; its smoke test on an Intel Mac passed in that run."
+            fi
           } > notes.md
           cat notes.md
 
