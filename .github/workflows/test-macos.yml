@@ -1,7 +1,9 @@
-# Runs Glyph's runtime checks on the macOS build, on a fresh macOS runner,
-# the way test-windows.yml does for Windows. build-macos.yml only smoke-tests
-# its build on the runner that made it; this job takes the build's disk image
-# (glyph-macos), checks its layout, installs Glyph.app into /Applications as
+# Runs Glyph's runtime checks on both macOS builds, each on a fresh runner of
+# its own CPU, the way test-windows.yml does for Windows: the Apple-silicon
+# disk image (glyph-macos) on macos-15, and the Intel one
+# (glyph-macos-x86_64) on macos-15-intel, a real Intel Mac, not under
+# Rosetta 2. build-macos.yml only smoke-tests its builds; each row of this
+# job takes one build's disk image, checks its layout and CPU, installs Glyph.app into /Applications as
 # the README says (drag it from the disk image), and runs
 # scripts/check-package.py --run on the installed app, whose first start
 # checks that the profile is made in ~/Library/Application Support/Glyph and
@@ -20,6 +22,9 @@
 # macOS results do not gate merges (docs/BUILDING.md). nightly.yml publishes
 # a macOS build only if this test passed for it, and release.yml calls this
 # (workflow_call) on its own macOS build (docs/release.md, sections 1.2 and 2).
+# The run passes only if both rows pass, so an Intel failure leaves both disk
+# images out of that night's nightly and blocks a release, as a failure of
+# build-macos.yml's Intel build or smoke-intel job already does.
 name: macOS runtime test
 # Names the build run this run tested, as test-windows.yml does: nightly.yml
 # matches this title to know which macOS build passed. A called run has the
@@ -51,8 +56,9 @@ on:
   pull_request:
     paths:
       - ".github/workflows/test-macos.yml"
-  # Tests the macOS build of the calling run: the artifacts build-macos.yml
-  # uploaded earlier in that same run (glyph-macos and glyph-macos-settings),
+  # Tests the macOS builds of the calling run: the artifacts build-macos.yml
+  # uploaded earlier in that same run (glyph-macos, glyph-macos-x86_64 and
+  # glyph-macos-settings),
   # downloaded with the run's own token, never another run's.
   workflow_call:
     inputs:
@@ -79,7 +85,9 @@ defaults:
     shell: bash
 
 jobs:
-  runtime:
+  # Picks the one build run both rows test, so they cannot pick two
+  # different runs of main.
+  pick:
     # Only builds of main itself, or one picked by hand or by a pull request
     # of this repository (checked in "Pick the build"). A called run tests its
     # caller's own build.
@@ -90,26 +98,18 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.event != 'pull_request')
-    # The runner build-macos.yml builds on: Apple silicon, macOS 15.
-    runs-on: macos-15
-    timeout-minutes: 75
-    env:
-      APP: /Applications/Glyph.app
-      EXE: /Applications/Glyph.app/Contents/MacOS/glyph
-      # Each browser log of the checks (with Marionette's messages) is
-      # copied here (tests/compat/run.py, keep_log), and uploaded when a
-      # step fails. A fixed path: job-level env can't name runner.temp.
-      GLYPH_BROWSER_LOGS: /tmp/glyph-browser-logs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.build.outputs.run }}
+      sha: ${{ steps.build.outputs.sha }}
     steps:
 
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          # Full history, to read settings/ and tests/ as of the build's commit.
-          fetch-depth: 0
           ref: ${{ inputs.sha }}
 
-      # macOS's /bin/bash is 3.2: no mapfile, no ${var,,}.
       - name: Pick the build
         id: build
         env:
@@ -185,12 +185,58 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Tested build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run (commit $sha)" >> "$GITHUB_STEP_SUMMARY"
 
+  runtime:
+    name: runtime (${{ matrix.platform }})
+    needs: pick
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      # One CPU failing does not cancel the other's checks.
+      fail-fast: false
+      matrix:
+        include:
+          # platform and artifact: build-macos.yml's matrix row and the disk
+          # image it uploads. runner: a runner of that CPU; macos-15-intel,
+          # GitHub's last Intel image, goes in fall 2027 (build-macos.yml,
+          # the build job's runner comment). cpu: what `uname -m` and
+          # `lipo -archs` print there. suffix: ends this row's artifact
+          # names; the arm64 ones predate the Intel row and are kept.
+          - platform: macos-arm64
+            runner: macos-15
+            artifact: glyph-macos
+            cpu: arm64
+            suffix: macos
+          - platform: macos-x86_64
+            runner: macos-15-intel
+            artifact: glyph-macos-x86_64
+            cpu: x86_64
+            suffix: macos-x86_64
+    env:
+      APP: /Applications/Glyph.app
+      EXE: /Applications/Glyph.app/Contents/MacOS/glyph
+      # Each browser log of the checks (with Marionette's messages) is
+      # copied here (tests/compat/run.py, keep_log), and uploaded when a
+      # step fails. A fixed path: job-level env can't name runner.temp.
+      GLYPH_BROWSER_LOGS: /tmp/glyph-browser-logs
+      CPU: ${{ matrix.cpu }}
+      SUFFIX: ${{ matrix.suffix }}
+    steps:
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # Full history, to read settings/ and tests/ as of the build's commit.
+          fetch-depth: 0
+          ref: ${{ inputs.sha }}
+
+      # A build run from before build-macos.yml made the Intel build has no
+      # glyph-macos-x86_64, and the Intel row fails here.
       - name: Download the build
         uses: actions/download-artifact@v7
         with:
-          name: glyph-macos
+          name: ${{ matrix.artifact }}
           path: ${{ runner.temp }}/artifact
-          run-id: ${{ steps.build.outputs.run }}
+          run-id: ${{ needs.pick.outputs.run }}
           github-token: ${{ !inputs.sha && github.token || '' }}
 
       # The disk image as a user gets it: one Glyph.app and the link to
@@ -203,10 +249,15 @@ jobs:
       # from the command line; the attribute is checked for, and the
       # signature and Gatekeeper's verdict are printed, not required (the
       # build is ad-hoc signed only, docs/DECISIONS.md, Code signing).
+      # The runner must be of the row's CPU and the app built for that CPU
+      # alone, so the Intel row never runs the app under Rosetta 2.
       - name: Install from the disk image
         id: install
         run: |
           set -euo pipefail
+          sw_vers
+          echo "CPU: $(uname -m), $(sysctl -n machdep.cpu.brand_string)"
+          [ "$(uname -m)" = "$CPU" ] || { echo "This runner is $(uname -m), not $CPU." >&2; exit 1; }
           dmg="$(scripts/ci/one-file.sh "$RUNNER_TEMP/artifact/*.dmg")"
           echo "Disk image: $(basename "$dmg"), $(( $(stat -f %z "$dmg") / 1048576 )) MB"
           mnt="$RUNNER_TEMP/dmg"
@@ -221,6 +272,11 @@ jobs:
           ditto "$mnt/Glyph.app" "$APP"
           hdiutil detach "$mnt"
           [ -x "$EXE" ] || { echo "No executable $EXE." >&2; exit 1; }
+          for bin in glyph XUL; do
+            archs="$(lipo -archs "$APP/Contents/MacOS/$bin")"
+            echo "$bin: $archs"
+            [ "$archs" = "$CPU" ] || { echo "$bin is built for '$archs', not $CPU alone." >&2; exit 1; }
+          done
           # The runner image ships Firefox.app. The profile check compares
           # Firefox's folders before and after Glyph's first start, so files
           # already there do not count.
@@ -244,15 +300,17 @@ jobs:
         with:
           name: glyph-macos-settings
           path: ${{ runner.temp }}/build-settings
-          run-id: ${{ steps.build.outputs.run }}
+          run-id: ${{ needs.pick.outputs.run }}
           github-token: ${{ !inputs.sha && github.token || '' }}
 
       # As test-windows.yml: compare the app with the settings the build used,
       # from its settings artifact, or for builds made before build-macos.yml
-      # uploaded one, as of the build's head commit.
+      # uploaded one, as of the build's head commit. Both rows read the one
+      # glyph-macos-settings: build-macos.yml's two builds check out the same
+      # commit, so its arm64 row uploads the settings for both.
       - name: Settings the build was made with
         env:
-          SHA: ${{ steps.build.outputs.sha }}
+          SHA: ${{ needs.pick.outputs.sha }}
           FROM_ARTIFACT: ${{ steps.settings.outcome == 'success' }}
         run: |
           set -euo pipefail
@@ -297,7 +355,7 @@ jobs:
       # of the build's commit (test-windows.yml says why).
       - name: Tests the build was made with
         env:
-          SHA: ${{ steps.build.outputs.sha }}
+          SHA: ${{ needs.pick.outputs.sha }}
         run: |
           set -euo pipefail
           if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
@@ -331,14 +389,14 @@ jobs:
       - name: First-run screens runtime check
         run: |
           if [ ! -f tests/runtime/firstrun_screens_check.py ]; then echo "::notice::The build's commit has no tests/runtime/firstrun_screens_check.py; nothing to check."; exit 0; fi
-          python3 tests/runtime/firstrun_screens_check.py --browser "$EXE" --out firstrun-screens-macos
+          python3 tests/runtime/firstrun_screens_check.py --browser "$EXE" --out "firstrun-screens-$SUFFIX"
 
       - name: Upload first-run screens screenshots
         if: always() && steps.install.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: firstrun-screens-macos
-          path: firstrun-screens-macos/
+          name: firstrun-screens-${{ matrix.suffix }}
+          path: firstrun-screens-${{ matrix.suffix }}/
           retention-days: 14
           if-no-files-found: warn
 
@@ -350,28 +408,28 @@ jobs:
       - name: Strict mode in Settings
         run: |
           if [ ! -f tests/runtime/strict_settings_check.py ]; then echo "::notice::The build's commit has no tests/runtime/strict_settings_check.py; nothing to check."; exit 0; fi
-          python3 tests/runtime/strict_settings_check.py --browser "$EXE" --out strict-settings-macos
+          python3 tests/runtime/strict_settings_check.py --browser "$EXE" --out "strict-settings-$SUFFIX"
 
       - name: Upload Strict mode Settings screenshot
         if: always() && steps.install.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: strict-settings-macos
-          path: strict-settings-macos/
+          name: strict-settings-${{ matrix.suffix }}
+          path: strict-settings-${{ matrix.suffix }}/
           retention-days: 14
           if-no-files-found: warn
 
       - name: Shield in the trust panel
         run: |
           if [ ! -f tests/runtime/shield_check.py ]; then echo "::notice::The build's commit has no tests/runtime/shield_check.py; nothing to check."; exit 0; fi
-          python3 tests/runtime/shield_check.py --browser "$EXE" --out shield-macos
+          python3 tests/runtime/shield_check.py --browser "$EXE" --out "shield-$SUFFIX"
 
       - name: Upload shield screenshot
         if: always() && steps.install.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: shield-macos
-          path: shield-macos/
+          name: shield-${{ matrix.suffix }}
+          path: shield-${{ matrix.suffix }}/
           retention-days: 14
           if-no-files-found: warn
 
@@ -379,14 +437,14 @@ jobs:
       # locked, from the ChannelPrefs framework inside the app, not from a
       # channel-prefs.js file (docs/release.md, section 1.5).
       - name: About window
-        run: python3 tests/runtime/about_dialog_check.py --browser "$EXE" --out about-dialog-macos
+        run: python3 tests/runtime/about_dialog_check.py --browser "$EXE" --out "about-dialog-$SUFFIX"
 
       - name: Upload About window screenshot
         if: always() && steps.install.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: about-dialog-macos
-          path: about-dialog-macos/
+          name: about-dialog-${{ matrix.suffix }}
+          path: about-dialog-${{ matrix.suffix }}/
           retention-days: 14
           if-no-files-found: warn
 
@@ -403,14 +461,14 @@ jobs:
       - name: Accent colours
         run: |
           if [ ! -f tests/runtime/accent_check.py ]; then echo "::notice::The build's commit has no tests/runtime/accent_check.py; nothing to check."; exit 0; fi
-          python3 tests/runtime/accent_check.py --browser "$EXE" --out accent-macos
+          python3 tests/runtime/accent_check.py --browser "$EXE" --out "accent-$SUFFIX"
 
       - name: Upload accent screenshot
         if: always() && steps.install.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: accent-macos
-          path: accent-macos/
+          name: accent-${{ matrix.suffix }}
+          path: accent-${{ matrix.suffix }}/
           retention-days: 14
           if-no-files-found: warn
 
@@ -584,19 +642,19 @@ jobs:
         continue-on-error: true
         env:
           SOURCE: >-
-            the macOS disk image on macOS from
-            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.build.outputs.run }}
-            (commit ${{ steps.build.outputs.sha }})
+            the ${{ matrix.platform }} disk image on macOS (${{ matrix.cpu }}) from
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.pick.outputs.run }}
+            (commit ${{ needs.pick.outputs.sha }})
         run: >-
-          python3 tests/compat/run.py --browser "$EXE" --out compat-results-macos
+          python3 tests/compat/run.py --browser "$EXE" --out "compat-results-$SUFFIX"
           --cfg "$RUNNER_TEMP/glyph.cfg" --source "$SOURCE"
 
       - name: Upload smoke-test results
         if: always() && steps.install.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: compat-results-macos
-          path: compat-results-macos/
+          name: compat-results-${{ matrix.suffix }}
+          path: compat-results-${{ matrix.suffix }}/
           retention-days: 14
           if-no-files-found: warn
 
@@ -606,7 +664,7 @@ jobs:
         if: failure() && steps.install.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: browser-logs-macos
+          name: browser-logs-${{ matrix.suffix }}
           path: /tmp/glyph-browser-logs/
           if-no-files-found: ignore
           retention-days: 14

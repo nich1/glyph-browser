@@ -15,7 +15,8 @@ every problem the pull request had goes in its own ledger file,
    (`gh pr checks <n>`), except the macOS ones, which do not gate a merge:
    `Build (macOS)` (its `build (macos-arm64)` and `build (macos-x86_64)`
    jobs and `smoke test (macos-x86_64 on Intel)`), `Preflight / configure
-   (macos)` and `configure (macos-x86_64)`, and `macOS runtime test` (owner,
+   (macos)` and `configure (macos-x86_64)`, and `macOS runtime test` (its
+   `pick`, `runtime (macos-arm64)` and `runtime (macos-x86_64)` jobs) (owner,
    2026-12-09: GitHub's macOS runners often take hours to start; the macOS
    build still runs on `main` after the merge), and it does not conflict with `main`.
    *Check:* the verifier's verdict and the green checks are for the same

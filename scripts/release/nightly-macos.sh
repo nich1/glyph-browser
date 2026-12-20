@@ -8,7 +8,8 @@
 # Prints, alone on stdout, the run id of a successful Build (macOS) run of main that
 # built SHA, and whose macOS runtime test (test-macos.yml, titled "macOS
 # runtime test of build <run id>", run from main and not for a pull request)
-# passed; or prints nothing, with a
+# passed (a test run succeeds only if both its rows, the Apple-silicon and
+# the Intel disk image, passed); or prints nothing, with a
 # ::warning:: on stderr saying why, when there is no such build. EVENT is the kind of
 # build the nightly takes for Windows and Linux: schedule for the nightly,
 # push for nightly.yml's dry run. A macOS build of that kind is preferred,

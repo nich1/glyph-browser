@@ -189,8 +189,9 @@ jobs:
           }
           linux="$(same build-linux.yml "$event")"
           # A macOS build of the same commit (scheduled or push, without
-          # profile-guided optimisation) whose macOS runtime test passed, or
-          # none, with a warning. macOS still offers no update
+          # profile-guided optimisation) whose macOS runtime test passed, on
+          # the Apple-silicon and the Intel disk image alike, or none, with a
+          # warning. macOS still offers no update
           # (docs/DECISIONS.md, Releases; write-feed.sh below). The script
           # takes none when gh fails; any other failure of it also leaves
           # macOS out, never the nightly.
@@ -534,7 +535,7 @@ jobs:
             fi
             if [ -f "out/glyph-$STEM-macos-x86_64.dmg" ]; then
               echo
-              echo "The Intel macOS disk image is from the same run $MACOS; its smoke test on an Intel Mac passed in that run."
+              echo "The Intel macOS disk image is from the same run $MACOS; the macOS runtime test passed for it on an Intel Mac."
             fi
           } > notes.md
           cat notes.md

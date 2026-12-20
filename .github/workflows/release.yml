@@ -16,8 +16,8 @@
 #   with channel release: each runs its own tests and makes its platform's
 #   unsigned MAR (build-macos.yml two: Apple silicon and Intel).
 #   test-windows is test-windows.yml called on this run's Windows build,
-#   test-macos is test-macos.yml called on its Apple-silicon macOS build
-#   (the Intel build's test is build-macos.yml's smoke-intel job). No
+#   test-macos is test-macos.yml called on its two macOS builds, Apple
+#   silicon on macos-15 and Intel on macos-15-intel; both must pass. No
 #   secrets.
 # - stage gathers the packages, MARs and MAR tools (scripts/release/stage.sh)
 #   and writes the notes (scripts/release/publish.sh notes) into the run
@@ -208,8 +208,8 @@ jobs:
 
   # The macOS runtime test on this run's own macOS build, as test-windows
   # above: a release ships every platform (scripts/release/stage.sh --all),
-  # so its macOS disk image is tested before anything is signed. Its
-  # artifact names end in -macos.
+  # so both macOS disk images, Apple silicon and Intel, are tested before
+  # anything is signed. Its artifact names end in -macos and -macos-x86_64.
   test-macos:
     needs: [meta, build-macos]
     permissions:

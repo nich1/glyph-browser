@@ -185,8 +185,8 @@ signed at all (`codesign -dv`), so macOS asks for a one-time approval in
 System Settings. Each job also uploads its unsigned MAR (see "The unsigned
 MAR" below), made from a `.tar` of the disk image's `Glyph.app`. The arm64
 job also uploads `glyph-macos-settings`, the settings the build was made
-from, which `test-macos.yml` compares the app with (see "macOS at runtime"
-below); `test-macos.yml` tests the arm64 build only.
+from, which `test-macos.yml` compares both apps with (see "macOS at runtime"
+below); `test-macos.yml` tests both builds, each on a runner of its CPU.
 Besides pushes and pull requests, it runs once a day at 00:17 UTC on `main`
 for the nightly, unless `main`'s head already has a macOS build that
 succeeded or is still running, or a scheduled one one of whose build jobs
@@ -357,14 +357,19 @@ check on the installed copy. Last, the compatibility smoke test, for information
 
 **macOS at runtime.** `build-macos.yml` checks its disk image on the runner
 that built it, where Glyph has already started. `.github/workflows/test-macos.yml`
-runs the runtime checks on a fresh `macos-15` runner, after each successful
+runs the runtime checks on both disk images, the Apple-silicon one on a fresh
+`macos-15` runner and the Intel one on a fresh `macos-15-intel` runner (a
+matrix, `runtime (macos-arm64)` and `runtime (macos-x86_64)`, after a `pick`
+job that chooses the one build run both test), after each successful
 macOS build of `main` (push or scheduled), or by hand with the run id of any
 macOS build of a branch here (`gh workflow run test-macos.yml --ref <branch>
 -f run-id=<id>`; never a fork's), or called by `release.yml` on that run's
 own macOS build. A pull request that changes `test-macos.yml` runs it too, on
 that pull request's own macOS build of its head commit if one has passed,
-otherwise on `main`'s latest. It checks the disk image's layout (one
-`Glyph.app` and the link to `/Applications`), copies `Glyph.app` into
+otherwise on `main`'s latest. Each row checks that its runner and its
+app's `glyph` and `XUL` are of the row's CPU alone (`uname -m`, `lipo
+-archs`), so the Intel app never runs under Rosetta 2, and the disk image's
+layout (one `Glyph.app` and the link to `/Applications`), copies `Glyph.app` into
 `/Applications` as the README says, and runs `scripts/check-package.py
 /Applications/Glyph.app --run`, whose first start also checks that the
 profile is made in `~/Library/Application Support/Glyph` and nothing in
@@ -381,7 +386,10 @@ Not run on macOS: the Windows
 installer checks, and `tests/runtime/update_check.py`, because macOS gets no
 updates yet (`docs/DECISIONS.md`, Releases). macOS results do not gate a
 merge (`.claude/skills/merge/SKILL.md`); `nightly.yml` publishes a macOS build
-only if this test passed for it.
+only if this test passed for it, both rows: an Intel failure leaves both
+disk images out of that night's nightly and blocks a release
+(`docs/release.md`, sections 1.5 and 2). A build run from before the Intel
+build has no `glyph-macos-x86_64`, so testing one by hand fails the Intel row.
 
 **Artifact:** `glyph-linux-x64`, the `glyph-*.tar.*` from `obj-glyph/dist/`,
 kept 7 days, with `glyph-linux-x64-update` and, with the updater on,
