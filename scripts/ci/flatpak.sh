@@ -203,7 +203,7 @@ EOF
   mkdir -p "$SEEN"
   echo tarball > "$t/glyph-162.0.en-US.linux-x86_64.tar.xz"
   local tb="$t/glyph-162.0.en-US.linux-x86_64.tar.xz" me="$here/flatpak.sh"
-  local v=1.0.1-162.0 n=nightly-20261219-8695111
+  local v=1.0.1-162.0.1 n=nightly-20261219-8695111
 
   : > "$LOG"
   expect "release build" "" pass bash "$me" build --tarball "$tb" --stem "$v" --out "$t/out"

@@ -200,8 +200,8 @@ flatpak-builder`):
 
 ```
 bash scripts/ci/flatpak.sh deps     # Flathub, then the runtime, SDK and base app at the pinned commits
-bash scripts/ci/flatpak.sh build --tarball glyph-<...>.linux-x86_64.tar.xz --stem 1.0.1-162.0 --out out/
-flatpak install --user out/glyph-1.0.1-162.0-linux-x86_64.flatpak
+bash scripts/ci/flatpak.sh build --tarball glyph-<...>.linux-x86_64.tar.xz --stem 1.0.1-162.0.1 --out out/
+flatpak install --user out/glyph-1.0.1-162.0.1-linux-x86_64.flatpak
 flatpak run io.github.nich1.Glyph
 ```
 

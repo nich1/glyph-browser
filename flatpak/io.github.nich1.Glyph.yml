@@ -1,7 +1,7 @@
 # Glyph as a Flatpak (docs/DECISIONS.md, Foundation, "Linux package",
 # chosen 2026-12-19). It repackages the Linux tarball the build already
 # makes, as Mozilla's own Flatpak repackages its release tarball
-# (python/mozbuild/mozbuild/repackaging/flatpak.py in Firefox 162.0): the
+# (python/mozbuild/mozbuild/repackaging/flatpak.py in Firefox 162.0.1): the
 # same runtime and base app, the tarball unpacked into /app/lib, a desktop
 # file, icons and metainfo, and the same sandbox permissions less one.
 #
@@ -15,7 +15,7 @@
 # on GitHub (the owner's account, nich1, reversed under io.github), which
 # Flathub can verify without a domain of Glyph's own.
 app-id: io.github.nich1.Glyph
-# Firefox 162.0's FREEDESKTOP_VERSION and FIREFOX_BASEAPP_CHANNEL
+# Firefox 162.0.1's FREEDESKTOP_VERSION and FIREFOX_BASEAPP_CHANNEL
 # (flatpak.py:25-28). The base app is Mozilla's, built on Flathub from
 # github.com/flathub/org.mozilla.firefox.BaseApp: the libraries Firefox
 # loads that the runtime lacks (Kerberos, PC/SC, libcanberra, speech
@@ -27,7 +27,7 @@ base: org.mozilla.firefox.BaseApp
 base-version: "25.08"
 command: glyph
 separate-locales: false
-# Firefox 162.0's own Flatpak permissions (flatpak.py:241-272), in its
+# Firefox 162.0.1's own Flatpak permissions (flatpak.py:241-272), in its
 # order, except:
 # - no --persist=.mozilla: Firefox keeps ~/.mozilla for profiles made by
 #   older versions; Glyph never used it. Glyph's profile is in

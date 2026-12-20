@@ -416,7 +416,7 @@ no Flatpak repository for updates yet.
 
 - **What it is.** `flatpak/io.github.nich1.Glyph.yml` repackages the Linux
   tarball, as Mozilla's own Flatpak repackages Firefox's
-  (`python/mozbuild/mozbuild/repackaging/flatpak.py` in Firefox 162.0): the
+  (`python/mozbuild/mozbuild/repackaging/flatpak.py` in Firefox 162.0.1): the
   runtime `org.freedesktop.Platform` 25.08 and Mozilla's base app
   `org.mozilla.firefox.BaseApp` 25.08 (that file's lines 25-28), the tarball
   in `/app/lib/glyph`, a desktop file, the icons of `branding/glyph`,

@@ -6,7 +6,7 @@
 
 The Flatpak updates through Flatpak, not through Glyph's feed
 (docs/DECISIONS.md, Updates: other Linux formats update through their own
-channel). Firefox 162.0 already turns its updater off inside any Flatpak:
+channel). Firefox 162.0.1 already turns its updater off inside any Flatpak:
 nsSystemInfo sets isPackagedApp when /.flatpak-info exists
 (xpcom/base/nsSystemInfo.cpp:1759-1761, widget/gtk/WidgetUtilsGtk.cpp:
 191-196), UpdateServiceStub.updateDisabled is then true
