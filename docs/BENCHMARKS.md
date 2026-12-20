@@ -162,9 +162,9 @@ installer; the script itself never asks for them:
 - about 5 GB free where the work folder is (checked; the space a run uses
   was not measured on a PC), a PC that is plugged in, and every browser
   closed: the script stops while `chrome`, `firefox`, `glyph`, `librewolf` or
-  `msedge` runs, unless given `-AllowRunningBrowsers`. A run of the defaults
-  took about an hour on a GitHub runner (runs 50645242738 and 50645260981,
-  below); a PC may differ.
+  `msedge` runs, unless given `-AllowRunningBrowsers`. The same defaults'
+  benchmark job took 70 and 110 minutes on GitHub runners (runs
+  50645242738 and 50645260981, "First report" below); a PC may differ.
 
 **Which Glyph.** One of:
 
@@ -1102,6 +1102,148 @@ and the same PGO) or from what Glyph turns on or off (uBlock Origin, its
 settings). LibreWolf is the competitor: next to Firefox it shows what
 another privacy fork of the same engine costs, on its own defaults and with
 settings matched. Chrome is there as an outside reference.
+
+## First report
+
+Measured on 2026-12-20 on GitHub runners; the owner's own PC run, with
+`scripts/bench/run-on-pc.ps1` (On your own PC, above), is still to come.
+
+**What was measured.** Glyph 162.0.1, the scheduled (nightly, PGO) build of
+main at aa374ff (Build (Windows x64) run 50583060319, build id
+20261220065347); official Firefox 162.0.1 (build 20261214154921);
+LibreWolf 161.0.1-1, the pinned release, an engine one version behind
+(LibreWolf lags Firefox, above); and the runner's Chrome 159.0.8154.59.
+Two manual runs of the full suite on that build, with the workflow's
+defaults (four browsers, settings `both`, startup, memory and Speedometer,
+three rounds): run 50645242738 (an AMD EPYC 9V74) and run 50645260981 (an
+AMD EPYC 7763). The automatic run after the same build, run 50601081500
+(Intel Xeon Platinum 8573C; Glyph, Firefox and Chrome, own defaults only),
+is a third reading of the own-defaults pass.
+
+The two runs had different CPUs, so their absolute numbers do not compare
+with each other; within a run they do. Each cell is the median, then the
+spread, (max - min) / median, then the number of samples, as the summary
+gives them. "-" is no result.
+
+**Own defaults**
+
+| Metric | Browser | Run 50645242738 | Run 50645260981 | Run 50601081500 |
+|---|---|---:|---:|---:|
+| Cold startup (ms, lower is better) | Glyph | 1881, 102.8%, 9 | 2121, 7.0%, 9 | 2092, 54.3%, 9 |
+| | Firefox | 1545, 30.4%, 8 | 1836, 7.3%, 9 | 1754, 24.2%, 9 |
+| | LibreWolf | 1923, 39.6%, 9 | 2156, 7.4%, 9 | not measured |
+| | Chrome | 1830, 129.6%, 9 | 1193, 27.5%, 9 | 1356, 26.7%, 9 |
+| Memory (MB, lower is better) | Glyph | 1035, 0.9%, 3 | 968, 7.8%, 3 | 1040, 15.2%, 3 |
+| | Firefox | 475, 1.6%, 3 | 475, 1.6%, 3 | 477, 3.4%, 3 |
+| | LibreWolf | 733, 1.9%, 3 | 962, 31.8%, 3 | not measured |
+| | Chrome | 271, 4.9%, 3 | 274, 4.1%, 3 | 273, 2.3%, 3 |
+| Speedometer 3.1 (higher is better) | Glyph | 14.4, 12.9%, 3 | 11.8, 5.6%, 3 | 15.7, 5.4%, 2 |
+| | Firefox | 18.1, 4.0%, 2 | 14.1, 0.0%, 2 | 18.5, 0.6%, 3 |
+| | LibreWolf | -, 0 | -, 0 | not measured |
+| | Chrome | 20.3, 4.0%, 3 | 16.0, 2.5%, 3 | 20.9, 2.7%, 3 |
+
+**Matched settings** (Chrome is not part of this pass; Settings passes,
+above)
+
+| Metric | Browser | Run 50645242738 | Run 50645260981 |
+|---|---|---:|---:|
+| Cold startup (ms) | Glyph matched | 1856, 70.7%, 9 | 2147, 2.6%, 9 |
+| | Firefox matched | 2087, 33.4%, 8 | 2236, 56.3%, 7 |
+| | LibreWolf matched | 2157, 47.7%, 8 | 2428, 25.1%, 9 |
+| Memory (MB) | Glyph matched | 1013, 6.5%, 3 | 1095, 18.2%, 3 |
+| | Firefox matched | 977, 20.8%, 3 | 1247, 0.0%, 2 |
+| | LibreWolf matched | 757, 2.3%, 2 | 948, 33.2%, 3 |
+| Speedometer 3.1 | Glyph matched | 15.9, 4.7%, 3 | 12.0, 2.8%, 3 |
+| | Firefox matched | 16.4, 8.2%, 3 | 12.4, 3.6%, 3 |
+| | LibreWolf matched | 14.7, 14.5%, 3 | 11.6, 4.5%, 2 |
+
+**Glyph's median as a share of Firefox's in the same run** (the comparison
+that holds across CPUs; "PGO before and after", above):
+
+| Metric | Pass | 50645242738 | 50645260981 | 50601081500 |
+|---|---|---:|---:|---:|
+| Cold startup | own | 1.22 | 1.16 | 1.19 |
+| Cold startup | matched | 0.89 | 0.96 | |
+| Memory | own | 2.18 | 2.04 | 2.18 |
+| Memory | matched | 1.04 | 0.88 | |
+| Speedometer | own | 0.80 | 0.84 | 0.85 |
+| Speedometer | matched | 0.97 | 0.97 | |
+
+**What the numbers show**, by the rule under "Reading the results" (a
+difference smaller than both browsers' spreads is no difference):
+
+- **Speedometer, own defaults:** Glyph scored below Firefox in all three
+  runs, by 15 to 20%, more than either browser's spread in each. Chrome
+  scored highest in all three. LibreWolf gave no own-defaults score in
+  either run: every attempt stopped with Speedometer's "invalid 0-time
+  total", the allowed failure of its Resist Fingerprinting clock (Noise and
+  limits, below).
+- **Speedometer, matched:** Glyph scored 0.97 of Firefox in both runs, a
+  gap of 3%, within the spreads in run 50645242738 (4.7% and 8.2%) and
+  about their size in run 50645260981 (2.8% and 3.6%): no difference to
+  speak of. With two runs, that suggests that on this build most of the
+  own-defaults gap comes with the settings that differ (uBlock Origin,
+  Fingerprinting Protection and the others in the matched table) rather
+  than with the build: the ratio closes mostly because Firefox scores less
+  with them. Which of them costs most is what the feature cost map
+  measures. LibreWolf matched scored 0.90
+  and 0.94 of Firefox matched: within its spread (14.5%) in run
+  50645242738, beyond both spreads in run 50645260981, where its median is
+  from two runs. "Firefox matched" scored below "Firefox" in both runs.
+- **Memory, own defaults:** Glyph used about twice Firefox's memory in all
+  three runs (2.04 to 2.18 times), far beyond the spreads;
+  `docs/perf/memory.md` traces that to uBlock Origin compiling its filter
+  lists on each new profile. LibreWolf used 733 MB in run 50645242738 and
+  962 MB, level with Glyph, in run 50645260981, with a spread of 32%
+  there.
+- **Memory, matched:** with uBlock Origin in all three, Glyph and Firefox
+  were within their spreads in both runs (1013 against 977 MB, 1095
+  against 1247 MB): no difference. LibreWolf's median was the lowest of
+  the three in both runs (757 and 948 MB): beyond the spreads in run
+  50645242738, where it is two samples, and within LibreWolf's own spread
+  (33%) in run 50645260981.
+- **Cold startup, own defaults:** Glyph took 1.16 to 1.22 times Firefox's
+  time in each run. Only run 50645260981 shows it by the rule (spreads of 7%);
+  in the other two, outlying launches give Glyph a spread of 54 and 103%,
+  larger than the gap. LibreWolf was within 2% of Glyph in both runs.
+  Chrome started fastest in two runs of three; in run 50645242738 its
+  spread was 130%.
+- **Cold startup, matched:** Glyph took 0.89 and 0.96 of Firefox's time,
+  and LibreWolf 1.03 and 1.09 of it, all within the spreads: no
+  difference between the three.
+
+**Failures**, which the sample counts above already leave out
+(`results.json`, `errors`, of each run):
+
+- run 50645242738: one Firefox Speedometer run gave no result within 2400
+  s; one Firefox, one Firefox matched and one LibreWolf matched startup
+  launch gave no report within 90 s; one LibreWolf matched memory run did
+  not load its pages within 120 s; LibreWolf's three own-defaults
+  Speedometer runs stopped with "0-time total" (allowed, `MAY_FAIL`);
+- run 50645260981: one Firefox and one LibreWolf matched Speedometer run
+  gave no result within 2400 s; two Firefox matched startup launches gave
+  no report within 90 s; one Firefox matched memory run did not load its
+  pages within 120 s; LibreWolf's own-defaults Speedometer as above;
+- run 50601081500: one Glyph Speedometer run gave no result within 2400 s.
+
+These are the "no report" launches of Noise and limits, below: a few in
+each run, spread over the Firefox-family browsers, cause not found.
+
+**Size**, the same in both runs (MB of 2^20 bytes; Download, above, does not
+compare across browsers):
+
+| Browser | Download | Folder | xul.dll |
+|---|---:|---:|---:|
+| Glyph | 135.7 (package zip) | 348.2 | 166.8 |
+| Firefox | 93.0 (installer) | 361.7 | 174.0 |
+| LibreWolf | 164.7 (portable zip) | 490.0 | 175.5 |
+| Chrome | none | 525.7 | |
+
+**Not covered here:** the real sites and the on-demand measurements
+(JetStream, MotionMark, warm startup, tabs, idle, video) were not run on
+this build; the proof runs under Real sites and the feature cost map are on
+older builds. LibreWolf was 161, not 162. Every launch is a browser's
+first start on a new profile (Noise and limits).
 
 ## PGO before and after
 
