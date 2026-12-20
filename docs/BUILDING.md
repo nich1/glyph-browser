@@ -157,27 +157,31 @@ the other. The macOS SDK comes from `scripts/macos-sdk.py`, not from `mach
 bootstrap` (see Troubleshooting, "mach bootstrap: HTTP Error 403"); the
 Intel build uses the same bootstrapped clang and lld and the same SDK, plus
 Homebrew's `nasm`, which an x86 target needs (for AV1, FFVPX, JPEG and VPX)
-and bootstrap on an arm64 host does not fetch; it adds Rust's `x86_64-apple-darwin` standard library with `rustup
-target add`, because `mach bootstrap` adds Rust targets only for Windows and
-Android. GitHub's only Intel macOS runner, `macos-15-intel`, goes in fall
-2027, which is why the Intel build is cross-compiled instead.
+and bootstrap on an arm64 host does not fetch; it adds Rust's
+`x86_64-apple-darwin` standard library with `rustup target add`, because
+`mach bootstrap` adds Rust targets only for Windows and Android. GitHub's
+only Intel macOS runner, `macos-15-intel`, goes in fall 2027, which is why
+the Intel build is cross-compiled instead.
 The arm64 build step took 94 and 103 minutes (runs 47579532707 and
 47552448997), with no compiler cache kept between runs; neither architecture
 keeps one. In the first run of both, side by side (run 50549410170, Firefox
 162.0, one sample each), the build step took 92 minutes for arm64 and 80
 for the cross-compiled x86_64.
-Each job checks with `lipo -archs` that `glyph` and `XUL` are built for its
-CPU only, mounts the `.dmg`, runs `scripts/check-package.py --run` on the
-`Glyph.app` inside it (settings in `Contents/Resources`, the `glyph`
-executable in `Contents/MacOS`), and uploads the `.dmg`. The Intel build
-job only starts its app with `--version`, under Rosetta 2 (it fails if the
-runner has none); its full smoke test, the same checks on the disk image's
-app, is the `smoke-intel` job on a `macos-15-intel` runner, a real Intel Mac.
+Each build job checks with `lipo -archs` that `glyph` and `XUL` are built
+for its CPU only and uploads the `.dmg`. The arm64 job also starts the app
+(`--version`, a headless screenshot), mounts the `.dmg` and runs
+`scripts/check-package.py --run` on the `Glyph.app` inside it (settings in
+`Contents/Resources`, the `glyph` executable in `Contents/MacOS`). The
+Intel build job only starts its app with `--version`, under Rosetta 2 (it
+fails if the runner has none); its full smoke test, the same checks on the
+disk image's app, is the `smoke-intel` job on a `macos-15-intel` runner, a
+real Intel Mac.
 Under Rosetta the headless screenshot was written but the browser then
 aborted on shutdown inside Rosetta itself (`assertion failed
 [arm_interval().contains(address)]`, run 50549410170). When GitHub retires
-`macos-15-intel` (fall 2027) that job has nowhere to run. The arm64 app is unsigned apart from the
-linker's ad-hoc signature, the x86_64 app is not signed at all
+`macos-15-intel` (fall 2027) that job has nowhere to run. The arm64 app is
+unsigned apart from the linker's ad-hoc signature, the x86_64 app is not
+signed at all
 (`codesign -dv`), so macOS asks for a one-time approval in System
 Settings. Each job also uploads its unsigned MAR (see "The unsigned MAR"
 below), made from a `.tar` of the disk image's `Glyph.app`.

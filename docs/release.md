@@ -211,6 +211,10 @@ are `signmar` and `mar` from this same run's Linux build, `certutil` and
   both and say how to tell which Mac you have. The Intel build's smoke test
   runs on a `macos-15-intel` runner (build-macos.yml's `smoke-intel` job)
   until GitHub retires that image in fall 2027.
+- The macOS run succeeds only if all three jobs pass, `smoke-intel`
+  included. If no Intel runner starts the job (GitHub cancels a job queued
+  for 24 hours) or the job fails, the release's `build-macos` fails and
+  blocks the release, arm64 included.
 - Unsigned (DECISIONS.md, Code signing). The release notes carry the
   approval steps, in the template `scripts/release/notes.md`:
 
@@ -474,9 +478,12 @@ workflow also feeds the `nightly` update channel:
    and Linux runs it picks are the scheduled ones, built with profile-guided
    optimisation (docs/DECISIONS.md, Channels, chosen 2026-12-13;
    docs/BUILDING.md, "Profile-guided optimisation"); macOS is still its push
-   build. The scheduled builds run once a day at 00:17 UTC and skip
-   themselves (the run cancels itself) when main has not changed since the
-   last successful one, and the pick then does nothing. Without a scheduled
+   build. A macOS run counts as succeeded only if `smoke-intel` passed too,
+   so a failed Intel job, or one no Intel runner picks up, leaves that
+   night's nightly without both macOS disk images, arm64 included. The
+   scheduled builds run once a day at 00:17 UTC and skip themselves (the
+   run cancels itself) when main has not changed since the last successful
+   one, and the pick then does nothing. Without a scheduled
    Windows build of a newer commit that passed the Windows runtime test there
    is no nightly that day; when main did change, the pick says so with a
    warning. A merge after 00:17 UTC reaches the next day's nightly.
