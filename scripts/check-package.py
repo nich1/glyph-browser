@@ -470,7 +470,7 @@ def profile_location_macos(pkg_path, binary, home=None, launcher=()):
     # Firefox asks macOS for the user's Application Support folder
     # (FSFindFolder kApplicationSupportFolderType, and kCachedDataFolderType
     # for the local folder, toolkit/xre/nsXREDirProvider.cpp:1137-1153 in
-    # Firefox 162.0) and appends the application's Name alone: macOS ignores
+    # Firefox 162.0.1) and appends the application's Name alone: macOS ignores
     # the vendor (AppendProfilePath, :1601-1610). FSFindFolder takes the
     # folder from the user's account, so this checks the account's real
     # folders. home and launcher are for the selftest only.

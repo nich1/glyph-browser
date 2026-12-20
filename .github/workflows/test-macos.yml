@@ -191,7 +191,7 @@ jobs:
       # The disk image as a user gets it: one Glyph.app and the link to
       # /Applications that mach's packaging adds, named " " so it needs no
       # translation (python/mozbuild/mozpack/dmg.py:67-77, called at :204 in
-      # Firefox 162.0). Glyph.app is copied into /Applications, as the README
+      # Firefox 162.0.1). Glyph.app is copied into /Applications, as the README
       # says, with ditto, which keeps the bundle's symlinks and signatures.
       # Nothing here downloads through a browser, so the copy carries no
       # quarantine attribute and Gatekeeper does not assess it when started
