@@ -15,8 +15,9 @@ which also has a `SHA256SUMS` file to check the download against.
 - **Windows** (10 and 11, 64-bit): `glyph-1.0.0-162.0-win64-setup.exe`. The
   installer is not code-signed yet, so Windows SmartScreen warns you before it
   runs. Click **More info**, then **Run anyway**.
-- **macOS** (Apple silicon; Intel Macs are not supported yet):
-  `glyph-1.0.0-162.0-macos-arm64.dmg`. Glyph is not signed by Apple yet, so
+- **macOS** (Apple silicon): `glyph-1.0.0-162.0-macos-arm64.dmg`. Glyph 1.0
+  has no build for Intel Macs; releases after it add one,
+  `glyph-<version>-macos-x86_64.dmg`. Glyph is not signed by Apple yet, so
   macOS stops it the first time. Open the disk image, drag Glyph to
   Applications and open it. When macOS says it can't verify Glyph, choose
   **Done**. Open System Settings, then Privacy & Security, scroll down to
@@ -37,9 +38,9 @@ which also has a `SHA256SUMS` file to check the download against.
   over it by hand.
 - **Testers:** nightly pre-releases are under the `nightly` tag: each is the
   newest nightly build of `main` that passed the Windows test, with the
-  Linux tarball, the Flatpak bundle and the macOS disk image of the same
-  build when they are there (the macOS one only if it passed the macOS
-  test). On Windows and in the Linux tarball they update themselves on their
+  Linux tarball, the Flatpak bundle and the macOS disk images (Apple
+  silicon and Intel) of the same build when they are there (macOS only if
+  it passed the macOS tests). On Windows and in the Linux tarball they update themselves on their
   own nightly channel; with the Flatpak or on macOS, install each new
   nightly by hand. They are for testing, not daily use.
 

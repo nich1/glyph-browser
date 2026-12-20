@@ -21,14 +21,16 @@
 #         mar-tools/             glyph-linux-x64-mar-tools
 #         macos/                 glyph-macos
 #         macos-arm64-update/    glyph-macos-update
-#       Windows is required. Linux and macOS are optional (a nightly
-#       publishes without a platform whose build failed) unless --all is
-#       given, as a release does: it ships all three platforms. Without
-#       --all, a macOS folder that cannot be staged is left out with a
-#       warning, so macOS never stops a nightly.
+#         macos-x86_64/          glyph-macos-x86_64
+#         macos-x86_64-update/   glyph-macos-x86_64-update
+#       Windows is required. Linux and each macOS build are optional (a
+#       nightly publishes without a platform whose build failed) unless
+#       --all is given, as a release does: it ships every platform. Without
+#       --all, a macOS folder (Apple silicon or Intel) that cannot be staged
+#       is left out with a warning, so macOS never stops a nightly.
 # OUT   gets
 #         assets/glyph-<STEM>-win64-setup.exe, -linux-x86_64.tar.xz,
-#                -macos-arm64.dmg
+#                -macos-arm64.dmg, -macos-x86_64.dmg
 #         mars/<platform>/glyph-<STEM>-<platform>.complete.mar,
 #                application.ini, update-version.txt
 #         mar-tools/   (with the Linux build)
@@ -104,22 +106,24 @@ stage() {
     needed linux-x86_64 linux
     echo "::warning::No Linux build: no Linux tarball, and no MAR tools, so no MAR is signed and the feed offers nothing."
   fi
-  macos() {
-    cp "$(one "$from/macos/*.dmg" "macOS disk image")" "$out/assets/glyph-$stem-macos-arm64.dmg" || exit 1
-    mar macos-arm64
+  macos() { # folder platform what
+    cp "$(one "$from/$1/*.dmg" "$3 disk image")" "$out/assets/glyph-$stem-$2.dmg" || exit 1
+    mar "$2"
   }
-  if present macos; then
-    if ((all)); then
-      macos
-    # A nightly publishes without a macOS build it cannot stage, rather than
-    # not at all: macOS never stops the Windows and Linux nightly.
-    elif ! (macos); then
-      rm -rf "$out/assets/glyph-$stem-macos-arm64.dmg" "$out/mars/macos-arm64"
-      echo "::warning::The macOS build could not be staged (above): this nightly has no macOS disk image or MAR."
+  # A nightly publishes without a macOS build it cannot stage, rather than
+  # not at all: macOS never stops the Windows and Linux nightly.
+  stage_macos() { # folder platform what
+    if ! present "$1"; then
+      needed "$2" "$1"
+    elif ((all)); then
+      macos "$@"
+    elif ! (macos "$@"); then
+      rm -rf "$out/assets/glyph-$stem-$2.dmg" "$out/mars/$2"
+      echo "::warning::The $3 build could not be staged (above): this nightly has no $3 disk image or MAR."
     fi
-  else
-    needed macos-arm64 macos
-  fi
+  }
+  stage_macos macos macos-arm64 macOS
+  stage_macos macos-x86_64 macos-x86_64 "Intel macOS"
   (cd "$out" && find . -type f -printf '%10s  %P\n' | sort -k2)
 }
 
@@ -138,6 +142,7 @@ selftest() {
         win64) mkdir -p "$d/win64"; echo exe > "$d/win64/glyph-161.0.1.en-US.win64.installer.exe" ;;
         linux-x86_64) mkdir -p "$d/linux" "$d/mar-tools"; echo tar > "$d/linux/glyph-161.0.1.en-US.linux-x86_64.tar.xz"; echo tool > "$d/mar-tools/signmar" ;;
         macos-arm64) mkdir -p "$d/macos"; echo dmg > "$d/macos/glyph-161.0.1.en-US.mac.dmg" ;;
+        macos-x86_64) mkdir -p "$d/macos-x86_64"; echo intel-dmg > "$d/macos-x86_64/glyph-161.0.1.en-US.mac.dmg" ;;
       esac
       mkdir -p "$d/$p-update"
       echo mar > "$d/$p-update/glyph-$s-$p.complete.mar"
@@ -170,16 +175,31 @@ selftest() {
     echo "ok   $name: files"
   }
 
+  local all="win64 linux-x86_64 macos-arm64 macos-x86_64"
+  # shellcheck disable=SC2086
+  mkdl "$t/dl" "$v" $all
+  run pass "release, every platform" "" --stem "$v" --all
+  has "release, every platform" "assets/glyph-$v-win64-setup.exe" "assets/glyph-$v-linux-x86_64.tar.xz" \
+    "assets/glyph-$v-macos-arm64.dmg" "assets/glyph-$v-macos-x86_64.dmg" "mars/win64/glyph-$v-win64.complete.mar" \
+    "mars/win64/application.ini" "mars/win64/update-version.txt" "mars/linux-x86_64/glyph-$v-linux-x86_64.complete.mar" \
+    "mars/macos-arm64/glyph-$v-macos-arm64.complete.mar" "mars/macos-x86_64/glyph-$v-macos-x86_64.complete.mar" \
+    "mars/macos-x86_64/application.ini" "mars/macos-x86_64/update-version.txt" mar-tools/signmar
+  if grep -qx intel-dmg "$t/out/assets/glyph-$v-macos-x86_64.dmg" && grep -qx dmg "$t/out/assets/glyph-$v-macos-arm64.dmg"; then
+    echo "ok   release, every platform: each disk image under its own architecture's name"
+  else
+    echo "FAIL release, every platform: the disk images are swapped or missing"; fails=$((fails + 1))
+  fi
+  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-x86_64
+  run fail "release without Apple-silicon macOS" "has no macos/" --stem "$v" --all
   mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64
-  run pass "release, all three" "" --stem "$v" --all
-  has "release, all three" "assets/glyph-$v-win64-setup.exe" "assets/glyph-$v-linux-x86_64.tar.xz" \
-    "assets/glyph-$v-macos-arm64.dmg" "mars/win64/glyph-$v-win64.complete.mar" "mars/win64/application.ini" \
-    "mars/win64/update-version.txt" "mars/linux-x86_64/glyph-$v-linux-x86_64.complete.mar" \
-    "mars/macos-arm64/glyph-$v-macos-arm64.complete.mar" mar-tools/signmar
-  mkdl "$t/dl" "$v" win64 linux-x86_64
-  run fail "release without macOS" "every platform" --stem "$v" --all
-  mkdl "$t/dl" "$v" win64 macos-arm64
+  run fail "release without Intel macOS" "has no macos-x86_64/" --stem "$v" --all
+  mkdl "$t/dl" "$v" win64 macos-arm64 macos-x86_64
   run fail "release without Linux" "every platform" --stem "$v" --all
+  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64 macos-x86_64
+  rm "$t/dl/macos-x86_64-update/glyph-$v-macos-x86_64.complete.mar"
+  run fail "release without the Intel macOS MAR" "glyph-$v-macos-x86_64.complete.mar" --stem "$v" --all
+  mkdl "$t/dl" "$n" win64 macos-arm64
+  run pass "nightly without the Intel macOS build" "" --stem "$n"
   mkdl "$t/dl" "$n" win64
   run pass "nightly, Windows only" "No Linux build" --stem "$n"
   has "nightly, Windows only" "assets/glyph-$n-win64-setup.exe" "mars/win64/glyph-$n-win64.complete.mar"
@@ -202,23 +222,32 @@ selftest() {
   mkdl "$t/dl" "$n" win64 linux-x86_64 macos-arm64
   echo dmg > "$t/dl/macos/second.dmg"
   run pass "nightly, two macOS disk images" "expected one macOS disk image" --stem "$n"
+  mkdl "$t/dl" "$n" win64 linux-x86_64 macos-arm64 macos-x86_64
+  rm "$t/dl/macos-x86_64-update/glyph-$n-macos-x86_64.complete.mar"
+  run pass "nightly, Intel macOS without its MAR" "this nightly has no Intel macOS disk image" --stem "$n"
+  if [[ -e "$t/out/assets/glyph-$n-macos-x86_64.dmg" || -e "$t/out/mars/macos-x86_64" ]]; then
+    echo "FAIL nightly, Intel macOS without its MAR: Intel files left in the stage"; fails=$((fails + 1))
+  else
+    echo "ok   nightly, Intel macOS without its MAR: no Intel files"
+  fi
+  has "nightly, Intel macOS without its MAR" "assets/glyph-$n-macos-arm64.dmg" "mars/macos-arm64/glyph-$n-macos-arm64.complete.mar"
   mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64
   rm "$t/dl/macos-arm64-update/glyph-$v-macos-arm64.complete.mar"
   run fail "release, macOS without its MAR" "expected one glyph-$v-macos-arm64.complete.mar" --stem "$v" --all
   mkdl "$t/dl" "$n" linux-x86_64
   run fail "no Windows build" "Windows is always published" --stem "$n"
-  mkdl "$t/dl" "0.1.0-161.0.1" win64 linux-x86_64 macos-arm64
+  mkdl "$t/dl" "0.1.0-161.0.1" win64 linux-x86_64 macos-arm64 macos-x86_64
   run fail "a MAR of another version" "expected one glyph-$v-win64.complete.mar" --stem "$v" --all
-  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64
+  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64 macos-x86_64
   echo exe > "$t/dl/win64/glyph-other.win64.installer.exe"
   run fail "two installers" "expected one Windows installer" --stem "$v" --all
-  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64
+  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64 macos-x86_64
   rm "$t/dl/linux-x86_64-update/update-version.txt"
   run fail "no update version" "update-version.txt" --stem "$v" --all
-  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64
+  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64 macos-x86_64
   rm -r "$t/dl/mar-tools"
   run fail "no MAR tools" "no mar-tools" --stem "$v" --all
-  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64
+  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64 macos-x86_64
   run fail "old version format" "bad stem" --stem 0.1.0-beta.2 --all
   run fail "a tag, not a version" "bad stem" --stem "v$v" --all
   local bad

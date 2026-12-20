@@ -34,13 +34,13 @@ on:
   # not triggered by a pull request, and the token can only read.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     # build-macos.yml's name: a change to it must change this too.
-    workflows: ["Build (macOS arm64)"]
+    workflows: ["Build (macOS)"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
     inputs:
       run-id:
-        description: "Run id of a successful Build (macOS arm64) run of a branch in this repository (a pull request's too, not a fork's). Empty: the latest successful run on main."
+        description: "Run id of a successful Build (macOS) run of a branch in this repository (a pull request's too, not a fork's). Empty: the latest successful run on main."
         required: false
         default: ""
   # A pull request that changes this workflow tests it before it merges (a
@@ -153,7 +153,7 @@ jobs:
               run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-macos.yml \
                 --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
               if [ -z "$run" ]; then
-                echo "No successful Build (macOS arm64) run on main." >&2
+                echo "No successful Build (macOS) run on main." >&2
                 exit 1
               fi
             fi

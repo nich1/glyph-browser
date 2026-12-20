@@ -5,7 +5,7 @@
 #   scripts/release/nightly-macos.sh --sha SHA --event schedule|push [--repo OWNER/REPO]
 #   scripts/release/nightly-macos.sh selftest
 #
-# Prints, alone on stdout, the run id of a successful Build (macOS arm64) run of main that
+# Prints, alone on stdout, the run id of a successful Build (macOS) run of main that
 # built SHA, and whose macOS runtime test (test-macos.yml, titled "macOS
 # runtime test of build <run id>", run from main and not for a pull request)
 # passed; or prints nothing, with a

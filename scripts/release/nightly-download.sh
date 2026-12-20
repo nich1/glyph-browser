@@ -9,7 +9,10 @@
 # when there is one: a failed download of either fails. A failed download of
 # the macOS build leaves macOS out instead, with a ::warning:: on stderr, and
 # removes what it had downloaded, so the nightly publishes Windows and Linux
-# without it (docs/release.md, section 2: macOS never stops a nightly).
+# without it (docs/release.md, section 2: macOS never stops a nightly). The
+# same macOS run also has the Intel build (glyph-macos-x86_64 and its
+# update); it is fetched the same way, on its own: a failed download, or a
+# run from before the Intel build, leaves only Intel out.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,6 +49,10 @@ download() {
     if ! { get "$macos" glyph-macos macos && get "$macos" glyph-macos-update macos-arm64-update; }; then
       rm -rf -- "${to:?}/macos" "${to:?}/macos-arm64-update"
       echo "::warning::No macOS build in this nightly: the artifacts of macOS build $macos could not be downloaded." >&2
+    fi
+    if ! { get "$macos" glyph-macos-x86_64 macos-x86_64 && get "$macos" glyph-macos-x86_64-update macos-x86_64-update; }; then
+      rm -rf -- "${to:?}/macos-x86_64" "${to:?}/macos-x86_64-update"
+      echo "::warning::No Intel macOS build in this nightly: the Intel artifacts of macOS build $macos could not be downloaded." >&2
     fi
   fi
 }
@@ -87,13 +94,19 @@ GH
     fi
     echo "ok   $name"
   }
-  local all="linux linux-x86_64-update macos macos-arm64-update mar-tools win64 win64-update "
+  local all="linux linux-x86_64-update macos macos-arm64-update macos-x86_64 macos-x86_64-update mar-tools win64 win64-update "
   FAIL_ON="" run "all three" ok "" "$all" --windows 1 --linux 2 --macos 3
   FAIL_ON="" run "Windows alone" ok "" "win64 win64-update " --windows 1
   FAIL_ON="glyph-macos" run "macOS disk image fails: left out" ok \
-    "::warning::No macOS build in this nightly" "linux linux-x86_64-update mar-tools win64 win64-update " --windows 1 --linux 2 --macos 3
+    "::warning::No macOS build in this nightly" "linux linux-x86_64-update macos-x86_64 macos-x86_64-update mar-tools win64 win64-update " --windows 1 --linux 2 --macos 3
   FAIL_ON="glyph-macos-update" run "macOS update fails: the disk image is removed too" ok \
-    "::warning::No macOS build in this nightly" "linux linux-x86_64-update mar-tools win64 win64-update " --windows 1 --linux 2 --macos 3
+    "::warning::No macOS build in this nightly" "linux linux-x86_64-update macos-x86_64 macos-x86_64-update mar-tools win64 win64-update " --windows 1 --linux 2 --macos 3
+  FAIL_ON="glyph-macos-x86_64" run "Intel disk image fails (an older run has none): only Intel left out" ok \
+    "::warning::No Intel macOS build in this nightly" "linux linux-x86_64-update macos macos-arm64-update mar-tools win64 win64-update " --windows 1 --linux 2 --macos 3
+  FAIL_ON="glyph-macos-x86_64-update" run "Intel update fails: the Intel disk image is removed too" ok \
+    "::warning::No Intel macOS build in this nightly" "linux linux-x86_64-update macos macos-arm64-update mar-tools win64 win64-update " --windows 1 --linux 2 --macos 3
+  FAIL_ON="glyph-macos glyph-macos-x86_64" run "both macOS builds fail: both left out" ok \
+    "::warning::No Intel macOS build in this nightly" "linux linux-x86_64-update mar-tools win64 win64-update " --windows 1 --linux 2 --macos 3
   FAIL_ON="glyph-windows-x64-update" run "Windows update fails: fails" fail "Windows update" "" --windows 1 --linux 2 --macos 3
   FAIL_ON="glyph-linux-x64-mar-tools" run "Linux MAR tools fail: fails" fail "MAR tools" "" --windows 1 --linux 2 --macos 3
   FAIL_ON="" run "bad run id" fail "--macos must be a run id" "" --windows 1 --macos 3x

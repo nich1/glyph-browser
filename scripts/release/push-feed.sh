@@ -260,7 +260,7 @@ selftest() {
   "$python" -I "$root/scripts/release/feed.py" --channel nightly --out "$feed" --platform win64 \
     --application-ini "$ini" --app-version 161.0.1.90 --mar "$mar" --tag nightly > /dev/null
   "$python" -I "$root/scripts/release/feed.py" --channel nightly --out "$feed" --empty \
-    --platform linux-x86_64 --platform macos-arm64 > /dev/null
+    --platform linux-x86_64 --platform macos-arm64 --platform macos-x86_64 > /dev/null
   local x64=update/nightly/WINNT_x86_64-msvc-x64/update.xml
 
   seed yes
@@ -357,7 +357,7 @@ HOOK
   "$python" -I "$root/scripts/release/feed.py" --channel release --out "$rel" --platform win64 \
     --application-ini "$ini" --app-version 161.0.1.90 --mar "$relmar" --tag v0.1.1-161.0.1 --display-version 0.1.1-161.0.1 > /dev/null
   "$python" -I "$root/scripts/release/feed.py" --channel release --out "$rel" --empty \
-    --platform linux-x86_64 --platform macos-arm64 > /dev/null
+    --platform linux-x86_64 --platform macos-arm64 --platform macos-x86_64 > /dev/null
   printf 'GLYPH_FEED_DEPLOY_KEY=not-a-real-key exec bash "%s/push-feed.sh" --channel release --from "%s" --message "release: other"\n' \
     "$here" "$rel" > "$t/race.sh"
   local rx64=update/release/WINNT_x86_64-msvc-x64/update.xml

@@ -94,11 +94,11 @@ meta ──► build-linux ───► compat (information) ─┐
 | `meta` | ubuntu | `contents: read` | none | Section 1.1 |
 | `build-linux` | ubuntu | `contents: read` | none | `build-linux.yml` called with `channel: release` and `pgo: true` (profile-guided optimisation, [BUILDING.md](BUILDING.md)). Uploads the tarball, `glyph-<v>-linux-x86_64.complete.mar` (unsigned), `application.ini`, and `mar-tools` (below) |
 | `build-windows` | ubuntu (cross), its training run on windows-2025 | `contents: read` | none | `build-windows.yml` called with `channel: release` and `pgo: true`. Uploads the installer, the zip, the unsigned MAR, `application.ini` |
-| `build-macos` | macos-15 | `contents: read` (and `actions: write` as a ceiling, as for `build-windows`) | none | `build-macos.yml` (#4) called with `channel: release`. Uploads the `.dmg`, the unsigned MAR (section 1.5), `application.ini` |
+| `build-macos` | macos-15 | `contents: read` (and `actions: write` as a ceiling, as for `build-windows`) | none | `build-macos.yml` (#4) called with `channel: release`: two jobs in parallel, Apple silicon and Intel, and the Intel smoke test (section 1.5). Each build uploads its `.dmg`, its unsigned MAR, `application.ini` |
 | `test-windows` | windows-2025 | `contents: read`, `actions: read` | none | `test-windows.yml` called on this run's installer and zip. Must pass |
 | `test-macos` | macos-15 | `contents: read`, `actions: read` | none | `test-macos.yml` called on this run's `.dmg`: installs `Glyph.app` into `/Applications` and runs the runtime checks. Must pass |
 | `compat` | ubuntu | `contents: read` | none | The top-sites smoke test on the Linux build, for information, as on main today |
-| `sign` | ubuntu | `contents: read` | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` | Environment `release`. Signs and verifies the three MARs (section 1.4) |
+| `sign` | ubuntu | `contents: read` | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` | Environment `release`. Signs and verifies the four MARs: Windows, Linux and both macOS builds (section 1.4) |
 | `flatpak` | ubuntu | `contents: read` | none | `flatpak.yml` called on the staged Linux tarball: the Flatpak bundle, tested (section 1.8). `sign` waits for it |
 | `publish` | ubuntu | `contents: write` | none | `SHA256SUMS`, notes, the GitHub release (section 1.6) |
 | `feed` | ubuntu | `contents: read` | `GLYPH_FEED_DEPLOY_KEY` | Environment `feed`. Writes the `release` channel's `update.xml` files (section 1.7) |
@@ -154,7 +154,8 @@ in its objdir: `./mach repackage mar --input <package> --mar <objdir>/dist/host/
 |---|---|---|
 | Linux | the `glyph-*.tar.xz` package | `x86_64` |
 | Windows | the `glyph-*.win64.zip` package (not the installer) | `x86_64` |
-| macOS | a `.tar` of `Glyph.app` made in the job from the build's `dist/` (the `.dmg` is not accepted) | `aarch64` |
+| macOS, Apple silicon | a `.tar` of `Glyph.app` made in the job from the disk image (the `.dmg` is not accepted) | `aarch64` |
+| macOS, Intel | the same, from the Intel build | `x86_64` |
 
 `mar.py` reads the MAR's product version from the package's
 `application.ini` (`mar.py:65`), which is Firefox's version (DECISIONS.md,
@@ -180,7 +181,7 @@ or `apply.sh` stops.
 1. runs in environment `release`, so it waits for the owner's approval
    (section 4); the run summary already shows the notes and every artifact's
    SHA-256 when the approval is asked for;
-2. downloads the three unsigned MARs and `mar-tools`: `signmar` and the
+2. downloads the four unsigned MARs and `mar-tools`: `signmar` and the
    shared libraries beside it in the Linux build's `dist/bin`, and the host
    `mar` tool (`dist/host/bin/mar`), which the signature-count, channel and
    version check uses (spikes/updater.md, sections 2.4 and 2.5; #57's
@@ -204,8 +205,18 @@ are `signmar` and `mar` from this same run's Linux build, `certutil` and
 
 ### 1.5 macOS: the `.dmg`, unsigned
 
-- Built natively on `macos-15` for Apple silicon (`aarch64`), as #4 does.
-  Release notes say so: Intel Macs are not supported yet.
+- Two builds, both on `macos-15` Apple-silicon runners, in parallel: Apple
+  silicon (`aarch64`), native, as #4 does, and Intel (`x86_64`),
+  cross-compiled with `--target=x86_64-apple-darwin` (`build/mozconfig.macos`,
+  `GLYPH_MACOS_ARCH`). Two downloads, not one universal app (owner,
+  2026-12-19), so neither build waits for the other. The release notes name
+  both and say how to tell which Mac you have. The Intel build's smoke test
+  runs on a `macos-15-intel` runner (build-macos.yml's `smoke-intel` job)
+  until GitHub retires that image in fall 2027.
+- The macOS run succeeds only if all three jobs pass, `smoke-intel`
+  included. If no Intel runner starts the job (GitHub cancels a job queued
+  for 24 hours) or the job fails, the release's `build-macos` fails and
+  blocks the release, arm64 included.
 - Unsigned (DECISIONS.md, Code signing). The release notes carry the
   approval steps, in the template `scripts/release/notes.md`:
 
@@ -242,15 +253,15 @@ Names follow `v0.1.0-beta.1`'s pattern, with the version of DECISIONS.md, Versio
 | Asset | Example |
 |---|---|
 | Windows installer | `glyph-0.1.1-161.0.1-win64-setup.exe` |
-| macOS disk image | `glyph-0.1.1-161.0.1-macos-arm64.dmg` |
+| macOS disk images | `glyph-0.1.1-161.0.1-macos-arm64.dmg` (Apple silicon), `glyph-0.1.1-161.0.1-macos-x86_64.dmg` (Intel) |
 | Linux tarball | `glyph-0.1.1-161.0.1-linux-x86_64.tar.xz` |
 | Linux Flatpak bundle (section 1.8) | `glyph-0.1.1-161.0.1-linux-x86_64.flatpak` |
-| Signed complete MARs | `glyph-0.1.1-161.0.1-win64.complete.mar`, `-macos-arm64.complete.mar`, `-linux-x86_64.complete.mar` |
+| Signed complete MARs | `glyph-0.1.1-161.0.1-win64.complete.mar`, `-macos-arm64.complete.mar`, `-macos-x86_64.complete.mar`, `-linux-x86_64.complete.mar` |
 | Checksums | `SHA256SUMS`: every file above, in `sha256sum` format |
 
 The `publish` job:
 
-1. writes `SHA256SUMS` over the **signed** MARs, the three packages and the
+1. writes `SHA256SUMS` over the **signed** MARs, the four packages and the
    Flatpak bundle;
 2. fills the notes template: the title "Glyph 1.0.0 (Firefox 162.0)", or
    "Glyph 0.1.1 Beta (Firefox 161.0.1)" before 1.0 ("Beta" is a label until
@@ -289,7 +300,7 @@ Runs in environment `feed`, after `publish`. It:
    attributes Firefox's client reads, each cited in its header: no
    `hashFunction` or `hashValue` (nothing reads them), no `actions` or
    `openURL` (spikes/updater.md, section 3.4). It refuses to offer a macOS
-   update while decision 3 keeps that feed empty;
+   update, Apple silicon or Intel, while decision 3 keeps that feed empty;
 2. checks every MAR URL in those files resolves to a file of the stated size
    (`curl -sIL`), so the feed never points at a missing file;
 3. clones `nich1/glyph-updates` with the deploy key, replaces
@@ -316,11 +327,16 @@ every target the build can ask for:
 | Windows x64 | `WINNT_x86_64-msvc-x64`; `WINNT_x86_64-msvc-aarch64` for Arm PCs running it under emulation; `WINNT_x86_64-msvc-unknown` |
 | Linux x86_64 | `Linux_x86_64-gcc3` |
 | macOS arm64 | `Darwin_aarch64-gcc3` (empty until decision 3 says otherwise) |
+| macOS x86_64 (Intel) | `Darwin_x86_64-gcc3`, also under Rosetta 2 on Apple silicon: macOS adds nothing to the ABI (`UpdateUtils.sys.mjs:1073-1091`) (empty until decision 3 says otherwise) |
 
 A target with no file is a 404, which the client counts as a failed check
 (spikes/updater.md, section 4.4), so every target of both channels exists
 from the day the feed is created, with `<updates></updates>` if nothing is
-offered.
+offered. `Darwin_x86_64-gcc3` came later, with the Intel build: each
+channel's next feed push writes it (`push-feed.sh` replaces every target of
+its channel, `feed.py targets`), the nightly's before any Intel nightly is
+published and the release channel's with the first release that has an
+Intel download.
 
 **Rollback.** There is none: fix forward with a newer build. To stop a bad
 release spreading, the owner runs the feed job's script by hand with `--empty`
@@ -466,7 +482,12 @@ the `nightly` update channel:
    only if the macOS runtime test (`test-macos.yml`) passed for it too
    (`scripts/release/nightly-macos.sh`). A missing or failed Linux or macOS
    build leaves that platform out of the day's nightly; it never stops the
-   Windows one. The Windows and Linux runs it picks are the scheduled ones,
+   Windows one. A macOS run counts as succeeded only if both build jobs and
+   `smoke-intel` passed, so a failed Intel job, or one no Intel runner picks
+   up, leaves that night's nightly without both macOS disk images, arm64
+   included; when the run succeeded but only the Intel artifacts cannot be
+   downloaded (`scripts/release/nightly-download.sh`), only Intel is left
+   out. The Windows and Linux runs it picks are the scheduled ones,
    built with profile-guided optimisation (docs/DECISIONS.md, Channels,
    chosen 2026-12-13; docs/BUILDING.md, "Profile-guided optimisation").
    macOS is built without it, by its own scheduled run at 00:17 UTC, or by
@@ -474,12 +495,13 @@ the `nightly` update channel:
    alone (a push build is skipped for a docs-only commit, so it is not
    always there). If a macOS build passes but its `test-macos.yml` run
    fails, nothing tests that build again by itself, so macOS stays out of
-   the nightlies until `main` moves or someone re-runs that test by hand. The Windows and Linux scheduled builds run once a day at
-   00:17 UTC and skip themselves (the run cancels itself) when main has not
-   changed since the last successful one, and the pick then does nothing. Without a scheduled
-   Windows build of a newer commit that passed the Windows runtime test there
-   is no nightly that day; when main did change, the pick says so with a
-   warning. A merge after 00:17 UTC reaches the next day's nightly.
+   the nightlies until `main` moves or someone re-runs that test by hand.
+   The Windows and Linux scheduled builds run once a day at 00:17 UTC and
+   skip themselves (the run cancels itself) when main has not changed
+   since the last successful one, and the pick then does nothing.
+   Without a scheduled Windows build of a newer commit that passed the
+   Windows runtime test there is no nightly that day; when main did change,
+   the pick says so with a warning. A merge after 00:17 UTC reaches the next day's nightly.
 3. A `sign` job in environment `nightly` (no approval, `main` only) signs
    those MARs with the same key; nightly MARs are stamped `glyph-nightly`,
    so a release install refuses them (error 22, spikes/updater.md, section
@@ -674,8 +696,9 @@ glyph-updates/
       WINNT_x86_64-msvc-unknown/update.xml
       Linux_x86_64-gcc3/update.xml
       Darwin_aarch64-gcc3/update.xml
+      Darwin_x86_64-gcc3/update.xml
     nightly/
-      (the same five)
+      (the same six)
 ```
 
 Only `update.xml` files and the two above. MARs stay release assets in

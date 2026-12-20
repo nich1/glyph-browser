@@ -1,13 +1,29 @@
-# Firefox build options for Glyph on macOS (Apple Silicon).
+# Firefox build options for Glyph on macOS: Apple silicon (arm64) or Intel
+# (x86_64), one architecture per build, picked by GLYPH_MACOS_ARCH.
 # Shares every option in build/mozconfig and adds only what is macOS-specific.
 # fetch.sh unpacks the source into firefox-src/, so the repository root is
 # the parent of $topsrcdir.
 
 . "$topsrcdir/../build/mozconfig"
 
-# Native build on an arm64 Mac. Stating the target keeps the output Apple
-# Silicon even if this file is ever used on an Intel host.
-ac_add_options --target=aarch64-apple-darwin
+# The CPU the build is for. Both are built on an Apple-silicon Mac
+# (build-macos.yml): aarch64 natively, x86_64 cross-compiled for Intel Macs
+# with the same bootstrapped clang, lld and macOS SDK; Rust needs rustup's
+# x86_64-apple-darwin standard library, which build-macos.yml adds. Stating
+# the target keeps the output what was asked for whatever the host. Unset
+# means aarch64, Glyph's first macOS build; anything else stops the build.
+case "${GLYPH_MACOS_ARCH:-aarch64}" in
+  aarch64)
+    ac_add_options --target=aarch64-apple-darwin
+    ;;
+  x86_64)
+    ac_add_options --target=x86_64-apple-darwin
+    ;;
+  *)
+    echo "build/mozconfig.macos: GLYPH_MACOS_ARCH is '$GLYPH_MACOS_ARCH'; it must be aarch64, x86_64 or unset" >&2
+    exit 1
+    ;;
+esac
 
 # Code signing is deferred (docs/DECISIONS.md). The bootstrapped lld ad-hoc
 # signs each binary it links, which is all macOS needs to run the build on the

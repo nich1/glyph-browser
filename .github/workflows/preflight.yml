@@ -65,10 +65,20 @@ jobs:
             runner: macos-15
             mozconfig: build/mozconfig.macos
             objdir: obj-glyph
+            macos-arch: aarch64
+          # The Intel Mac build, cross-compiled on the same arm64 runner
+          # (build-macos.yml).
+          - platform: macos-x86_64
+            runner: macos-15
+            mozconfig: build/mozconfig.macos
+            objdir: obj-glyph
+            macos-arch: x86_64
     env:
       PLATFORM: ${{ matrix.platform }}
       MOZCONFIG_FILE: ${{ matrix.mozconfig }}
       OBJDIR: ${{ matrix.objdir }}
+      # build/mozconfig.macos's CPU; empty (unused) for Linux and Windows.
+      GLYPH_MACOS_ARCH: ${{ matrix.macos-arch }}
     steps:
       - name: Start the clock
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
@@ -173,9 +183,9 @@ jobs:
 
       # From build-macos.yml: the SDK Firefox pins is gone (#159), so
       # scripts/macos-sdk.py installs one Apple still serves and bootstrap
-      # skips the SDK.
+      # skips the SDK. Both macOS entries (arm64 and Intel) use it.
       - name: Unpack the macOS SDK
-        if: steps.mozconfig.outputs.present == 'true' && matrix.platform == 'macos'
+        if: steps.mozconfig.outputs.present == 'true' && runner.os == 'macOS'
         run: |
           sdk="$(python3 scripts/macos-sdk.py install firefox-src "$HOME/.mozbuild")"
           echo "MACOS_SDK_DIR=$sdk" >> "$GITHUB_ENV"
@@ -185,7 +195,7 @@ jobs:
         working-directory: firefox-src
         run: |
           start=$(date +%s)
-          if [[ "$PLATFORM" == macos ]]; then
+          if [[ "$RUNNER_OS" == macOS ]]; then
             ./mach --no-interactive bootstrap --application-choice browser --exclude MacOSX27.2.sdk
           else
             ./mach --no-interactive bootstrap --application-choice browser
@@ -195,6 +205,15 @@ jobs:
             # and its Windows standard library come from rustup, at the
             # version build-windows.yml uses (build/rust-version.win64).
             bash "$GITHUB_WORKSPACE/scripts/ci/rust-toolchain.sh"
+          fi
+          # As build-macos.yml: bootstrap adds no macOS Rust targets.
+          if [[ "$PLATFORM" == macos-x86_64 ]]; then
+            rustup target add x86_64-apple-darwin
+            # An x86 target needs nasm for AV1, FFVPX, JPEG and VPX
+            # (toolkit/moz.configure:2660-2672 at 162.0.1), which bootstrap on
+            # this arm64 host does not fetch; Homebrew's is on PATH.
+            command -v nasm > /dev/null || brew install nasm
+            nasm -v
           fi
           echo "BOOTSTRAP_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
 

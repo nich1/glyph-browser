@@ -33,9 +33,9 @@ build's) and its MAR is glyph-<display version>-<platform>.complete.mar. The
 nightly's TAG is `nightly`, its display version is optional and its MAR is
 glyph-nightly-<YYYYMMDD>-<sha7>-<platform>.complete.mar (docs/release.md,
 sections 1.6 and 2). Complete MARs only, no partial ones (docs/DECISIONS.md,
-Updates). macOS is always empty until the owner has tested a real update on
-a Mac (docs/DECISIONS.md, Releases), so this script refuses to offer one
-there.
+Updates). macOS, Apple silicon and Intel alike, is always empty until the
+owner has tested a real update on a Mac (docs/DECISIONS.md, Releases), so
+this script refuses to offer one there.
 
 Why each attribute is written: the Firefox 161.0.1 client code that reads
 it, at FIREFOX_161_0_1_RELEASE on hg.mozilla.org. U is
@@ -100,8 +100,11 @@ CHANNELS = ("release", "nightly")
 # (build/moz.configure/toolchain.configure:2512-2520); on Windows it gains
 # "-" and the machine's CPU from GetNativeSystemInfo, or "unknown"
 # (UpdateUtils.sys.mjs:1005-1071, :1081-1084). x86 and IA64 Windows cannot
-# run an x64 build. docs/release.md, section 1.7, has the table. The keys
-# are the platform names in the release's asset names (section 1.6).
+# run an x64 build. macOS adds nothing to the ABI (UpdateUtils.sys.mjs:
+# 1073-1091 at 162.0.1), so the Intel build asks for Darwin_x86_64-gcc3, also
+# when it runs under Rosetta 2 on Apple silicon (the ABI is the build's, not
+# the machine's). docs/release.md, section 1.7, has the table. The keys are
+# the platform names in the release's asset names (section 1.6).
 TARGETS = {
     "win64": (
         "WINNT_x86_64-msvc-x64",
@@ -110,11 +113,12 @@ TARGETS = {
     ),
     "linux-x86_64": ("Linux_x86_64-gcc3",),
     "macos-arm64": ("Darwin_aarch64-gcc3",),
+    "macos-x86_64": ("Darwin_x86_64-gcc3",),
 }
 
-# Platforms whose feed may offer an update. macOS stays empty until the
-# owner has tested a real update on a Mac (decision of 2026-12-07).
-OFFERS_UPDATES = {"win64": True, "linux-x86_64": True, "macos-arm64": False}
+# Platforms whose feed may offer an update. macOS, both builds, stays empty
+# until the owner has tested a real update on a Mac (decision of 2026-12-07).
+OFFERS_UPDATES = {"win64": True, "linux-x86_64": True, "macos-arm64": False, "macos-x86_64": False}
 
 # The update URL every build asks (patches/updater/010-update-url.patch).
 # %CHANNEL% is the default branch's app.update.channel
@@ -370,12 +374,13 @@ def selftest():
         "win64": ("WINNT_x86_64-msvc-x64", "WINNT_x86_64-msvc-aarch64", "WINNT_x86_64-msvc-unknown"),
         "linux-x86_64": ("Linux_x86_64-gcc3",),
         "macos-arm64": ("Darwin_aarch64-gcc3",),
+        "macos-x86_64": ("Darwin_x86_64-gcc3",),
     }, f"the target list changed: {TARGETS}")
     expect(CHANNELS == ("release", "nightly"), f"the channels changed: {CHANNELS}")
-    expect(OFFERS_UPDATES == {"win64": True, "linux-x86_64": True, "macos-arm64": False},
+    expect(OFFERS_UPDATES == {"win64": True, "linux-x86_64": True, "macos-arm64": False, "macos-x86_64": False},
            f"which platforms offer updates changed: {OFFERS_UPDATES}")
     paths = sorted(feed_path(c, t).replace(os.sep, "/") for c in CHANNELS for ts in TARGETS.values() for t in ts)
-    expect(len(set(paths)) == 10, f"expected 10 feed paths, got {paths}")
+    expect(len(set(paths)) == 12, f"expected 12 feed paths, got {paths}")
     expect(feed_url("release", "Linux_x86_64-gcc3")
            == "https://nich1.github.io/glyph-updates/update/release/Linux_x86_64-gcc3/update.xml",
            f"the feed URL is {feed_url('release', 'Linux_x86_64-gcc3')}")
@@ -512,6 +517,7 @@ def selftest():
         refuses(mk(channel="Release"), "is not one of", "channel Release")
         refuses(mk(platform="win32"), "is not one of", "platform win32")
         refuses(mk(platform="macos-arm64"), "stays empty", "an update for macOS")
+        refuses(mk(platform="macos-x86_64"), "stays empty", "an update for Intel Macs")
 
         # The update version (#68): Firefox's three numbers, then a build number.
         bad_app = "is not Firefox's version and a build number"

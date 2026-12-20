@@ -254,7 +254,8 @@ jobs:
           set -euo pipefail
           [[ "$STEM" =~ ^nightly-[0-9]{8}-[0-9a-f]{7}$ ]] || { echo "Bad stem '$STEM'." >&2; exit 1; }
           # Each artifact into the folder scripts/release/stage.sh reads; a
-          # macOS build whose artifacts can't be downloaded is left out.
+          # macOS build (Apple silicon or Intel, both from build-macos.yml's
+          # one run) whose artifacts can't be downloaded is left out.
           bash scripts/release/nightly-download.sh --windows "$WINDOWS" --linux "$LINUX" --macos "$MACOS" --to dl
           # The packages renamed to the stem, each MAR the build named for
           # this commit (so a MAR of another commit cannot slip in), and the
@@ -508,6 +509,10 @@ jobs:
               echo "**macOS** (Apple silicon): \`glyph-$STEM-macos-arm64.dmg\`. It isn't signed by Apple: the first time you open it, macOS stops it. Choose Done, then open System Settings, Privacy & Security, and choose Open Anyway next to the message about Glyph. A Mac nightly doesn't update itself: download the next one by hand."
               echo
             fi
+            if [ -f "out/glyph-$STEM-macos-x86_64.dmg" ]; then
+              echo "**macOS** (Intel): \`glyph-$STEM-macos-x86_64.dmg\`. Not sure which Mac you have? Apple menu, About This Mac: \"Chip\" means Apple silicon, \"Processor\" means Intel. It isn't signed by Apple either: the first time you open it, choose Done, then Open Anyway in System Settings, Privacy & Security. It doesn't update itself."
+              echo
+            fi
             echo "**Updates.** An installed nightly checks for the next nightly every 6 hours, downloads it in the background and installs it when you restart Glyph. The \`.complete.mar\` files are those updates, signed with Glyph's key. The Linux tarball updates itself too; macOS doesn't yet."
             echo
             if [ "$FLATPAK" = success ]; then
@@ -526,6 +531,10 @@ jobs:
             if [ -f "out/glyph-$STEM-macos-arm64.dmg" ]; then
               echo
               echo "The macOS disk image is from run $MACOS, of the same commit; the macOS runtime test passed for it."
+            fi
+            if [ -f "out/glyph-$STEM-macos-x86_64.dmg" ]; then
+              echo
+              echo "The Intel macOS disk image is from the same run $MACOS; its smoke test on an Intel Mac passed in that run."
             fi
           } > notes.md
           cat notes.md

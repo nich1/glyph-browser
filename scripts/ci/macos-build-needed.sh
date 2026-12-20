@@ -7,7 +7,8 @@
 #
 # Prints "true" or "false" on stdout, and why on stderr. False when another
 # push or scheduled run of build-macos.yml on main built SHA and succeeded,
-# has not finished, or is a scheduled run whose build job failed: a head
+# has not finished, or is a scheduled run one of whose build jobs (arm64,
+# x86_64) failed: a head
 # whose scheduled build failed is not built again every day, while a new
 # commit, a push build that failed, or a scheduled run that failed only in
 # its `changed` job (a gh error, a cancel that did not happen) still gets a
@@ -40,10 +41,13 @@ needed() {
     if [[ "$status" != completed || "$conclusion" == success ]]; then
       found="$found $id ($event, $status, $conclusion)"
     elif [[ "$event" == schedule && "$conclusion" == failure ]]; then
+      # The build jobs are the matrix rows "build (macos-arm64)" and
+      # "build (macos-x86_64)"; one conclusion per line. Any of them failing
+      # counts; smoke-intel failing alone does not.
       local build
       build="$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" \
-        --jq '.jobs[] | select(.name == "build") | .conclusion')" || die "gh could not list the jobs of run $id."
-      if [[ "$build" == failure ]]; then
+        --jq '.jobs[] | select(.name | startswith("build (")) | .conclusion')" || die "gh could not list the jobs of run $id."
+      if grep -qx failure <<<"$build"; then
         found="$found $id ($event, its build failed)"
       fi
     fi
@@ -64,7 +68,7 @@ selftest() {
   trap "rm -rf '$t'" EXIT
   mkdir -p "$t/bin"
   # A stand-in gh: prints $GH_DATA/runs, or for a run's jobs
-  # $GH_DATA/jobs-<id> (the build job's conclusion), as the script's --jq
+  # $GH_DATA/jobs-<id> (the build jobs' conclusions, "," for a new line), as the script's --jq
   # does; fails if $GH_DATA/fail exists, or for jobs if $GH_DATA/failjobs.
   cat > "$t/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -86,7 +90,7 @@ GH
     rm -rf "$t/d"; mkdir -p "$t/d"; : > "$t/d/log"
     if [[ "${1:-}" == FAIL ]]; then : > "$t/d/fail"; shift; fi
     if [[ "${1:-}" == FAILJOBS ]]; then : > "$t/d/failjobs"; shift; fi
-    while [[ "${1:-}" == jobs-* ]]; do echo "${1#*=}" > "$t/d/${1%%=*}"; shift; done
+    while [[ "${1:-}" == jobs-* ]]; do echo "${1#*=}" | tr , '\n' > "$t/d/${1%%=*}"; shift; done
     printf '%s\n' "$@" > "$t/d/runs"
     out="$(env PATH="$t/bin:$PATH" GH_DATA="$t/d" bash "$here/macos-build-needed.sh" --sha "$sha" --run-id 9 --repo nich1/glyph-browser 2> "$t/err")" || rc=$?
     if [[ "$expect" == ok && $rc -ne 0 ]] || [[ "$expect" == fail && $rc -eq 0 ]]; then
@@ -101,12 +105,14 @@ GH
   run "a push build succeeded" ok false "9 schedule in_progress null" "5 push completed success"
   run "a push build is running" ok false "5 push in_progress null"
   run "a scheduled build succeeded" ok false "4 schedule completed success"
-  run "a scheduled build failed: not again" ok false jobs-4=failure "4 schedule completed failure"
-  if grep -qF "actions/runs/4/jobs" "$t/d/log" && grep -qF 'select(.name == "build")' "$t/d/log"; then
-    echo "ok   the failed run's build job is read by name"
+  run "a scheduled build failed: not again" ok false jobs-4=success,failure "4 schedule completed failure"
+  if grep -qF "actions/runs/4/jobs" "$t/d/log" && grep -qF 'select(.name | startswith("build ("))' "$t/d/log"; then
+    echo "ok   the failed run's build jobs are read by name"
   else
-    echo "FAIL the failed run's build job not read by name:"; sed 's/^/  /' "$t/d/log"; fails=$((fails + 1))
+    echo "FAIL the failed run's build jobs not read by name:"; sed 's/^/  /' "$t/d/log"; fails=$((fails + 1))
   fi
+  run "only the arm64 build failed: not again" ok false jobs-4=failure,success "4 schedule completed failure"
+  run "both builds passed, smoke-intel failed: build" ok true jobs-4=success,success "4 schedule completed failure"
   run "a scheduled run failed only in changed: build" ok true jobs-4=skipped "4 schedule completed failure"
   run "a scheduled run whose build job was cancelled: build" ok true jobs-4=cancelled "4 schedule completed failure"
   run "only a push build failed: build" ok true jobs-5=failure "5 push completed failure"
