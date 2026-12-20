@@ -83,10 +83,10 @@ if (locked) {
 const before = P.getBoolPref(name);
 const hadUserValue = P.prefHasUserValue(name);
 P.setBoolPref(name, allow);
-const timeout = P.getIntPref("network.http.connection-timeout");
-P.setIntPref("network.http.connection-timeout", 5);
-let error = null, status = null;
+let error = null, status = null, timeout = null;
 try {
+  timeout = P.getIntPref("network.http.connection-timeout");
+  P.setIntPref("network.http.connection-timeout", 5);
   status = (await Utils.fetch(url)).status;
 } catch (e) {
   error = String(e);
@@ -103,7 +103,9 @@ try {
   if (locked) {
     P.lockPref(name);
   }
-  P.setIntPref("network.http.connection-timeout", timeout);
+  if (timeout !== null) {
+    P.setIntPref("network.http.connection-timeout", timeout);
+  }
 }
 return { url, status, error, before, hadUserValue, userValueAfter: P.prefHasUserValue(name), locked,
          relocked: P.prefIsLocked(name) };

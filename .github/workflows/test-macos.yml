@@ -3,8 +3,9 @@
 # disk image (glyph-macos) on macos-15, and the Intel one
 # (glyph-macos-x86_64) on macos-15-intel, a real Intel Mac, not under
 # Rosetta 2. build-macos.yml only smoke-tests its builds; each row of this
-# job takes one build's disk image, checks its layout and CPU, installs Glyph.app into /Applications as
-# the README says (drag it from the disk image), and runs
+# job takes one build's disk image, checks its layout and CPU, installs
+# Glyph.app into /Applications as the README says (drag it from the disk
+# image), and runs
 # scripts/check-package.py --run on the installed app, whose first start
 # checks that the profile is made in ~/Library/Application Support/Glyph and
 # nothing in Firefox's folders. Then every runtime check in tests/runtime that
@@ -21,7 +22,8 @@
 #
 # macOS results do not gate merges (docs/BUILDING.md). nightly.yml publishes
 # a macOS build only if this test passed for it, and release.yml calls this
-# (workflow_call) on its own macOS build (docs/release.md, sections 1.2 and 2).
+# (workflow_call) on its own two macOS builds (docs/release.md, sections 1.2
+# and 2).
 # The run passes only if both rows pass, so an Intel failure leaves both disk
 # images out of that night's nightly and blocks a release, as a failure of
 # build-macos.yml's Intel build or smoke-intel job already does.
@@ -88,6 +90,9 @@ jobs:
   # Picks the one build run both rows test, so they cannot pick two
   # different runs of main.
   pick:
+    # A name of its own: nightly.yml has a job called pick too, and
+    # `gh pr checks` lists jobs without their workflow's name.
+    name: pick macOS build
     # Only builds of main itself, or one picked by hand or by a pull request
     # of this repository (checked in "Pick the build"). A called run tests its
     # caller's own build.
@@ -572,15 +577,24 @@ jobs:
           echo ok > "$dir/index.html"
           # Server and client both of the group, as the browser and the
           # checks' harness are.
-          "$RUNNER_TEMP/guarded" python3 -m http.server 8765 --bind 127.0.0.1 --directory "$dir" > "$RUNNER_TEMP/server.log" 2>&1 &
+          # A plain socketserver.TCPServer, not `python3 -m http.server`:
+          # http.server's HTTPServer.server_bind calls socket.getfqdn() on the
+          # address between bind and listen (Lib/http/server.py:146-150, then
+          # Lib/socketserver.py:457-458 and 487, CPython 3.14.7, the runner's
+          # Homebrew Python). On macos-15-intel `python3 -m http.server` did
+          # not listen within 20 s and answered about 35 s after it started
+          # (run 50655201986); a request before listen() times out.
+          "$RUNNER_TEMP/guarded" python3 -c 'import functools, http.server, socketserver, sys
+          handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+          socketserver.TCPServer(("127.0.0.1", 8765), handler).serve_forever()' "$dir" > "$RUNNER_TEMP/server.log" 2>&1 &
           server=$!
-          # Until the server listens, up to 60 s: on macos-15-intel it did not
-          # listen within 20 s, and answered about 35 s after it started
-          # (run 50655201986); a request before that times out.
-          for _ in $(seq 60); do
+          start=$(date +%s)
+          # Until the server listens, up to 20 s.
+          for _ in $(seq 20); do
             sudo lsof -nP -iTCP:8765 -sTCP:LISTEN > /dev/null 2>&1 && break
             sleep 1
           done
+          echo "The server listened, or the wait ended, $(( $(date +%s) - start )) s after it started."
           sudo lsof -nP -iTCP:8765 -sTCP:LISTEN || echo "Nothing listens on 127.0.0.1:8765."
           before="$(blocked)" crc=0
           got="$("$RUNNER_TEMP/guarded" /usr/bin/curl -sS --max-time 5 http://127.0.0.1:8765/index.html)" || crc=$?
@@ -594,7 +608,7 @@ jobs:
             sudo pfctl -s Anchors 2>&1 | grep -vi altq || true
           fi
           kill "$server" || true
-          pkill -f "http.server 8765" || true
+          pkill -f "socketserver.TCPServer" || true
           [ "$got" = ok ] || { echo "The guarded curl could not reach 127.0.0.1 behind the rule (got \"$got\")." >&2; exit 1; }
           echo "Guarded processes reach 127.0.0.1, and the rule refuses them everywhere else."
 

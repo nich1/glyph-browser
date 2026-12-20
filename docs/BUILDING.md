@@ -359,8 +359,8 @@ check on the installed copy. Last, the compatibility smoke test, for information
 that built it, where Glyph has already started. `.github/workflows/test-macos.yml`
 runs the runtime checks on both disk images, the Apple-silicon one on a fresh
 `macos-15` runner and the Intel one on a fresh `macos-15-intel` runner (a
-matrix, `runtime (macos-arm64)` and `runtime (macos-x86_64)`, after a `pick`
-job that chooses the one build run both test), after each successful
+matrix, `runtime (macos-arm64)` and `runtime (macos-x86_64)`, after a `pick
+macOS build` job that chooses the one build run both test), after each successful
 macOS build of `main` (push or scheduled), or by hand with the run id of any
 macOS build of a branch here (`gh workflow run test-macos.yml --ref <branch>
 -f run-id=<id>`; never a fork's), or called by `release.yml` on that run's
