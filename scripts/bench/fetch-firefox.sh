@@ -6,7 +6,10 @@
 #
 #   scripts/bench/fetch-firefox.sh <dest> [win64|linux-x86_64]
 #
-# The platform defaults to win64.
+# The platform defaults to win64. GLYPH_BENCH_FIREFOX_VERSION, when set,
+# takes the place of ./version: scripts/bench/run-on-pc.ps1 sets it to the
+# Firefox version of the Glyph build it measures (Glyph 1.0 is on 162.0),
+# so the control is always the same Firefox version. CI does not set it.
 # Verification works like scripts/fetch.sh: SHA512SUMS must carry a valid
 # signature by the key in keys/ (its fingerprint is read from fetch.sh, so
 # there is one copy of it), and the installer must match its line there.
@@ -22,7 +25,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 dest="${1:?usage: fetch-firefox.sh <dest> [win64|linux-x86_64]}"
 platform="${2:-win64}"
-version="$(tr -d '[:space:]' < "$root/version")"
+version="${GLYPH_BENCH_FIREFOX_VERSION:-$(tr -d '[:space:]' < "$root/version")}"
 [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "fetch-firefox.sh: bad version '$version'" >&2; exit 1; }
 expected_fpr="$(sed -nE 's/^expected_fpr="([0-9A-F]{40})"$/\1/p' "$root/scripts/fetch.sh")"
 [[ -n "$expected_fpr" ]] || { echo "fetch-firefox.sh: no expected_fpr in scripts/fetch.sh" >&2; exit 1; }
