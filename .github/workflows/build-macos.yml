@@ -3,9 +3,11 @@
 # with --target=x86_64-apple-darwin, build/mozconfig.macos). Two separate
 # downloads, not one universal app, so neither build waits for the other
 # (owner, 2026-12-19). Unsigned apart from the ad-hoc signatures the linker
-# adds; records time and disk use. On a Mac rather than cross-compiled from
-# Linux: Apple's SDK licence only covers Apple hardware, and the build can be
-# smoke tested on the runner, the Intel one under Rosetta 2.
+# adds to the arm64 build (the x86_64 build's codesign -dv says "not signed at
+# all", run 50549410170); records time and disk use. On a Mac rather than
+# cross-compiled from Linux: Apple's SDK licence only covers Apple hardware,
+# and the arm64 build can be smoke tested on its runner. The Intel build is
+# smoke tested on an Intel runner (the smoke-intel job).
 # (Spike S1 started this file: can a free runner build Firefox for macOS?)
 name: Build (macOS)
 
@@ -129,7 +131,7 @@ jobs:
           echo "CPUs: $(sysctl -n hw.ncpu), RAM: $(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 )) GB"
           xcode-select -p
           df -h "$HOME"
-          # Rosetta 2 runs the Intel build's smoke test on this arm64 runner.
+          # Rosetta 2 starts the Intel build (--version) on this arm64 runner.
           if arch -x86_64 /usr/bin/true 2> /dev/null; then echo "Rosetta 2: present"; else echo "Rosetta 2: absent"; fi
 
       # GitHub lists 14 GB of SSD for this runner, but runs have shown about
@@ -229,9 +231,13 @@ jobs:
       # executable's from --with-app-name (Contents/MacOS/glyph: CFBundleExecutable
       # is @MOZ_APP_NAME@ in browser/app/macbuild/Contents/Info.plist.in).
       # macOS has no `timeout`; perl's alarm stands in.
-      # The Intel build runs here under Rosetta 2, which macOS uses for an
-      # x86_64-only executable on Apple silicon; it fails without it rather
-      # than skipping, so an untested build is never uploaded as tested.
+      # The Intel build is only started here with --version, under Rosetta 2
+      # (it fails without Rosetta rather than skipping). Its full smoke test
+      # runs on a real Intel Mac in the smoke-intel job below: under Rosetta
+      # the headless screenshot was written, then the browser aborted on
+      # shutdown inside Rosetta itself ("assertion failed
+      # [arm_interval().contains(address)]", CodeFragmentMetadata.cpp:53;
+      # run 50549410170).
       - name: Smoke test
         working-directory: firefox-src
         run: |
@@ -253,6 +259,10 @@ jobs:
           fi
           codesign -dv "$app/Contents/MacOS/glyph" 2>&1 || true
           "$app/Contents/MacOS/glyph" --version
+          if [[ "$GLYPH_MACOS_LIPO" != "$(uname -m)" ]]; then
+            echo "The $GLYPH_MACOS_LIPO build started under Rosetta 2; its runtime smoke test is the smoke-intel job, on an Intel runner."
+            exit 0
+          fi
           with_timeout 120 "$app/Contents/MacOS/glyph" --headless \
             --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
           test -s "$RUNNER_TEMP/about-blank.png"
@@ -391,3 +401,56 @@ jobs:
           path: ${{ runner.temp }}/update/
           retention-days: 7
           if-no-files-found: error
+
+  # The Intel build's smoke test, on a real Intel Mac: the disk image the
+  # build job uploaded mounts, its app starts (--version, a headless
+  # screenshot) and scripts/check-package.py --run finds Glyph's files in it
+  # and in effect, as the build job checks the arm64 app. GitHub's last Intel
+  # image, macos-15-intel, goes in fall 2027 (see the build job's runner
+  # comment); without it this test would have to run under Rosetta 2 again.
+  smoke-intel:
+    name: smoke test (macos-x86_64 on Intel)
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-macos-x86_64
+          path: ${{ runner.temp }}/dl
+
+      - name: Smoke test on Intel
+        run: |
+          set -euo pipefail
+          with_timeout() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          sw_vers
+          echo "CPU: $(uname -m), $(sysctl -n machdep.cpu.brand_string)"
+          [[ "$(uname -m)" == x86_64 ]] || { echo "This runner is $(uname -m), not an Intel Mac." >&2; exit 1; }
+          dmg="$(scripts/ci/one-file.sh "$RUNNER_TEMP/dl/*.dmg")"
+          mnt="$RUNNER_TEMP/dmg"
+          mkdir -p "$mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          app="$(scripts/ci/one-file.sh "$mnt/*.app")"
+          lipo -archs "$app/Contents/MacOS/glyph"
+          "$app/Contents/MacOS/glyph" --version
+          with_timeout 120 "$app/Contents/MacOS/glyph" --headless \
+            --screenshot "$RUNNER_TEMP/about-blank.png" about:blank
+          test -s "$RUNNER_TEMP/about-blank.png"
+          python3 scripts/check-package.py "$app" --run
+          hdiutil detach "$mnt"
+
+      - name: Startup diagnostics
+        if: failure()
+        run: |
+          for dir in ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports; do
+            echo "== $dir"
+            find "$dir" -type f -mmin -60 2>/dev/null | while IFS= read -r f; do
+              echo "--- $f"
+              head -c 6000 "$f"; echo
+            done
+          done

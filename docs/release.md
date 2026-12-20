@@ -207,7 +207,8 @@ are `signmar` and `mar` from this same run's Linux build, `certutil` and
   `GLYPH_MACOS_ARCH`). Two downloads, not one universal app (owner,
   2026-12-19), so neither build waits for the other. The release notes name
   both and say how to tell which Mac you have. The Intel build's smoke test
-  runs under Rosetta 2 on the arm64 runner, not on an Intel Mac.
+  runs on a `macos-15-intel` runner (build-macos.yml's `smoke-intel` job)
+  until GitHub retires that image in fall 2027.
 - Unsigned (DECISIONS.md, Code signing). The release notes carry the
   approval steps, in the template `scripts/release/notes.md`:
 
