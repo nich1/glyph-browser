@@ -116,6 +116,134 @@ and its own-defaults video when every error of it is a refused `play()`
 hang or any other error still fails the job, and the summary names the
 allowed one under "Allowed to give no result".
 
+## On your own PC
+
+`scripts/bench/run-on-pc.ps1` runs the same harness on a Windows PC, for
+the owner's final run (owner's decision of 2026-12-13: CI plus a final run
+on the owner's own PC, on demand). It calls the same `bench.py run` and
+`size.py report` as the workflow's manual run, with the same defaults
+(Glyph, Firefox, LibreWolf and Chrome; settings `both`; startup, memory and
+Speedometer; three rounds), and writes `results.json` and `summary.md` in
+the same format as the `bench-results` artifact. A PC run and a CI run can
+so be read with the same tools; `results.json`'s `runner` names the PC's
+CPU and memory, and its `source` starts with `PC run:`.
+
+From a clone of this repository, in PowerShell (Windows PowerShell 5.1 or
+PowerShell 7), first check what it needs, without downloading or running
+anything:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bench\run-on-pc.ps1 -CheckOnly
+```
+
+then run it the same way without `-CheckOnly`. `Get-Help
+scripts\bench\run-on-pc.ps1 -Full` lists every option. `-ExecutionPolicy
+Bypass` applies to that one command only; nothing changes the PC's policy.
+
+**What it needs** (it checks each and stops with a message naming what is
+missing). None of it needs administrator rights except, possibly, 7-Zip's
+installer; the script itself never asks for them:
+
+- 64-bit Windows 10 or 11;
+- Python 3.10 or newer (python.org, "Install for me only"). `bench.py` and
+  `size.py` use only Python's standard library; their selftests pass on
+  3.14;
+- Git for Windows: its own `bash.exe` (never WSL's) runs the same download
+  and verification scripts CI runs, with its `curl`, `gpg`, `sha256sum` and
+  `sha512sum`;
+- 7-Zip (`7z.exe` on `PATH` or in its usual folders), which those scripts
+  use to unpack Firefox's installer and LibreWolf's zip;
+- GitHub CLI (`gh`), signed in by the owner (`gh auth login`), only to
+  download a Glyph build from CI. The script never signs in itself, reads no
+  stored credential and passes no token;
+- Google Chrome installed, to measure Chrome. The script uses the installed
+  copy and never installs or updates it; without one, Chrome is left out
+  with a warning;
+- about 5 GB free where the work folder is (checked; the space a run uses
+  was not measured on a PC), a PC that is plugged in, and every browser
+  closed: the script stops while `chrome`, `firefox`, `glyph`, `librewolf` or
+  `msedge` runs, unless given `-AllowRunningBrowsers`. A run of the defaults
+  took about an hour on a GitHub runner (runs 50645242738 and 50645260981,
+  below); a PC may differ.
+
+**Which Glyph.** One of:
+
+- by default, the `glyph-windows-x64` artifact of the latest successful
+  scheduled (nightly, PGO) "Build (Windows x64)" run of main, the build the
+  nightly benchmark measures; `-GlyphRun ID` picks another run. Downloaded
+  with `gh run download` from github.com. GitHub artifacts carry no
+  signature: what vouches for it is the owner's signed-in `gh` over HTTPS
+  from this repository's own run, which the script checks is a successful
+  "Build (Windows x64)" run. It prints the zip's SHA-256;
+- `-GlyphPackage FILE`: a Glyph package zip already on the PC (the
+  artifact's `glyph-*.win64.zip`), optionally checked against
+  `-GlyphSha256`;
+- `-GlyphExe PATH`: an installed Glyph. Its folder is copied into the work
+  folder and the copy is measured, so the installed Glyph is never started
+  and its updater state is untouched.
+
+Firefox is then fetched at the version the Glyph build is based on (its
+`application.ini`), not this checkout's `version` file, so the control
+always matches: an installed Glyph 1.0 (Firefox 162.0) is measured against
+Firefox 162.0. `fetch-firefox.sh` takes that version from
+`GLYPH_BENCH_FIREFOX_VERSION`, which only this script sets.
+
+**What it downloads, from where, checked how.** The same scripts as CI,
+unchanged in what they check:
+
+| What | From | Checked by |
+|---|---|---|
+| Glyph (unless `-GlyphPackage` or `-GlyphExe`) | github.com, this repository's Actions artifact | `gh` over HTTPS; the run must be a successful "Build (Windows x64)" run |
+| Firefox | archive.mozilla.org | `fetch-firefox.sh`: `SHA512SUMS` signed by the key in `keys/`, the installer against `SHA512SUMS` |
+| LibreWolf | dl.librewolf.net | `fetch-librewolf.sh`: the pinned SHA-256, the published `.sha256sum` and the signature by the pinned key |
+| Speedometer 3.1 | github.com/WebKit/Speedometer | `fetch-speedometer.sh`: git checks the pinned commit's hash |
+| JetStream, MotionMark, the video (only when `-Metrics` names them) | as in the table under "What is compared" | `fetch-benchmark.sh` |
+
+Every measured page is then served from 127.0.0.1, as on CI; the browsers'
+own background traffic (Firefox's update check, Chrome's component
+updates, LibreWolf installing uBlock Origin on each new profile) happens as
+it does on CI.
+
+**Where it writes.**
+
+- A work folder, `%TEMP%\glyph-bench-<date-time>` (`-WorkDir`): the
+  downloads, the unpacked browsers and, because the script points `TEMP`,
+  `TMP` and `TMPDIR` there for the run, every profile `bench.py` makes and
+  the throwaway `gpg` keyrings of the fetch scripts. It is deleted at the
+  end, also when the run fails or is stopped with Ctrl+C (`-KeepWorkDir`
+  keeps it), after any process still running from it is ended.
+- The results, `%USERPROFILE%\glyph-bench\<date-time>` (`-OutDir`):
+  `results.json`, `summary.md` and `outside-work-folder.md`.
+
+**Your own browsers are never touched.** Every launch gets a new, empty
+profile folder in the work folder (`--user-data-dir` for Chrome, `-profile`
+for the others), so no real profile, saved password, cookie or history is
+read or written, and nothing reads Windows' Credential Manager. The
+real-site measurement (`sites`) cannot run: its replay adds a certificate
+authority to Windows' Root store, which `bench.py` does only on a GitHub
+runner (`may_trust_ca`; Replay, below), and the script refuses `sites`
+before downloading anything.
+
+What the browsers themselves write outside their profile was not audited.
+So that nothing goes unseen, the script writes `outside-work-folder.md`:
+files changed under `%APPDATA%` and `%LOCALAPPDATA%`'s `Mozilla`, `Glyph`,
+`LibreWolf` and `Google\Chrome\User Data` folders and under any
+`Mozilla*`, `Glyph*` or `LibreWolf*` folder in `%ProgramData%` (where
+Firefox-family builds keep update state) since the run started; registry
+keys added under `HKCU\Software\Mozilla`, `Glyph`, `LibreWolf` and
+`Google\Chrome`; and scheduled tasks added. It lists them and deletes none:
+the same places hold the owner's own browsers' state.
+
+While it runs, the script asks Windows not to sleep or turn the display
+off (`SetThreadExecutionState`, for its own process; undone at the end).
+
+**Comparing with CI.** The PC is not a GitHub runner: it likely has a GPU (then
+MotionMark measures hardware drawing, not the software fallback), a
+different CPU, other programs and its own Chrome version. Compare each
+browser's median as a share of Firefox's in the same run, as "PGO before
+and after" does for runs on different CPUs, rather than raw numbers across
+machines.
+
 ## What is compared
 
 | Browser | Where it comes from |

@@ -546,6 +546,55 @@ check_bench_profile() {
 # selftest uses throwaway keys.
 check_fetch_librewolf() { run_bash_selftest scripts/bench/fetch-librewolf.sh; }
 
+# PowerShell scripts (scripts/bench/run-on-pc.ps1, run on the owner's own PC)
+# parse, and are ASCII only: Windows PowerShell 5.1 reads a file without a
+# byte-order mark in the system's code page, so any other character would
+# be read as something else. Parsed with pwsh (on CI's Ubuntu runner) or
+# Windows PowerShell. First proves it reports a file with a syntax error and
+# one with a non-ASCII character.
+check_powershell() {
+  local name="PowerShell scripts parse and are ASCII" ps="" files=() f out tmp
+  if command -v pwsh > /dev/null 2>&1; then ps=pwsh
+  elif command -v powershell.exe > /dev/null 2>&1; then ps=powershell.exe
+  else skip "$name: neither pwsh nor powershell.exe found"; return; fi
+  while IFS= read -r -d '' f; do
+    [[ "$f" == *.ps1 && -f "$f" ]] && files+=("$f")
+  done < <(repo_files)
+  # ps_problems FILE...: one line per file that does not parse or is not ASCII.
+  ps_problems() {
+    local f p list="" bad=()
+    for f in "$@"; do
+      if LC_ALL=C grep -q $'[^\t\r -~]' "$f"; then bad+=("$f: a character that is not printable ASCII"); fi
+      # Windows PowerShell cannot read Git Bash's /tmp/... paths.
+      p="$f"
+      if [[ "$ps" == powershell.exe ]] && command -v cygpath > /dev/null 2>&1; then p="$(cygpath -w "$f")"; fi
+      list+="'${p//\'/\'\'}',"
+    done
+    out="$("$ps" -NoProfile -NonInteractive -Command "foreach (\$f in @(${list%,})) { \$e = \$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath \$f).Path, [ref]\$null, [ref]\$e); foreach (\$x in \$e) { Write-Output (\$f + ':' + \$x.Extent.StartLineNumber + ': ' + \$x.Message) } }" 2>&1 | tr -d '\r')" || bad+=("$ps failed: $out")
+    [[ -z "$out" ]] || bad+=("$out")
+    if ((${#bad[@]})); then printf '%s\n' "${bad[@]}"; fi
+  }
+  tmp="$(mktemp -d)"
+  printf 'function f {\n' > "$tmp/syntax.ps1"
+  printf 'Write-Host "caf\xc3\xa9"\n' > "$tmp/accent.ps1"
+  out="$(ps_problems "$tmp/syntax.ps1" "$tmp/accent.ps1")"
+  rm -rf "$tmp"
+  # Line 1 is the parser's own report; a file it could not read says line 0.
+  if [[ "$out" != *"syntax.ps1:1: "* || "$out" != *"accent.ps1: a character"* ]]; then
+    fail "$name" "selftest: a file with a syntax error and one with a non-ASCII character were not both reported:" "$out"
+    return
+  fi
+  if ((${#files[@]} == 0)); then pass "$name (none)"; return; fi
+  out="$(ps_problems "${files[@]}")"
+  if [[ -n "$out" ]]; then
+    local lines=()
+    mapfile -t lines <<<"$out"
+    fail "$name" "${lines[@]}"
+  else
+    pass "$name (${#files[@]})"
+  fi
+}
+
 # tests/runtime/canvas_noise_check.py, run against each build, still decodes
 # the PNGs it reads back and fails on each kind of wrong readback: no noise,
 # unstable or shared noise, noise over the bound, an exit that leaves noise,
@@ -1011,6 +1060,7 @@ check_bench
 check_bench_size
 check_bench_profile
 check_fetch_librewolf
+check_powershell
 check_canvas_noise
 check_runtime_load
 check_net_guard
