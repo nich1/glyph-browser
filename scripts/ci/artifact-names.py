@@ -10,7 +10,7 @@ a second upload of the same name fails the job that makes it. release.yml
 calls the three build workflows, test-windows.yml and test-macos.yml in one
 run, so the names each of them uploads (test-windows.yml's
 firstrun-screens-windows, strict-settings-windows, shield-windows and the
-rest, test-macos.yml's -macos ones) must not appear in another of them or in
+rest, test-macos.yml's -macos and -macos-x86_64 ones) must not appear in another of them or in
 release.yml itself (docs/release.md, section 1.2).
 
 The check reads every `actions/upload-artifact` step's `name:` in a caller

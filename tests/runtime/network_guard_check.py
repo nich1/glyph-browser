@@ -22,7 +22,11 @@ makes, in one session:
    (modules/libpref/Preferences.cpp:1291). Remote Settings retries the
    request without the proxy (Utils.sys.mjs:249-267), the way it reached
    Mozilla's servers in #113's CI runs, and the stop observer must catch that
-   retry.
+   retry. network.http.connection-timeout is 5 seconds for the call, as in
+   step 3: where the guard drops the retry's packets instead of refusing
+   them (pf on test-macos.yml's Intel runner), the step ran past
+   Marionette's 30-second script timeout with Firefox's default of 90
+   seconds (modules/libpref/init/all.js:1192; run 50657510201).
 3. A request made without the proxy on purpose: network.proxy.type 0 for its
    duration, a fetch of http://192.0.2.1/ (an address for documentation,
    RFC 5737, routed nowhere), with network.http.connection-timeout at 5
@@ -60,7 +64,8 @@ def _load(name, path):
 
 
 # Remote Settings' fetch of its server's root, with allow_bypass set for the
-# call's duration when asked, unlocked for it if locked. Returns the address
+# call's duration when asked, unlocked for it if locked, and a 5-second
+# connection timeout (step 2 in the docstring says why). Returns the address
 # and the error, if any.
 RS_FETCH = r"""
 return (async () => {
@@ -78,8 +83,10 @@ if (locked) {
 const before = P.getBoolPref(name);
 const hadUserValue = P.prefHasUserValue(name);
 P.setBoolPref(name, allow);
-let error = null, status = null;
+let error = null, status = null, timeout = null;
 try {
+  timeout = P.getIntPref("network.http.connection-timeout");
+  P.setIntPref("network.http.connection-timeout", 5);
   status = (await Utils.fetch(url)).status;
 } catch (e) {
   error = String(e);
@@ -95,6 +102,9 @@ try {
   }
   if (locked) {
     P.lockPref(name);
+  }
+  if (timeout !== null) {
+    P.setIntPref("network.http.connection-timeout", timeout);
   }
 }
 return { url, status, error, before, hadUserValue, userValueAfter: P.prefHasUserValue(name), locked,

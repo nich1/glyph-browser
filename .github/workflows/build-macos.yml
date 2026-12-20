@@ -7,7 +7,9 @@
 # all", run 50549410170); records time and disk use. On a Mac rather than
 # cross-compiled from Linux: Apple's SDK licence only covers Apple hardware,
 # and the arm64 build can be smoke tested on its runner. The Intel build is
-# smoke tested on an Intel runner (the smoke-intel job).
+# smoke tested on an Intel runner (the smoke-intel job). test-macos.yml runs
+# the full runtime checks on both disk images after a successful run, each
+# on a runner of its own CPU.
 # (Spike S1 started this file: can a free runner build Firefox for macOS?)
 name: Build (macOS)
 
@@ -463,7 +465,8 @@ jobs:
       # the package with, as build-windows.yml keeps them for test-windows.yml:
       # a pull request's build checks out its merge with main, a commit the
       # run does not record. The same files for both rows, so only the
-      # arm64 row uploads them (artifact names are unique in a run).
+      # arm64 row uploads them (artifact names are unique in a run), and
+      # test-macos.yml's arm64 and Intel rows both read them.
       - name: Upload the settings the build used
         if: matrix.platform == 'macos-arm64'
         uses: actions/upload-artifact@v7
@@ -479,7 +482,9 @@ jobs:
   # The Intel build's smoke test, on a real Intel Mac: the disk image the
   # build job uploaded mounts, its app starts (--version, a headless
   # screenshot) and scripts/check-package.py --run finds Glyph's files in it
-  # and in effect, as the build job checks the arm64 app. GitHub's last Intel
+  # and in effect, as the build job checks the arm64 app. The full runtime
+  # checks on an Intel Mac are test-macos.yml's macos-x86_64 row, which runs
+  # only after this whole run succeeded. GitHub's last Intel
   # image, macos-15-intel, goes in fall 2027 (see the build job's runner
   # comment); without it this test would have to run under Rosetta 2 again.
   smoke-intel:

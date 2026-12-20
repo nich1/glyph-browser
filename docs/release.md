@@ -96,7 +96,7 @@ meta ──► build-linux ───► compat (information) ─┐
 | `build-windows` | ubuntu (cross), its training run on windows-2025 | `contents: read` | none | `build-windows.yml` called with `channel: release` and `pgo: true`. Uploads the installer, the zip, the unsigned MAR, `application.ini` |
 | `build-macos` | macos-15 | `contents: read` (and `actions: write` as a ceiling, as for `build-windows`) | none | `build-macos.yml` (#4) called with `channel: release`: two jobs in parallel, Apple silicon and Intel, and the Intel smoke test (section 1.5). Each build uploads its `.dmg`, its unsigned MAR, `application.ini` |
 | `test-windows` | windows-2025 | `contents: read`, `actions: read` | none | `test-windows.yml` called on this run's installer and zip. Must pass |
-| `test-macos` | macos-15 | `contents: read`, `actions: read` | none | `test-macos.yml` called on this run's `.dmg`: installs `Glyph.app` into `/Applications` and runs the runtime checks. Must pass |
+| `test-macos` | macos-15 and macos-15-intel | `contents: read`, `actions: read` | none | `test-macos.yml` called on this run's two `.dmg` files, each on a runner of its CPU: installs `Glyph.app` into `/Applications` and runs the runtime checks. Both must pass |
 | `compat` | ubuntu | `contents: read` | none | The top-sites smoke test on the Linux build, for information, as on main today |
 | `sign` | ubuntu | `contents: read` | `GLYPH_MAR_SIGNING_P12`, `GLYPH_MAR_SIGNING_P12_PASSWORD` | Environment `release`. Signs and verifies the four MARs: Windows, Linux and both macOS builds (section 1.4) |
 | `flatpak` | ubuntu | `contents: read` | none | `flatpak.yml` called on the staged Linux tarball: the Flatpak bundle, tested (section 1.8). `sign` waits for it |
@@ -211,12 +211,15 @@ are `signmar` and `mar` from this same run's Linux build, `certutil` and
   `GLYPH_MACOS_ARCH`). Two downloads, not one universal app (owner,
   2026-12-19), so neither build waits for the other. The release notes name
   both and say how to tell which Mac you have. The Intel build's smoke test
-  runs on a `macos-15-intel` runner (build-macos.yml's `smoke-intel` job)
+  runs on a `macos-15-intel` runner (build-macos.yml's `smoke-intel` job),
+  and so do its full runtime checks (test-macos.yml's `macos-x86_64` row),
   until GitHub retires that image in fall 2027.
 - The macOS run succeeds only if all three jobs pass, `smoke-intel`
   included. If no Intel runner starts the job (GitHub cancels a job queued
   for 24 hours) or the job fails, the release's `build-macos` fails and
-  blocks the release, arm64 included.
+  blocks the release, arm64 included. The same holds for `test-macos`: it
+  succeeds only if both its rows pass, so an Intel runtime failure, or an
+  Intel row no runner picks up, blocks the release too.
 - Unsigned (DECISIONS.md, Code signing). The release notes carry the
   approval steps, in the template `scripts/release/notes.md`:
 
@@ -485,8 +488,11 @@ the `nightly` update channel:
    Windows one. A macOS run counts as succeeded only if both build jobs and
    `smoke-intel` passed, so a failed Intel job, or one no Intel runner picks
    up, leaves that night's nightly without both macOS disk images, arm64
-   included; when the run succeeded but only the Intel artifacts cannot be
-   downloaded (`scripts/release/nightly-download.sh`), only Intel is left
+   included. A `test-macos.yml` run counts as passed only if both its rows,
+   Apple silicon on `macos-15` and Intel on `macos-15-intel`, passed, so an
+   Intel runtime failure, or an Intel row no runner picks up, also leaves
+   both disk images out. When the build and its test passed but only the
+   Intel artifacts cannot be downloaded (`scripts/release/nightly-download.sh`), only Intel is left
    out. The Windows and Linux runs it picks are the scheduled ones,
    built with profile-guided optimisation (docs/DECISIONS.md, Channels,
    chosen 2026-12-13; docs/BUILDING.md, "Profile-guided optimisation").
