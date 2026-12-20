@@ -96,11 +96,13 @@ jobs:
     env:
       APP: /Applications/Glyph.app
       EXE: /Applications/Glyph.app/Contents/MacOS/glyph
-      # Each browser log of the checks (with Marionette's messages) is
-      # copied here (tests/compat/run.py, keep_log), and uploaded when a
-      # step fails.
-      GLYPH_BROWSER_LOGS: ${{ runner.temp }}/browser-logs
     steps:
+      # Each browser log of the checks (with Marionette's messages) is
+      # copied into GLYPH_BROWSER_LOGS (tests/compat/run.py, keep_log), and
+      # uploaded when a step fails. Job-level env can't name runner.temp.
+      - name: Where the browser logs go
+        run: echo "GLYPH_BROWSER_LOGS=$RUNNER_TEMP/browser-logs" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
