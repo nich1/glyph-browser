@@ -1,0 +1,627 @@
+# Runs Glyph's runtime checks on the macOS build, on a fresh macOS runner,
+# the way test-windows.yml does for Windows. build-macos.yml only smoke-tests
+# its build on the runner that made it; this job takes the build's disk image
+# (glyph-macos), checks its layout, installs Glyph.app into /Applications as
+# the README says (drag it from the disk image), and runs
+# scripts/check-package.py --run on the installed app, whose first start
+# checks that the profile is made in ~/Library/Application Support/Glyph and
+# nothing in Firefox's folders. Then every runtime check in tests/runtime that
+# applies to macOS, the network ones behind a packet-filter rule, and the
+# compatibility smoke test for information only (it never fails the job).
+#
+# Checks of test-windows.yml that do not run here:
+# - the installer, its uninstall entry and Start menu shortcut, and the
+#   all-users install into Program Files: Windows-only (macOS installs by
+#   copying the app; the disk image's layout is checked instead);
+# - tests/runtime/update_check.py: macOS gets no updates until the owner has
+#   tested a real update on a Mac (docs/DECISIONS.md, Releases), so its feed
+#   is empty and there is no update to check.
+#
+# macOS results do not gate merges (docs/BUILDING.md). nightly.yml publishes
+# a macOS build only if this test passed for it, and release.yml calls this
+# (workflow_call) on its own macOS build (docs/release.md, sections 1.2 and 2).
+name: macOS runtime test
+# Names the build run this run tested, as test-windows.yml does: nightly.yml
+# matches this title to know which macOS build passed. A called run has the
+# caller's name instead, and a pull request's run says so, so nightly.yml
+# never takes either for a test of main.
+run-name: macOS runtime test of build ${{ github.event.workflow_run.id || inputs.run-id || (github.event_name == 'pull_request' && format('picked for pull request {0}', github.event.pull_request.number)) || 'latest on main' }}
+
+on:
+  # Runs from the default branch's copy of this file, after each successful
+  # macOS build of main (push or scheduled). Accepted like test-windows.yml
+  # (.github/zizmor.yml): the job's `if:` takes only successful runs of main
+  # not triggered by a pull request, and the token can only read.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    # build-macos.yml's name: a change to it must change this too.
+    workflows: ["Build (macOS arm64)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: "Run id of a successful Build (macOS arm64) run of a branch in this repository (a pull request's too, not a fork's). Empty: the latest successful run on main."
+        required: false
+        default: ""
+  # A pull request that changes this workflow tests it before it merges (a
+  # new workflow cannot be dispatched until it is on main): on the pull
+  # request's own macOS build of its head commit if one has succeeded (re-run
+  # the job once it has), otherwise on main's latest macOS push build. The
+  # token can only read, and a fork's build is never taken.
+  pull_request:
+    paths:
+      - ".github/workflows/test-macos.yml"
+  # Tests the macOS build of the calling run: the artifacts build-macos.yml
+  # uploaded earlier in that same run (glyph-macos and glyph-macos-settings),
+  # downloaded with the run's own token, never another run's.
+  workflow_call:
+    inputs:
+      sha:
+        description: "The full commit id the calling run's macOS build built (build-macos.yml checks out github.sha)"
+        type: string
+        required: true
+
+# As test-windows.yml: runs of main's builds queue one after another; a
+# called run, and the test of the scheduled build, get groups of their own;
+# a newer push to a pull request replaces its run.
+concurrency:
+  group: test-macos${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}${{ github.event.workflow_run.event == 'schedule' && '-schedule' || '' }}${{ github.event_name == 'pull_request' && format('-pr-{0}', github.ref) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# A caller must grant at least these (a called workflow cannot raise them).
+permissions:
+  contents: read
+  # Find the build run and download its artifact.
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  runtime:
+    # Only builds of main itself, or one picked by hand or by a pull request
+    # of this repository (checked in "Pick the build"). A called run tests its
+    # caller's own build.
+    if: >-
+      inputs.sha != '' ||
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.event != 'pull_request')
+    # The runner build-macos.yml builds on: Apple silicon, macOS 15.
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      APP: /Applications/Glyph.app
+      EXE: /Applications/Glyph.app/Contents/MacOS/glyph
+      # Each browser log of the checks (with Marionette's messages) is
+      # copied here (tests/compat/run.py, keep_log), and uploaded when a
+      # step fails. A fixed path: job-level env can't name runner.temp.
+      GLYPH_BROWSER_LOGS: /tmp/glyph-browser-logs
+    steps:
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # Full history, to read settings/ and tests/ as of the build's commit.
+          fetch-depth: 0
+          ref: ${{ inputs.sha }}
+
+      # macOS's /bin/bash is 3.2: no mapfile, no ${var,,}.
+      - name: Pick the build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_RUN: ${{ github.event.workflow_run.id }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_RUN: ${{ inputs.run-id }}
+          CALL_SHA: ${{ inputs.sha }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CALL_SHA" ]; then
+            if ! [[ "$CALL_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Input sha must be a full 40-character commit id, got \"$CALL_SHA\"." >&2
+              exit 1
+            fi
+            if [ "$CALL_SHA" != "$GITHUB_SHA" ]; then
+              echo "Input sha $CALL_SHA is not the commit this run built ($GITHUB_SHA)." >&2
+              exit 1
+            fi
+            if [ "$(git rev-parse HEAD)" != "$CALL_SHA" ]; then
+              echo "Checked out $(git rev-parse HEAD), not $CALL_SHA." >&2
+              exit 1
+            fi
+            run="$GITHUB_RUN_ID" sha="$CALL_SHA"
+            echo "Testing the macOS build of this run ($run), commit $sha."
+          elif [ -n "$EVENT_RUN" ]; then
+            run="$EVENT_RUN" sha="$EVENT_SHA"
+          else
+            run="$INPUT_RUN"
+            if [ -z "$run" ] && [ "$EVENT_NAME" = pull_request ]; then
+              # The pull request's own build of its head commit, if one
+              # succeeded in this repository.
+              run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-macos.yml/runs?event=pull_request&status=success&head_sha=$PR_SHA&per_page=20" \
+                --jq '[.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY)][0].id // empty')"
+              [ -z "$run" ] || INPUT_RUN="$run"
+              [ -n "$run" ] || echo "::notice::No successful macOS build of $PR_SHA yet; testing main's latest. Re-run this job once the pull request's build has passed to test that one."
+            fi
+            if [ -z "$run" ]; then
+              run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-macos.yml \
+                --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+              if [ -z "$run" ]; then
+                echo "No successful Build (macOS arm64) run on main." >&2
+                exit 1
+              fi
+            fi
+            # By the workflow's file, not its name, which may change.
+            field() { gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq ".$1"; }
+            path="$(field path)"
+            conclusion="$(field conclusion)"
+            sha="$(field head_sha)"
+            branch="$(field head_branch)"
+            event="$(field event)"
+            if [ "${path%@*}" != ".github/workflows/build-macos.yml" ] || [ "$conclusion" != "success" ]; then
+              echo "Run $run is of $path with conclusion \"$conclusion\"; need a successful run of build-macos.yml." >&2
+              exit 1
+            fi
+            if [ -n "$INPUT_RUN" ]; then
+              # A branch's build of this repository, never a fork's.
+              repo="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.head_repository.full_name')"
+              if [ "$repo" != "$GITHUB_REPOSITORY" ]; then
+                echo "Run $run built code from $repo; need a build of a branch of $GITHUB_REPOSITORY." >&2
+                exit 1
+              fi
+            elif [ "$branch" != "main" ] || { [ "$event" != "push" ] && [ "$event" != "schedule" ]; }; then
+              echo "Run $run is a $event build of $branch; need a push or scheduled build of main." >&2
+              exit 1
+            fi
+            echo "Run $run built $sha on $branch ($event)."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Tested build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run (commit $sha)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download the build
+        uses: actions/download-artifact@v7
+        with:
+          name: glyph-macos
+          path: ${{ runner.temp }}/artifact
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ !inputs.sha && github.token || '' }}
+
+      # The disk image as a user gets it: one Glyph.app and the link to
+      # /Applications that mach's packaging adds, named " " so it needs no
+      # translation (python/mozbuild/mozpack/dmg.py:67-77, called at :204 in
+      # Firefox 162.0.1). Glyph.app is copied into /Applications, as the README
+      # says, with ditto, which keeps the bundle's symlinks and signatures.
+      # Nothing here downloads through a browser, so the copy carries no
+      # quarantine attribute and Gatekeeper does not assess it when started
+      # from the command line; the attribute is checked for, and the
+      # signature and Gatekeeper's verdict are printed, not required (the
+      # build is ad-hoc signed only, docs/DECISIONS.md, Code signing).
+      - name: Install from the disk image
+        id: install
+        run: |
+          set -euo pipefail
+          dmg="$(scripts/ci/one-file.sh "$RUNNER_TEMP/artifact/*.dmg")"
+          echo "Disk image: $(basename "$dmg"), $(( $(stat -f %z "$dmg") / 1048576 )) MB"
+          mnt="$RUNNER_TEMP/dmg"
+          mkdir -p "$mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          ls -la "$mnt"
+          apps="$(find "$mnt" -maxdepth 1 -name '*.app' | wc -l | tr -d ' ')"
+          [ "$apps" = 1 ] || { echo "Expected one app in the disk image, found $apps." >&2; exit 1; }
+          [ -d "$mnt/Glyph.app" ] || { echo "The disk image's app is not Glyph.app." >&2; exit 1; }
+          [ "$(readlink "$mnt/ ")" = /Applications ] || { echo "The disk image has no \" \" link to /Applications to drag Glyph onto." >&2; exit 1; }
+          [ ! -e "$APP" ] || { echo "$APP exists before the install." >&2; exit 1; }
+          ditto "$mnt/Glyph.app" "$APP"
+          hdiutil detach "$mnt"
+          [ -x "$EXE" ] || { echo "No executable $EXE." >&2; exit 1; }
+          # The runner image ships Firefox.app. The profile check compares
+          # Firefox's folders before and after Glyph's first start, so files
+          # already there do not count.
+          if [ -e /Applications/Firefox.app ]; then echo "::notice::The runner has /Applications/Firefox.app; Glyph must leave Firefox's folders as they are."; fi
+          ls -d ~/Library/Application\ Support/Firefox ~/Library/Caches/Firefox ~/Library/Application\ Support/Mozilla 2>/dev/null || true
+          attrs="$(xattr -r "$APP")"
+          if grep -q com.apple.quarantine <<<"$attrs"; then
+            echo "The installed app carries com.apple.quarantine: Gatekeeper would assess it." >&2
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"
+          codesign -dv "$APP" 2>&1 || true
+          spctl --assess --type execute -vv "$APP" 2>&1 || true
+          # Glyph is not started here: the profile check below needs the
+          # runner's first start.
+
+      - name: Download the settings the build used
+        id: settings
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: glyph-macos-settings
+          path: ${{ runner.temp }}/build-settings
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ !inputs.sha && github.token || '' }}
+
+      # As test-windows.yml: compare the app with the settings the build used,
+      # from its settings artifact, or for builds made before build-macos.yml
+      # uploaded one, as of the build's head commit.
+      - name: Settings the build was made with
+        env:
+          SHA: ${{ steps.build.outputs.sha }}
+          FROM_ARTIFACT: ${{ steps.settings.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          if [ "$FROM_ARTIFACT" = true ]; then
+            saved="$RUNNER_TEMP/build-settings"
+            for f in settings/glyph.cfg settings/policies.json extensions/extensions.json; do
+              if [ -f "$saved/$f" ]; then
+                cp "$saved/$f" "$f"
+              else
+                echo "::notice::The build had no $f; nothing to check for it."
+                rm -f "$f"
+              fi
+            done
+            if [ -f "$saved/settings/glyph.cfg" ]; then
+              cp "$saved/settings/glyph.cfg" "$RUNNER_TEMP/glyph.cfg"
+            else
+              : > "$RUNNER_TEMP/glyph.cfg"
+            fi
+            echo "Settings from the build's settings artifact."
+            exit 0
+          fi
+          echo "::notice::Run has no settings artifact; using settings as of $SHA (for a pull request's build, its head, not the merge it built)."
+          if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
+            git fetch --quiet --no-tags origin "$SHA"
+          fi
+          git cat-file -e "$SHA^{commit}"
+          for f in settings/glyph.cfg settings/policies.json extensions/extensions.json; do
+            if git cat-file -e "$SHA:$f" 2>/dev/null; then
+              git show "$SHA:$f" > "$f"
+            else
+              echo "::notice::No $f at $SHA; nothing to check for it."
+              rm -f "$f"
+            fi
+          done
+          if git cat-file -e "$SHA:settings/glyph.cfg" 2>/dev/null; then
+            git show "$SHA:settings/glyph.cfg" > "$RUNNER_TEMP/glyph.cfg"
+          else
+            : > "$RUNNER_TEMP/glyph.cfg"
+          fi
+
+      # The runtime checks and the smoke test are the build's own: tests/ as
+      # of the build's commit (test-windows.yml says why).
+      - name: Tests the build was made with
+        env:
+          SHA: ${{ steps.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
+            git fetch --quiet --no-tags origin "$SHA"
+          fi
+          git cat-file -e "$SHA^{commit}"
+          rm -rf tests
+          git checkout "$SHA" -- tests
+          echo "tests/ as of $SHA, the build's commit (the checked-out commit is $(git rev-parse HEAD))."
+
+      # The first start of Glyph on this runner: check-package.py checks the
+      # profile folder before anything else has started it.
+      - name: Check the build at runtime
+        run: python3 scripts/check-package.py "$APP" --run
+
+      - name: Strict mode runtime check
+        run: |
+          if [ ! -f tests/runtime/strict_check.py ]; then echo "::notice::The build's commit has no tests/runtime/strict_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/strict_check.py --browser "$EXE"
+
+      - name: First-run choices runtime check
+        run: |
+          if [ ! -f tests/runtime/firstrun_check.py ]; then echo "::notice::The build's commit has no tests/runtime/firstrun_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/firstrun_check.py --browser "$EXE"
+
+      - name: Remote messages runtime check
+        run: |
+          if [ ! -f tests/runtime/remote_messages_check.py ]; then echo "::notice::The build's commit has no tests/runtime/remote_messages_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/remote_messages_check.py --browser "$EXE"
+
+      - name: First-run screens runtime check
+        run: |
+          if [ ! -f tests/runtime/firstrun_screens_check.py ]; then echo "::notice::The build's commit has no tests/runtime/firstrun_screens_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/firstrun_screens_check.py --browser "$EXE" --out firstrun-screens-macos
+
+      - name: Upload first-run screens screenshots
+        if: always() && steps.install.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: firstrun-screens-macos
+          path: firstrun-screens-macos/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: DNS filtering detection runtime check
+        run: |
+          if [ ! -f tests/runtime/dns_filtering_check.py ]; then echo "::notice::The build's commit has no tests/runtime/dns_filtering_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/dns_filtering_check.py --browser "$EXE"
+
+      - name: Strict mode in Settings
+        run: |
+          if [ ! -f tests/runtime/strict_settings_check.py ]; then echo "::notice::The build's commit has no tests/runtime/strict_settings_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/strict_settings_check.py --browser "$EXE" --out strict-settings-macos
+
+      - name: Upload Strict mode Settings screenshot
+        if: always() && steps.install.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: strict-settings-macos
+          path: strict-settings-macos/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Shield in the trust panel
+        run: |
+          if [ ! -f tests/runtime/shield_check.py ]; then echo "::notice::The build's commit has no tests/runtime/shield_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/shield_check.py --browser "$EXE" --out shield-macos
+
+      - name: Upload shield screenshot
+        if: always() && steps.install.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: shield-macos
+          path: shield-macos/
+          retention-days: 14
+          if-no-files-found: warn
+
+      # The channel line it checks reads app.update.channel, which macOS sets,
+      # locked, from the ChannelPrefs framework inside the app, not from a
+      # channel-prefs.js file (docs/release.md, section 1.5).
+      - name: About window
+        run: python3 tests/runtime/about_dialog_check.py --browser "$EXE" --out about-dialog-macos
+
+      - name: Upload About window screenshot
+        if: always() && steps.install.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: about-dialog-macos
+          path: about-dialog-macos/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Colour scheme under resistFingerprinting
+        run: |
+          if [ ! -f tests/runtime/colour_scheme_check.py ]; then echo "::notice::The build's commit has no tests/runtime/colour_scheme_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/colour_scheme_check.py --browser "$EXE"
+
+      - name: Canvas readback noise
+        run: |
+          if [ ! -f tests/runtime/canvas_noise_check.py ]; then echo "::notice::The build's commit has no tests/runtime/canvas_noise_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/canvas_noise_check.py --browser "$EXE"
+
+      - name: Accent colours
+        run: |
+          if [ ! -f tests/runtime/accent_check.py ]; then echo "::notice::The build's commit has no tests/runtime/accent_check.py; nothing to check."; exit 0; fi
+          python3 tests/runtime/accent_check.py --browser "$EXE" --out accent-macos
+
+      - name: Upload accent screenshot
+        if: always() && steps.install.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: accent-macos
+          path: accent-macos/
+          retention-days: 14
+          if-no-files-found: warn
+
+      # Issue #115's guard on macOS, where Windows has a firewall rule and
+      # Linux scripts/ci/net_guard.py: the network checks run as the runner's
+      # own user but with the group glyphnet, through the wrapper
+      # $RUNNER_TEMP/guarded, and a packet-filter (pf) rule refuses every TCP
+      # and UDP packet that a socket of that group sends anywhere but the
+      # loopback interface. A refused connection fails at once and the
+      # checks' stop observer reports it. pf matches a socket's group for TCP
+      # and UDP only (pf.conf(5), "group"). The user stays the runner's:
+      # AppKit refuses a process of a user that does not own the login
+      # session (a first try as a separate user crashed in
+      # -[NSWindow initWithContentRect:...] at startup, in
+      # xpc_connection_set_target_uid, "API Misuse"). Not covered: name
+      # lookups (DNS through mDNSResponder, as on Windows through its DNS
+      # client), ICMP, and connections that system daemons (trustd,
+      # nsurlsessiond, XPC services) make for the browser, all of which run
+      # as other processes or outside the group's TCP and UDP sockets.
+      # The self-test proves the rule is what refuses the group: a connection
+      # to a reserved address (192.0.2.1, TEST-NET-1, RFC 5737) must fail at
+      # once and add to the block rule's packet count, which pf keeps per
+      # rule; a server on 127.0.0.1 must still answer, with both ends in the
+      # group. With the rule or the wrapper's group gone, the count does not
+      # move and the self-test fails.
+      - name: Block the network checks from the network
+        id: firewall
+        run: |
+          set -euo pipefail
+          sudo dseditgroup -o create glyphnet
+          gid="$(dscl . -read /Groups/glyphnet PrimaryGroupID | awk '{ print $2 }')"
+          [[ "$gid" =~ ^[0-9]+$ ]] || { echo "No group id for glyphnet: '$gid'." >&2; exit 1; }
+          # Runs its arguments as this user with glyphnet as the only group,
+          # keeping HOME, PATH, TMPDIR and GLYPH_BROWSER_LOGS.
+          cat > "$RUNNER_TEMP/guarded" <<EOF
+          #!/bin/bash
+          exec sudo /usr/bin/perl -e '
+            use POSIX ();
+            my (\$gid, \$uid) = (shift, shift);
+            POSIX::setgid(\$gid) or die "setgid: \$!";
+            \$) = "\$gid \$gid";
+            POSIX::setuid(\$uid) or die "setuid: \$!";
+            die "group is \$) not \$gid" unless (split " ", \$))[0] == \$gid;
+            exec @ARGV or die "exec: \$!";
+          ' "$gid" "$(id -u)" /usr/bin/env HOME="\$HOME" PATH="\$PATH" TMPDIR="\${TMPDIR:-/tmp}" GLYPH_BROWSER_LOGS="\$GLYPH_BROWSER_LOGS" "\$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/guarded"
+          cat "$RUNNER_TEMP/guarded"
+          # Prints how many packets the block rules have refused so far
+          # (pf keeps a count per rule, printed under it by -v).
+          cat > "$RUNNER_TEMP/refused" <<'EOF'
+          #!/bin/bash
+          set -o pipefail
+          sudo pfctl -a com.apple/glyph-net-guard -v -s rules 2> /dev/null \
+            | awk '/^block/ { b = 1; next } b && /Packets:/ { for (i = 1; i <= NF; i++) if ($i == "Packets:") n += $(i + 1); b = 0 } END { print n + 0 }'
+          EOF
+          chmod +x "$RUNNER_TEMP/refused"
+          "$RUNNER_TEMP/guarded" /usr/bin/id
+          # Every packet out on the loopback interface passes, with no state:
+          # a stateful pass only matches a connection's first packet, so the
+          # browser's own reply (Marionette's SYN-ACK to the harness, both of
+          # the group) would fall through to the block rule.
+          printf '%s\n' 'pass out quick on lo0 all no state' 'block return out quick proto { tcp, udp } group glyphnet' \
+            | sudo pfctl -a com.apple/glyph-net-guard -f - 2>&1
+          sudo pfctl -E 2>&1 | grep -v '^$' || true
+          sudo pfctl -a com.apple/glyph-net-guard -s rules
+
+      - name: Network guard self-test
+        id: guard-selftest
+        run: |
+          set -euo pipefail
+          blocked() { "$RUNNER_TEMP/refused"; }
+          rules="$(sudo pfctl -a com.apple/glyph-net-guard -s rules 2> /dev/null)"
+          grep -q '^block return out quick proto tcp .*group' <<<"$rules" \
+            || { echo "No block rule for the group in the glyph-net-guard anchor." >&2; exit 1; }
+          before="$(blocked)"
+          start=$(date +%s) rc=0
+          "$RUNNER_TEMP/guarded" /usr/bin/curl -s -o /dev/null --connect-timeout 8 http://192.0.2.1/ || rc=$?
+          secs=$(( $(date +%s) - start ))
+          after="$(blocked)"
+          echo "guarded to 192.0.2.1: curl exit $rc after ${secs}s; the block rule matched $before packets before, $after after."
+          # 7: could not connect; a timeout would be 28.
+          [ "$rc" = 7 ] && [ "$secs" -lt 5 ] || { echo "The guarded connection was not refused at once." >&2; exit 1; }
+          [ "$after" -gt "$before" ] || { echo "The block rule did not match the guarded connection." >&2; exit 1; }
+          dir="$(mktemp -d)"
+          echo ok > "$dir/index.html"
+          # Server and client both of the group, as the browser and the
+          # checks' harness are.
+          "$RUNNER_TEMP/guarded" python3 -m http.server 8765 --bind 127.0.0.1 --directory "$dir" > /dev/null 2>&1 &
+          server=$!
+          sleep 3
+          got="$("$RUNNER_TEMP/guarded" /usr/bin/curl -s --max-time 5 http://127.0.0.1:8765/index.html || true)"
+          kill "$server" || true
+          pkill -f "http.server 8765" || true
+          [ "$got" = ok ] || { echo "The guarded curl could not reach 127.0.0.1 behind the rule (got \"$got\")." >&2; exit 1; }
+          echo "Guarded processes reach 127.0.0.1, and the rule refuses them everywhere else."
+
+      # The refusing-proxy harness catches a request that leaves without the
+      # proxy (tests/runtime/network_guard_check.py), and the network checks
+      # after it, each run through the wrapper behind the rule. They run even
+      # if a step above failed, but only behind the rule. As net_guard.py
+      # does on Linux, the rule must refuse something during the harness
+      # check, which sends past the proxy on purpose, and nothing during the
+      # others: a refused packet there is a connection the check missed.
+      - name: Network harness self-test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
+        run: |
+          if [ ! -f tests/runtime/network_guard_check.py ]; then echo "::notice::The build's commit has no tests/runtime/network_guard_check.py; nothing to check."; exit 0; fi
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/network_guard_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" -gt "$before" ] || { echo "::error::The rule refused nothing, though this check sends packets past the proxy on purpose (its steps 2 and 3)."; rc=1; }
+          exit "$rc"
+
+      - name: DoH Remote Settings collections removed
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
+        run: |
+          if [ ! -f tests/runtime/doh_remote_settings_check.py ]; then echo "::notice::The build's commit has no tests/runtime/doh_remote_settings_check.py; nothing to check."; exit 0; fi
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/doh_remote_settings_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" = "$before" ] || { echo "::error::The rule refused $((after - before)) packet(s) the browser sent past the proxy during this check, which the check itself did not report."; rc=1; }
+          exit "$rc"
+
+      - name: AI features off
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
+        run: |
+          if [ ! -f tests/runtime/ai_off_check.py ]; then echo "::notice::The build's commit has no tests/runtime/ai_off_check.py; nothing to check."; exit 0; fi
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/ai_off_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" = "$before" ] || { echo "::error::The rule refused $((after - before)) packet(s) the browser sent past the proxy during this check, which the check itself did not report."; rc=1; }
+          exit "$rc"
+
+      - name: New tab and startup network
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
+        run: |
+          if [ ! -f tests/runtime/newtab_network_check.py ]; then echo "::notice::The build's commit has no tests/runtime/newtab_network_check.py; nothing to check."; exit 0; fi
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/newtab_network_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" = "$before" ] || { echo "::error::The rule refused $((after - before)) packet(s) the browser sent past the proxy during this check, which the check itself did not report."; rc=1; }
+          exit "$rc"
+
+      - name: Remote Settings keeps to the user's proxy
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.guard-selftest.outcome == 'success' }}
+        run: |
+          if [ ! -f tests/runtime/proxy_bypass_check.py ]; then echo "::notice::The build's commit has no tests/runtime/proxy_bypass_check.py; nothing to check."; exit 0; fi
+          before="$("$RUNNER_TEMP/refused")" rc=0
+          "$RUNNER_TEMP/guarded" python3 tests/runtime/proxy_bypass_check.py --browser "$EXE" || rc=$?
+          after="$("$RUNNER_TEMP/refused")"
+          echo "The network rule refused $((after - before)) packet(s) during this check."
+          [ "$after" = "$before" ] || { echo "::error::The rule refused $((after - before)) packet(s) the browser sent past the proxy during this check, which the check itself did not report."; rc=1; }
+          exit "$rc"
+
+      # The smoke test below loads real sites. First, for the record, how
+      # many packets the rule refused in all (the self-test's one included):
+      # a check that saw a refused connection has already failed.
+      - name: Unblock the network
+        if: always() && steps.firewall.outcome != 'skipped'
+        run: |
+          sudo pfctl -a com.apple/glyph-net-guard -v -s rules 2>&1 | grep -vi altq || true
+          sudo pfctl -a com.apple/glyph-net-guard -F all 2>&1 | grep -vi altq || true
+
+      - name: Compatibility smoke test (information only)
+        if: always() && steps.install.outcome == 'success'
+        continue-on-error: true
+        env:
+          SOURCE: >-
+            the macOS disk image on macOS from
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ steps.build.outputs.run }}
+            (commit ${{ steps.build.outputs.sha }})
+        run: >-
+          python3 tests/compat/run.py --browser "$EXE" --out compat-results-macos
+          --cfg "$RUNNER_TEMP/glyph.cfg" --source "$SOURCE"
+
+      - name: Upload smoke-test results
+        if: always() && steps.install.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: compat-results-macos
+          path: compat-results-macos/
+          retention-days: 14
+          if-no-files-found: warn
+
+      # If a check fails: any crash report macOS wrote for Glyph in the last
+      # hour, and its log lines.
+      - name: Upload the browser logs
+        if: failure() && steps.install.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-logs-macos
+          path: /tmp/glyph-browser-logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Startup diagnostics
+        if: failure() && steps.install.outcome == 'success'
+        run: |
+          for dir in ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports; do
+            echo "== $dir"
+            [ -d "$dir" ] || continue
+            sudo find "$dir" -type f -mmin -60 | while IFS= read -r f; do
+              echo "--- $f"
+              sudo head -c 6000 "$f"; echo
+            done
+          done
+          log show --last 20m --style compact \
+            --predicate 'process == "glyph" OR eventMessage CONTAINS[c] "glyph"' \
+            | tail -60 || true

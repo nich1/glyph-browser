@@ -155,7 +155,14 @@ executable in `Contents/MacOS`), and uploads the `.dmg` as the `glyph-macos`
 artifact. The app is unsigned apart from the
 linker's ad-hoc signature, so macOS asks for a one-time approval in System
 Settings. It also uploads `glyph-macos-update` (see "The unsigned MAR"
-below), made from a `.tar` of the disk image's `Glyph.app`.
+below), made from a `.tar` of the disk image's `Glyph.app`, and
+`glyph-macos-settings`, the settings the build was made from, which
+`test-macos.yml` compares the app with (see "macOS at runtime" below).
+Besides pushes and pull requests, it runs once a day at 00:17 UTC on `main`
+for the nightly, unless `main`'s head already has a macOS build that
+succeeded or is still running, or a scheduled one whose build job failed (the run's
+`changed` job, `scripts/ci/macos-build-needed.sh`, then cancels it);
+like the push builds, without profile-guided optimisation.
 
 ## The unsigned MAR
 
@@ -319,6 +326,34 @@ uninstall entry (under HKLM or HKCU) and Start menu shortcut, that it
 installed into `%LOCALAPPDATA%\Programs\Glyph` and not Program Files, and runs the same
 check on the installed copy. Last, the compatibility smoke test, for information only.
 
+**macOS at runtime.** `build-macos.yml` checks its disk image on the runner
+that built it, where Glyph has already started. `.github/workflows/test-macos.yml`
+runs the runtime checks on a fresh `macos-15` runner, after each successful
+macOS build of `main` (push or scheduled), or by hand with the run id of any
+macOS build of a branch here (`gh workflow run test-macos.yml --ref <branch>
+-f run-id=<id>`; never a fork's), or called by `release.yml` on that run's
+own macOS build. A pull request that changes `test-macos.yml` runs it too, on
+that pull request's own macOS build of its head commit if one has passed,
+otherwise on `main`'s latest. It checks the disk image's layout (one
+`Glyph.app` and the link to `/Applications`), copies `Glyph.app` into
+`/Applications` as the README says, and runs `scripts/check-package.py
+/Applications/Glyph.app --run`, whose first start also checks that the
+profile is made in `~/Library/Application Support/Glyph` and nothing in
+Firefox's `~/Library/Application Support/Firefox`, `~/Library/Caches/Firefox`
+or `~/Library/Application Support/Mozilla`. Then the same runtime checks as
+`test-windows.yml`; the network ones run with the group `glyphnet`, whose
+connections a packet-filter (pf) rule refuses everywhere but the loopback
+interface, after a self-test of the rule. As `scripts/ci/net_guard.py` does
+on Linux, the rule must refuse something during the network harness check,
+which sends past the proxy on purpose, and nothing during the others. Not
+covered: name lookups (through macOS's `mDNSResponder`), ICMP, and what
+system daemons such as `trustd` or `nsurlsessiond` fetch for the browser.
+Not run on macOS: the Windows
+installer checks, and `tests/runtime/update_check.py`, because macOS gets no
+updates yet (`docs/DECISIONS.md`, Releases). macOS results do not gate a
+merge (`.claude/skills/merge/SKILL.md`); `nightly.yml` publishes a macOS build
+only if this test passed for it.
+
 **Artifact:** `glyph-linux-x64`, the `glyph-*.tar.*` from `obj-glyph/dist/`,
 kept 7 days, with `glyph-linux-x64-update` and, with the updater on,
 `glyph-linux-x64-mar-tools` (see "The unsigned MAR").
@@ -335,7 +370,8 @@ Profile-guided optimisation (PGO) builds the browser twice: first with
 counters in its code, then, after that build has run a set of pages, again
 with the counts telling the compiler which code is hot. Mozilla's release
 builds use it; Glyph's nightly and release builds of Linux and Windows do
-too. macOS does not: it gets no updates yet (`docs/DECISIONS.md`, Releases).
+too. macOS does not, its nightly included: it gets no updates yet
+(`docs/DECISIONS.md`, Releases).
 
 **Which builds.** `GLYPH_PGO_BUILD` is true in `build-linux.yml` and
 `build-windows.yml` for:

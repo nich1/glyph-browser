@@ -23,7 +23,9 @@
 #         macos-arm64-update/    glyph-macos-update
 #       Windows is required. Linux and macOS are optional (a nightly
 #       publishes without a platform whose build failed) unless --all is
-#       given, as a release does: it ships all three platforms.
+#       given, as a release does: it ships all three platforms. Without
+#       --all, a macOS folder that cannot be staged is left out with a
+#       warning, so macOS never stops a nightly.
 # OUT   gets
 #         assets/glyph-<STEM>-win64-setup.exe, -linux-x86_64.tar.xz,
 #                -macos-arm64.dmg
@@ -32,7 +34,8 @@
 #         mar-tools/   (with the Linux build)
 #
 # Refuses (exit 1) on a bad stem, a missing required folder, or a folder
-# that does not hold exactly one of the file it should.
+# that does not hold exactly one of the file it should (for macOS, only with
+# --all).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -101,9 +104,19 @@ stage() {
     needed linux-x86_64 linux
     echo "::warning::No Linux build: no Linux tarball, and no MAR tools, so no MAR is signed and the feed offers nothing."
   fi
-  if present macos; then
+  macos() {
     cp "$(one "$from/macos/*.dmg" "macOS disk image")" "$out/assets/glyph-$stem-macos-arm64.dmg" || exit 1
     mar macos-arm64
+  }
+  if present macos; then
+    if ((all)); then
+      macos
+    # A nightly publishes without a macOS build it cannot stage, rather than
+    # not at all: macOS never stops the Windows and Linux nightly.
+    elif ! (macos); then
+      rm -rf "$out/assets/glyph-$stem-macos-arm64.dmg" "$out/mars/macos-arm64"
+      echo "::warning::The macOS build could not be staged (above): this nightly has no macOS disk image or MAR."
+    fi
   else
     needed macos-arm64 macos
   fi
@@ -173,6 +186,25 @@ selftest() {
   mkdl "$t/dl" "$n" win64 linux-x86_64
   run pass "nightly, Windows and Linux" "" --stem "$n"
   has "nightly, Windows and Linux" "assets/glyph-$n-win64-setup.exe" "assets/glyph-$n-linux-x86_64.tar.xz" mar-tools/signmar
+  mkdl "$t/dl" "$n" win64 linux-x86_64 macos-arm64
+  run pass "nightly, all three" "" --stem "$n"
+  has "nightly, all three" "assets/glyph-$n-macos-arm64.dmg" "mars/macos-arm64/glyph-$n-macos-arm64.complete.mar" \
+    "mars/macos-arm64/application.ini" "mars/macos-arm64/update-version.txt"
+  mkdl "$t/dl" "$n" win64 linux-x86_64 macos-arm64
+  rm "$t/dl/macos-arm64-update/glyph-$n-macos-arm64.complete.mar"
+  run pass "nightly, macOS without its MAR" "this nightly has no macOS disk image" --stem "$n"
+  if [[ -e "$t/out/assets/glyph-$n-macos-arm64.dmg" || -e "$t/out/mars/macos-arm64" ]]; then
+    echo "FAIL nightly, macOS without its MAR: macOS files left in the stage"; fails=$((fails + 1))
+  else
+    echo "ok   nightly, macOS without its MAR: no macOS files"
+  fi
+  has "nightly, macOS without its MAR" "assets/glyph-$n-win64-setup.exe" "assets/glyph-$n-linux-x86_64.tar.xz"
+  mkdl "$t/dl" "$n" win64 linux-x86_64 macos-arm64
+  echo dmg > "$t/dl/macos/second.dmg"
+  run pass "nightly, two macOS disk images" "expected one macOS disk image" --stem "$n"
+  mkdl "$t/dl" "$v" win64 linux-x86_64 macos-arm64
+  rm "$t/dl/macos-arm64-update/glyph-$v-macos-arm64.complete.mar"
+  run fail "release, macOS without its MAR" "expected one glyph-$v-macos-arm64.complete.mar" --stem "$v" --all
   mkdl "$t/dl" "$n" linux-x86_64
   run fail "no Windows build" "Windows is always published" --stem "$n"
   mkdl "$t/dl" "0.1.0-161.0.1" win64 linux-x86_64 macos-arm64

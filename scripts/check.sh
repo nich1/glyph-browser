@@ -829,6 +829,23 @@ run_bash_selftest() {
 # tools.
 check_stage() { run_bash_selftest scripts/release/stage.sh; }
 
+# scripts/release/nightly-macos.sh, nightly.yml's pick of the macOS build: a
+# successful build of main of the nightly's commit whose macOS runtime test
+# passed, the nightly's kind of build first, or none, also when gh fails.
+# Its selftest uses a stand-in gh.
+check_nightly_macos() { run_bash_selftest scripts/release/nightly-macos.sh; }
+
+# scripts/release/nightly-download.sh, nightly.yml's download of the builds:
+# Windows and Linux are required, a macOS build that fails to download is
+# left out whole. Its selftest uses a stand-in gh.
+check_nightly_download() { run_bash_selftest scripts/release/nightly-download.sh; }
+
+# scripts/ci/macos-build-needed.sh, build-macos.yml's `changed` job: a
+# scheduled run builds main's head unless another push or scheduled build of
+# it succeeded, is running, or is a scheduled run whose build job failed. Its
+# selftest uses a stand-in gh.
+check_macos_build_needed() { run_bash_selftest scripts/ci/macos-build-needed.sh; }
+
 # scripts/release/write-feed.sh, the feed-files job of nightly.yml and
 # release.yml: it offers only a MAR with one signature, its channel and its
 # build's update version, keeps macOS empty, and on the release channel
@@ -866,7 +883,7 @@ check_flatpak_updates() { run_selftest flatpak/disable-updates.py; }
 check_flatpak_verdict() { run_selftest tests/runtime/flatpak_check.py; }
 
 # Artifact names are unique in a run that calls other workflows: release.yml
-# calls the builds and test-windows.yml, all uploading into one run
+# calls the builds, test-windows.yml and test-macos.yml, all uploading into one run
 # (scripts/ci/artifact-names.py). The selftest first proves a clash is found.
 check_artifact_names() {
   local name="artifact names are unique in a run (scripts/ci/artifact-names.py)"
@@ -1005,6 +1022,9 @@ check_sign_mars
 check_push_feed
 check_feed_urls
 check_stage
+check_nightly_macos
+check_nightly_download
+check_macos_build_needed
 check_write_feed
 check_dry_run_builds
 check_publish

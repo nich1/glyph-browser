@@ -194,6 +194,32 @@ return {
 # --- The browser ---------------------------------------------------------------
 
 
+# Test-harness prefs for a restart on the same profile (profile=...). They
+# are NOT Glyph product settings, and settings/glyph.cfg does not set them;
+# whether Glyph itself turns the prompt off is the owner's decision.
+#
+# browser.shell.checkDefaultBrowser: the second start of a profile shows
+# Firefox's "make this your default browser" prompt, a tab-modal
+# Services.prompt.asyncConfirmEx (browser/components/DefaultBrowserCheck.sys.mjs:72),
+# some time after startup: BrowserGlue._maybeShowDefaultBrowserPrompt runs
+# as an idle startup task (browser/components/BrowserGlue.sys.mjs:1019-1022,
+# :1596). The first start skips it (browser.shell.skipDefaultBrowserCheckOnFirstRun,
+# true in browser/app/profile/firefox.js:293; DefaultBrowserCheck.sys.mjs:166-173,
+# :205-215); the second shows it whenever the browser is not the system's
+# default, as on CI. Marionette then refuses every command with "unexpected
+# alert open: Unexpected confirmEx dialog" (test-macos.yml run 50568884043,
+# attempt 1). With the pref false, shouldCheckDefaultBrowser is false
+# (browser/components/shell/ShellService.sys.mjs:166-168) and
+# _maybeShowDefaultBrowserPrompt skips only its `if (willPrompt)` block
+# (BrowserGlue.sys.mjs:1648-1685): the prompt, and Nimbus's
+# setToDefaultPrompt ready() and recordExposureEvent(), which read the local
+# experiment store and record telemetry (toolkit/components/nimbus/
+# ExperimentAPI.sys.mjs:570-578, :1055-1083) and fetch nothing. The
+# ASRouter trigger after it still runs (BrowserGlue.sys.mjs:1688). All at
+# FIREFOX_162_0_1_RELEASE.
+RESTART_PREFS = {"browser.shell.checkDefaultBrowser": False}
+
+
 class Browser:
     def __init__(self, exe, work):
         self.exe = Path(exe)
@@ -208,6 +234,7 @@ class Browser:
         profile: an existing profile folder to start again (a restart), instead
         of a fresh one."""
         self.starts += 1
+        restart = profile is not None
         if profile is None:
             profile = self.work / f"profile-{self.starts}"
             profile.mkdir(parents=True)
@@ -220,6 +247,8 @@ class Browser:
         # Nothing else is set unless the caller asks: the test runs Glyph's
         # own settings.
         lines = ['user_pref("marionette.port", 0);']
+        if restart:
+            lines += [f"user_pref({json.dumps(k)}, {json.dumps(v)});" for k, v in RESTART_PREFS.items()]
         lines += [f"user_pref({json.dumps(k)}, {json.dumps(v)});" for k, v in (prefs or {}).items()]
         (profile / "user.js").write_text("\n".join(lines) + "\n")
         env = dict(os.environ)
@@ -287,6 +316,23 @@ class Browser:
         if self.log is not None:
             self.log.close()
             self.log = None
+            keep_log(self.log_path)
+
+
+def keep_log(path):
+    """Copies a browser log into the folder $GLYPH_BROWSER_LOGS names, if it
+    is set (test-macos.yml uploads it when a check fails): the checks' work
+    folders are temporary and gone by then."""
+    keep = os.environ.get("GLYPH_BROWSER_LOGS")
+    if not keep or not path or not Path(path).is_file():
+        return
+    try:
+        dest = Path(keep)
+        dest.mkdir(parents=True, exist_ok=True)
+        name = f"{time.strftime('%H%M%S')}-{os.getpid()}-{Path(path).parent.name}-{Path(path).name}"
+        shutil.copyfile(path, dest / name)
+    except OSError as e:
+        print(f"could not keep {path}: {e}", file=sys.stderr)
 
 
 # --- One site ------------------------------------------------------------------

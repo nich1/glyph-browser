@@ -12,8 +12,9 @@ every problem the pull request had goes in its own ledger file,
 
 1. **Check it is ready.** An independent verifier passed it (no open *wrong
    behaviour* findings), every check is green on the head commit
-   (`gh pr checks <n>`), except the macOS ones (`Build (macOS arm64)` and
-   `Preflight / configure (macos)`), which do not gate a merge (owner,
+   (`gh pr checks <n>`), except the macOS ones (`Build (macOS arm64)`,
+   `Preflight / configure (macos)` and, on a pull request that changes
+   `test-macos.yml`, `macOS runtime test`), which do not gate a merge (owner,
    2026-12-09: GitHub's macOS runners often take hours to start; the macOS
    build still runs on `main` after the merge), and it does not conflict with `main`.
    *Check:* the verifier's verdict and the green checks are for the same
