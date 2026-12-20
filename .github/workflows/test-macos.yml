@@ -537,38 +537,10 @@ jobs:
           EOF
           chmod +x "$RUNNER_TEMP/refused"
           "$RUNNER_TEMP/guarded" /usr/bin/id
-          # Loopback before pf is on: a server outside the group and a
-          # request to it, for comparison with the self-test below.
-          probe() { # label [wrapper]
-            local d rc=0 got
-            d="$(mktemp -d)"; echo ok > "$d/index.html"
-            if [ -n "${2:-}" ]; then
-              "$2" python3 -m http.server 8766 --bind 127.0.0.1 --directory "$d" > "$RUNNER_TEMP/probe.log" 2>&1 &
-            else
-              python3 -m http.server 8766 --bind 127.0.0.1 --directory "$d" > "$RUNNER_TEMP/probe.log" 2>&1 &
-            fi
-            local pid=$!
-            for _ in $(seq 20); do sudo lsof -nP -iTCP:8766 -sTCP:LISTEN > /dev/null 2>&1 && break; sleep 1; done
-            got="$(/usr/bin/curl -sS --max-time 5 http://127.0.0.1:8766/index.html 2>&1)" || rc=$?
-            echo "loopback probe ($1): curl exit $rc, got '$got'; server log: $(tr '\n' ' ' < "$RUNNER_TEMP/probe.log")"
-            kill "$pid" 2> /dev/null || true; pkill -f "http.server 8766" || true
-          }
-          probe "before pf, plain"
-          probe "before pf, guarded" "$RUNNER_TEMP/guarded"
-          echo "closed port before pf: $(/usr/bin/curl -sS --max-time 5 http://127.0.0.1:8767/ 2>&1 || true)"
-          # pf leaves the loopback interface alone: the system's own ruleset
-          # (/etc/pf.conf, which loads Apple's anchors, this one's parent)
-          # with `set skip on lo0` before it. On macos-15-intel, with pf on
-          # and only the pass rule below for lo0, even a connection outside
-          # the group to 127.0.0.1 timed out and the block rule's reset never
-          # arrived (run 50650634519). Loaded before the anchor's rules.
-          { echo 'set skip on lo0'; cat /etc/pf.conf; } | sudo pfctl -f - 2>&1 | grep -vi altq || true
-          sudo pfctl -s Interfaces -i lo0 -v 2>&1 | grep -vi altq || true
           # Every packet out on the loopback interface passes, with no state:
           # a stateful pass only matches a connection's first packet, so the
           # browser's own reply (Marionette's SYN-ACK to the harness, both of
-          # the group) would fall through to the block rule. Kept in case the
-          # skip above does not hold.
+          # the group) would fall through to the block rule.
           printf '%s\n' 'pass out quick on lo0 all no state' 'block return out quick proto { tcp, udp } group glyphnet' \
             | sudo pfctl -a com.apple/glyph-net-guard -f - 2>&1
           sudo pfctl -E 2>&1 | grep -v '^$' || true
@@ -602,8 +574,10 @@ jobs:
           # checks' harness are.
           "$RUNNER_TEMP/guarded" python3 -m http.server 8765 --bind 127.0.0.1 --directory "$dir" > "$RUNNER_TEMP/server.log" 2>&1 &
           server=$!
-          # Until the server listens (up to 20 s; the Intel runner is slower).
-          for _ in $(seq 20); do
+          # Until the server listens, up to 60 s: on macos-15-intel it did not
+          # listen within 20 s, and answered about 35 s after it started
+          # (run 50655201986); a request before that times out.
+          for _ in $(seq 60); do
             sudo lsof -nP -iTCP:8765 -sTCP:LISTEN > /dev/null 2>&1 && break
             sleep 1
           done
@@ -618,10 +592,6 @@ jobs:
             echo "server log:"; cat "$RUNNER_TEMP/server.log" || true
             sudo pfctl -s rules 2>&1 | grep -vi altq || true
             sudo pfctl -s Anchors 2>&1 | grep -vi altq || true
-            sudo pfctl -d 2>&1 | grep -vi altq || true
-            echo "pf off: unguarded to 127.0.0.1: $(/usr/bin/curl -sS --max-time 5 http://127.0.0.1:8765/index.html 2>&1 || true)"
-            echo "pf off: closed port: $(/usr/bin/curl -sS --max-time 5 http://127.0.0.1:8767/ 2>&1 || true)"
-            ps -axo pid,user,stat,command | grep -E 'http.server|glyph|python' | grep -v grep || true
           fi
           kill "$server" || true
           pkill -f "http.server 8765" || true
