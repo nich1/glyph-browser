@@ -36,7 +36,7 @@ INPUT = "messaging-system-action.glyph.firstrun."
 
 # The profile's prefs at start: one answer left in each input pref, and no
 # DoH confirmation query, so that changing the provider below sends nothing
-# to it (netwerk/dns/TRRService.cpp:851-853 in Firefox 162.0).
+# to it (netwerk/dns/TRRService.cpp:851-853 in Firefox 162.0.1).
 START_PREFS = {
     INPUT + "use": "work",
     INPUT + "dnsMode": "network",

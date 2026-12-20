@@ -1388,7 +1388,7 @@ class SiteProxy:
 # Written into the user.js of a Firefox-family profile for the real sites
 # only, with the proxy's port: the proxy for http and https
 # (network.proxy.type 1, PROXYCONFIG_MANUAL in nsIProtocolProxyService.idl:334, read at
-# nsProtocolProxyService.cpp:1014-1060; all.js:1413-1416),
+# nsProtocolProxyService.cpp:1014-1060; all.js:1409-1412),
 # which leaves 127.0.0.1 alone (network.proxy.allow_hijacking_localhost false,
 # StaticPrefList.yaml:15636, nsProtocolProxyService.cpp:1178-1187). The other two
 # are Firefox's defaults, which LibreWolf's librewolf.cfg changes with
@@ -2638,7 +2638,7 @@ SETTINGS = ("own", "matched", "both")
 # The feature cost map (docs/BENCHMARKS.md, "Feature cost map"): Glyph as
 # shipped, then a copy of it with one feature changed, each. `--measure
 # @features` measures them all. (name, changes after "Glyph+", feature.)
-# Each preference's Firefox default is from Firefox 162.0's source, cited in
+# Each preference's Firefox default is from Firefox 162.0.1's source, cited in
 # the docs' table.
 FEATURE_MAP = [
     ("Glyph", "", "Glyph as shipped"),

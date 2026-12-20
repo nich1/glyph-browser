@@ -68,7 +68,7 @@ try {
 }
 """
 
-# Shared head of the check scripts. Every pref name is Firefox 162.0's,
+# Shared head of the check scripts. Every pref name is Firefox 162.0.1's,
 # cited in patches/ui/040-strict-mode-module.patch, except glyph.strict.*,
 # Glyph's own. network.cookie.cookieBehavior (firefox.js:2742, default 5) is
 # one of the prefs Firefox's strict list governs

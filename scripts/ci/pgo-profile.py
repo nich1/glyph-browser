@@ -11,7 +11,7 @@
     scripts/ci/pgo-profile.py selftest
 
 `run` is what `./mach build` does between its two builds when the mozconfig
-has MOZ_PGO=1 (python/mozbuild/mozbuild/build_commands.py:309-371 at 162.0),
+has MOZ_PGO=1 (python/mozbuild/mozbuild/build_commands.py:309-371 at 162.0.1),
 without mach: Firefox's Windows profile job needs MozillaBuild for mach, and
 Glyph's Windows build is cross-compiled, so its training run happens on a
 Windows runner that has only Python and this tarball. It:

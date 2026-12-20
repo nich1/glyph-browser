@@ -49,8 +49,8 @@ With --out, a screenshot of each first-run screen is saved there.
 A script run in the page returns null when the page's document goes away
 while it runs: Marionette's executeScript is not retried after its window
 actor is destroyed, and answers null instead
-(remote/marionette/actors/MarionetteCommandsParent.sys.mjs:414-418 and
-:473-485 in Firefox 162.0). The welcome page's last screen navigates the
+(remote/marionette/actors/MarionetteCommandsParent.sys.mjs:455-459 and
+:514-526 in Firefox 162.0.1). The welcome page's last screen navigates the
 tab to about:home, so a read of the page then can meet a document being
 replaced. Waiting for the page to leave treats that as "not left yet" and
 reads again; anywhere else a missing value fails "the check ran to the end"
@@ -84,7 +84,7 @@ CLOUDFLARE = "https://cloudflare-dns.com/dns-query"
 
 # The profile's prefs at start. No DoH confirmation query, so a provider the
 # flows pick is not contacted (netwerk/dns/TRRService.cpp:851-853 in Firefox
-# 162.0), as in firstrun_check.py.
+# 162.0.1), as in firstrun_check.py.
 START_PREFS = {
     "remote.prefs.recommended": False,
     "network.trr.confirmationNS": "skip",
@@ -555,7 +555,7 @@ def run_checks(c, built_in, out):
         c.check("screen 1: the note comes before the options in reading order", s["noteBeforeGroup"])
         # The bundle focuses the screen's main element, named by the heading
         # and the note (aboutwelcome.bundle.js:1683-1697 and :2256-2263, in
-        # Firefox 162.0).
+        # Firefox 162.0.1).
         c.check("screen 1: focus starts on the screen, named by its heading",
                 s["active"] == "MAIN" and s["mainLabelledBy"].startswith("mainContentHeader"),
                 f"{s['active']} {s['mainLabelledBy']!r}")
