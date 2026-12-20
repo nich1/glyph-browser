@@ -18,9 +18,10 @@
 # The nightly tag moves with each release; versioned releases are never
 # touched.
 #
-#   pick ─► stage ─► sign ─► feed-files ─► feed-empty ─► publish ─► feed
-#                   [nightly env,          [feed env,               [feed env,
-#                    signing secrets]       deploy key]              deploy key]
+#   pick ─► stage ─┬─► sign ─► feed-files ─► feed-empty ─► publish ─► feed
+#                  │  [nightly env,          [feed env,       ▲       [feed env,
+#                  │   signing secrets]       deploy key]     │        deploy key]
+#                  └─► flatpak ───────────────────────────────┘
 #
 # - stage gathers the builds' unsigned MARs, packages and the Linux build's
 #   mar-tools (scripts/release/stage.sh, which release.yml runs too). No
@@ -33,6 +34,11 @@
 #   and Linux offer their MAR, a platform without one offers nothing, macOS
 #   always offers nothing (DECISIONS, Releases): its disk image and signed
 #   MAR are published, but no installed Mac is offered an update. No secrets.
+# - flatpak builds the Linux tarball into a Flatpak bundle and tests it
+#   (flatpak.yml; docs/DECISIONS.md, chosen 2026-12-19). A night without a
+#   Linux build has no bundle; a night whose bundle failed publishes without
+#   it, with a warning, as a night without a Linux build publishes without
+#   the tarball. No secrets.
 # - feed-empty, publish, feed: the old nightly's MARs go when its release is
 #   replaced, so the feed offers nothing first, then the release is replaced,
 #   then every MAR address is checked and the new feed is pushed to
@@ -264,6 +270,19 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  # The Linux tarball as a Flatpak bundle, glyph-<stem>-linux-x86_64.flatpak
+  # (flatpak.yml). It never contacts Glyph's update feed: the Flatpak updates
+  # through Flatpak, not Glyph's updater (docs/DECISIONS.md, Updates).
+  flatpak:
+    needs: [pick, stage]
+    if: needs.pick.outputs.linux != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/flatpak.yml # zizmor: ignore[self-repository]
+    with:
+      staged: nightly-staged
+      stem: ${{ needs.pick.outputs.stem }}
+
   # The only job with the signing secrets: environment nightly (main only, no
   # approval, docs/release.md, section 4). Runs Glyph's own mar-tools and
   # Ubuntu's NSS tools; restores no cache.
@@ -419,7 +438,7 @@ jobs:
           bash scripts/release/push-feed.sh --channel nightly --empty --message "nightly: offer nothing while $STEM is published"
 
   publish:
-    needs: [pick, feed-files, feed-empty]
+    needs: [pick, feed-files, feed-empty, flatpak]
     if: always() && github.event_name != 'pull_request' && needs.feed-empty.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -443,12 +462,28 @@ jobs:
         with:
           name: nightly-signed
           path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@v7
+        if: needs.flatpak.result == 'success'
+        with:
+          name: glyph-flatpak
+          path: ${{ runner.temp }}/flatpak
       - name: Gather the assets
+        env:
+          LINUX: ${{ needs.pick.outputs.linux }}
+          FLATPAK: ${{ needs.flatpak.result }}
+          STEM: ${{ needs.pick.outputs.stem }}
         run: |
           set -euo pipefail
           mkdir out
           mv "$RUNNER_TEMP"/stage/assets/* out/
           if [ -d "$RUNNER_TEMP/signed" ]; then mv "$RUNNER_TEMP"/signed/*.complete.mar out/; fi
+          if [ "$FLATPAK" = success ]; then
+            bundle="$RUNNER_TEMP/flatpak/glyph-$STEM-linux-x86_64.flatpak"
+            [ -s "$bundle" ] || { echo "The Flatpak job succeeded but left no $bundle." >&2; exit 1; }
+            mv "$bundle" out/
+          elif [ -n "$LINUX" ]; then
+            echo "::warning::The Flatpak job ended '$FLATPAK': this nightly has the Linux tarball but no Flatpak bundle."
+          fi
           (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
 
       - name: Write the release notes
@@ -459,6 +494,7 @@ jobs:
           SHA: ${{ needs.pick.outputs.sha }}
           PREV: ${{ needs.pick.outputs.prev }}
           STEM: ${{ needs.pick.outputs.stem }}
+          FLATPAK: ${{ needs.flatpak.result }}
         run: |
           set -euo pipefail
           base="$(gh api "repos/$GITHUB_REPOSITORY/contents/version?ref=$SHA" --jq .content | base64 -d | tr -d '[:space:]')"
@@ -474,6 +510,10 @@ jobs:
             fi
             echo "**Updates.** An installed nightly checks for the next nightly every 6 hours, downloads it in the background and installs it when you restart Glyph. The \`.complete.mar\` files are those updates, signed with Glyph's key. The Linux tarball updates itself too; macOS doesn't yet."
             echo
+            if [ "$FLATPAK" = success ]; then
+              echo "**Linux Flatpak.** \`glyph-$STEM-linux-x86_64.flatpak\`: install it with \`flatpak install --user glyph-$STEM-linux-x86_64.flatpak\` (Flatpak offers the runtime it needs from Flathub). The Flatpak doesn't update itself: install the next nightly's file the same way."
+              echo
+            fi
             echo "**Verify the download** (PowerShell): \`Get-FileHash .\\$exe\` should match \`SHA256SUMS\`."
             echo
             if [ -n "$PREV" ] && [ "$PREV" != "$SHA" ]; then

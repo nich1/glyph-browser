@@ -7,9 +7,9 @@
 # the Firefox version it is based on, v0.1.1-161.0.1 (DECISIONS, Versions).
 #
 #   meta ─┬─► build-linux ───────────────────┐
-#         ├─► build-windows ─► test-windows ─┼─► stage ─► sign ─► feed-files ─► publish ─► feed
-#         └─► build-macos ───► test-macos ───┘          [release env,                     [feed env,
-#                                                         owner approves]                  deploy key]
+#         ├─► build-windows ─► test-windows ─┼─► stage ─┬──────────► sign ─► feed-files ─► publish ─► feed
+#         └─► build-macos ───► test-macos ───┘          └─► flatpak ─┘ [release env,                [feed env,
+#                                                                       owner approves]             deploy key]
 #
 # - meta checks the tag and the commit, and that the tag has no release yet.
 # - build-* are build-linux.yml, build-windows.yml and build-macos.yml called
@@ -20,6 +20,9 @@
 # - stage gathers the packages, MARs and MAR tools (scripts/release/stage.sh)
 #   and writes the notes (scripts/release/publish.sh notes) into the run
 #   summary, with every file's SHA-256, before the owner is asked to approve.
+# - flatpak builds the staged Linux tarball into a Flatpak bundle and tests
+#   it (flatpak.yml; docs/DECISIONS.md, chosen 2026-12-19). Its run summary
+#   shows the bundle's SHA-256. A release needs it. No secrets.
 # - sign, the only job with the signing secrets, waits for the owner's
 #   approval of the release environment, then signs the MARs with
 #   scripts/release/sign-mars.sh and checks them against
@@ -288,11 +291,25 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # The Linux tarball as a Flatpak bundle, glyph-<version>-linux-x86_64.flatpak
+  # (flatpak.yml). Glyph's updater is off in it: the Flatpak updates through
+  # Flatpak (docs/DECISIONS.md, Updates).
+  flatpak:
+    needs: [meta, stage]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/flatpak.yml # zizmor: ignore[self-repository]
+    with:
+      staged: release-staged
+      stem: ${{ needs.meta.outputs.version }}
+
   # The only job with the signing secrets: environment release, which waits
-  # for the owner's approval (docs/release.md, sections 1.4 and 4). Runs
+  # for the owner's approval (docs/release.md, sections 1.4 and 4). It waits
+  # for the Flatpak too, so the owner approves only a release whose every
+  # file was made and tested. Runs
   # Glyph's own mar-tools and Ubuntu's NSS tools; restores no cache.
   sign:
-    needs: [meta, stage]
+    needs: [meta, stage, flatpak]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release
@@ -364,7 +381,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [meta, sign, feed-files]
+    needs: [meta, sign, feed-files, flatpak]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -383,6 +400,10 @@ jobs:
         with:
           name: release-signed
           path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@v7
+        with:
+          name: glyph-flatpak
+          path: ${{ runner.temp }}/flatpak
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -392,7 +413,7 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/out"
           mkdir -p "$out"
-          mv "$RUNNER_TEMP"/stage/assets/* "$RUNNER_TEMP"/signed/*.complete.mar "$out/"
+          mv "$RUNNER_TEMP"/stage/assets/* "$RUNNER_TEMP"/signed/*.complete.mar "$RUNNER_TEMP"/flatpak/*.flatpak "$out/"
           bash scripts/release/publish.sh release --tag "$TAG" --sha "$SHA" --notes "$RUNNER_TEMP/stage/notes.md" \
             --dir "$out" --repo "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
 

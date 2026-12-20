@@ -24,6 +24,7 @@ map. Parallel changes that each listed their new file here kept conflicting.
 | `patches/` | One small patch per change, in a folder per area (`branding/`, `fingerprinting/`, `privacy/`, `ui/`); each patch's header says what it changes and where it came from. `scripts/apply-fixups.py` runs after them | In use: `branding/`, `fingerprinting/`, `privacy/`, `ui/` |
 | `settings/` | `glyph.cfg` preferences and `policies.json` enterprise policies | In use |
 | `branding/` | `glyph/`: Glyph names, icons, installer art; profile in Glyph's own folder | In use: icons from the Glyph logo |
+| `flatpak/` | The Linux Flatpak: the manifest `io.github.nich1.Glyph.yml` (repackages the Linux tarball), desktop file, metainfo, launcher, `disable-updates.py` (Glyph's updater off) and the Flathub pins. Built by `scripts/ci/flatpak.sh` in `.github/workflows/flatpak.yml` | In use |
 | `extensions/` | `extensions.json` pins each bundled extension (uBlock Origin): download URLs, size, SHA-256. `scripts/fetch-extensions.py` downloads and verifies them for `scripts/apply.sh` | In use |
 | `tests/` | `compat/`: the top-sites smoke test run by `compat.yml` after each Linux build of main, and `MANUAL.md`, the checklist run by hand before a release. `runtime/`: manual checks of a built Glyph's behaviour | In use (M2, first slice) |
 

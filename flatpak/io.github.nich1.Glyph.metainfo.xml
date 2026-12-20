@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Glyph's AppStream metadata in the Flatpak (flatpak/io.github.nich1.Glyph.yml).
+     scripts/ci/flatpak.sh fills in @VERSION@ and @DATE@. -->
+<component type="desktop-application">
+  <id>io.github.nich1.Glyph</id>
+  <launchable type="desktop-id">io.github.nich1.Glyph.desktop</launchable>
+  <name>Glyph</name>
+  <developer id="io.github.nich1">
+    <name>Nich</name>
+  </developer>
+  <summary>Privacy-focused web browser</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MPL-2.0</project_license>
+  <description>
+    <p>Glyph is an easy-to-use, privacy-focused browser. It sends no telemetry, blocks ads and trackers with uBlock Origin, and keeps mainstream sites working by default.</p>
+  </description>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+  <keywords>
+    <keyword>web</keyword>
+    <keyword>browser</keyword>
+    <keyword>privacy</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <url type="homepage">https://github.com/nich1/glyph-browser</url>
+  <url type="bugtracker">https://github.com/nich1/glyph-browser/issues</url>
+</component>

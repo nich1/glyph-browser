@@ -1,0 +1,233 @@
+# Glyph's Linux tarball as a Flatpak bundle, glyph-<stem>-linux-x86_64.flatpak,
+# installed by hand with `flatpak install --user` (docs/DECISIONS.md, chosen
+# 2026-12-19; flatpak/io.github.nich1.Glyph.yml). nightly.yml and release.yml
+# call it on the tarball they staged and attach the bundle beside the
+# tarball (docs/release.md, sections 1.6, 1.8 and 2).
+#
+# The job installs flatpak and flatpak-builder from Ubuntu's archive, the
+# runtime, SDK and base app from Flathub at pinned commits
+# (scripts/ci/flatpak.sh deps, flatpak/flathub-pins.txt), builds the bundle
+# (scripts/ci/flatpak.sh build), installs it, and tests the installed app:
+# - the files: no updater program, is-packaged-app present, the
+#   DisableAppUpdate policy set (flatpak/disable-updates.py);
+# - it starts and makes its profile in its own data folder; under
+#   Marionette it loads a local page and quits when asked;
+# - Glyph's updater is off in it and its update feed is never asked, under
+#   Marionette with every request sent to a refusing proxy
+#   (tests/runtime/flatpak_check.py --flatpak);
+# - controls on the same tarball outside the Flatpak: unchanged, the same
+#   check sees the update feed asked; with only is-packaged-app, or only the
+#   policy, it is not, so each lock works by itself.
+#
+# On a pull request that changes the Flatpak, it builds from the published
+# nightly's tarball instead, and nothing is published.
+name: Flatpak (Linux x64)
+
+on:
+  pull_request:
+    paths:
+      - "flatpak/**"
+      - "scripts/ci/flatpak.sh"
+      - "tests/runtime/flatpak_check.py"
+      - ".github/workflows/flatpak.yml"
+  workflow_call:
+    inputs:
+      staged:
+        description: "Artifact of this run holding assets/glyph-<stem>-linux-x86_64.tar.xz (scripts/release/stage.sh)"
+        type: string
+        required: true
+      stem:
+        description: "The assets' stem: nightly-YYYYMMDD-sha7, or Glyph's version for a release"
+        type: string
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      # Check out; on a pull request, download the published nightly.
+      contents: read
+    env:
+      APP_ID: io.github.nich1.Glyph
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v7
+        if: inputs.staged != ''
+        with:
+          name: ${{ inputs.staged }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Pick the tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGED: ${{ inputs.staged }}
+          STEM: ${{ inputs.stem }}
+        run: |
+          set -euo pipefail
+          if [ -n "$STAGED" ]; then
+            tarball="$(scripts/ci/one-file.sh "$RUNNER_TEMP/staged/assets/glyph-$STEM-linux-x86_64.tar.xz")"
+          else
+            # A pull request: the published nightly's tarball, checked against
+            # that nightly's SHA256SUMS before it is used.
+            gh release download nightly --repo "$GITHUB_REPOSITORY" --pattern '*-linux-x86_64.tar.xz' --pattern SHA256SUMS --dir "$RUNNER_TEMP/nightly"
+            tarball="$(scripts/ci/one-file.sh "$RUNNER_TEMP/nightly/glyph-nightly-*-linux-x86_64.tar.xz")"
+            name="$(basename "$tarball")"
+            line="$(awk -v f="$name" '$2 == f || $2 == "*" f' "$RUNNER_TEMP/nightly/SHA256SUMS")"
+            [ "$(printf '%s\n' "$line" | grep -c .)" -eq 1 ] || { echo "SHA256SUMS has no single line for $name." >&2; exit 1; }
+            (cd "$RUNNER_TEMP/nightly" && printf '%s\n' "$line" | sha256sum -c --strict -)
+            STEM="$(basename "$tarball" -linux-x86_64.tar.xz)"
+            STEM="${STEM#glyph-}"
+          fi
+          echo "Tarball $tarball, stem $STEM"
+          sha256sum "$tarball"
+          {
+            echo "TARBALL=$tarball"
+            echo "STEM=$STEM"
+          } >> "$GITHUB_ENV"
+
+      # Ubuntu 24.04 lets only programs with an AppArmor profile make
+      # unprivileged user namespaces; bubblewrap, which flatpak and
+      # flatpak-builder run everything in, may not have one on the runner.
+      - name: Install flatpak and flatpak-builder
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flatpak flatpak-builder dbus-daemon xz-utils > /dev/null
+          flatpak --version
+          flatpak-builder --version
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Install the pinned runtime, SDK and base app
+        run: bash scripts/ci/flatpak.sh deps
+
+      - name: Build the bundle
+        run: bash scripts/ci/flatpak.sh build --tarball "$TARBALL" --stem "$STEM" --out "$RUNNER_TEMP/flatpak"
+
+      - name: Install the bundle
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/flatpak/glyph-$STEM-linux-x86_64.flatpak"
+          flatpak install --user --noninteractive -y "$bundle"
+          flatpak info --user "$APP_ID"
+          flatpak info --user --show-permissions "$APP_ID"
+          echo "FILES=$(flatpak info --user --show-location "$APP_ID")/files" >> "$GITHUB_ENV"
+
+      # flatpak/disable-updates.py's three locks, in the installed app.
+      - name: The installed app has no updater
+        run: |
+          set -euo pipefail
+          lib="$FILES/lib/glyph"
+          test -x "$lib/glyph"
+          test -x "$FILES/bin/glyph"
+          for f in updater updater.ini icons/updater.png; do
+            if [ -e "$lib/$f" ]; then echo "$lib/$f is still in the Flatpak." >&2; exit 1; fi
+          done
+          test -f "$lib/is-packaged-app"
+          python3 -c 'import json, sys; p = json.load(open(sys.argv[1]))["policies"]; sys.exit(0 if p.get("DisableAppUpdate") is True else "DisableAppUpdate is not true")' \
+            "$lib/distribution/policies.json"
+          test -f "$FILES/share/applications/$APP_ID.desktop"
+          test -f "$FILES/share/metainfo/$APP_ID.metainfo.xml"
+          test -f "$FILES/share/icons/hicolor/128x128/apps/$APP_ID.png"
+          echo "No updater, is-packaged-app, DisableAppUpdate true; desktop file, metainfo and icon in place."
+
+      # Starts with its default profile, which must be made in the app's own
+      # data folder, ~/.var/app/<app ID> (Flatpak points XDG_CONFIG_HOME
+      # there), then is stopped. Loading a page and quitting on its own are
+      # checked in the next step, under Marionette. (A headless --screenshot
+      # run hung inside the Flatpak on the runner with its pages loaded,
+      # runs 50523052829 and 50524373836, so it is not used.)
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          dbus-run-session -- timeout 120 flatpak run --user "$APP_ID" --version
+          dbus-run-session -- timeout 150 flatpak run --user "$APP_ID" --headless about:blank > "$RUNNER_TEMP/smoke.log" 2>&1 &
+          pid=$!
+          times=""
+          for _ in $(seq 1 120); do
+            times="$(find "$HOME/.var/app/$APP_ID" -name times.json 2> /dev/null | head -n 1)"
+            [ -z "$times" ] || break
+            kill -0 "$pid" 2> /dev/null || break
+            sleep 1
+          done
+          running=yes
+          kill -0 "$pid" 2> /dev/null || running=no
+          flatpak kill "$APP_ID" || true
+          wait "$pid" || true
+          tail -20 "$RUNNER_TEMP/smoke.log"
+          [ -n "$times" ] || { echo "No profile under ~/.var/app/$APP_ID." >&2; find "$HOME/.var/app/$APP_ID" -maxdepth 5 >&2 || true; exit 1; }
+          [ "$running" = yes ] || { echo "Glyph exited before it was stopped." >&2; exit 1; }
+          echo "Started; profile made at $(dirname "$times")"
+          ls "$(dirname "$times")"
+
+      # Glyph's updater is off in the Flatpak; the controls on the plain
+      # tarball show the check finds an update request when there is one,
+      # and that each lock alone turns it off.
+      - name: Updater off in the Flatpak, with controls
+        run: |
+          set -euo pipefail
+          work="$HOME/glyph-flatpak-check"
+          mkdir -p "$work/flatpak"
+          cat > "$work/glyph-flatpak" <<EOF
+          #!/bin/sh
+          exec flatpak run --user --filesystem="$work" --env=MOZ_HEADLESS=1 --env=MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 $APP_ID "\$@"
+          EOF
+          chmod +x "$work/glyph-flatpak"
+          fails=0
+          echo "::group::The Flatpak"
+          dbus-run-session -- python3 tests/runtime/flatpak_check.py --browser "$work/glyph-flatpak" --work "$work/flatpak" \
+            --updates off --packaged yes --policy yes --flatpak || fails=$((fails + 1))
+          echo "::endgroup::"
+          plain="$RUNNER_TEMP/plain"
+          for case in plain marker policy; do
+            rm -rf "$plain-$case"
+            mkdir -p "$plain-$case" "$work/$case"
+            tar -xf "$TARBALL" -C "$plain-$case"
+          done
+          touch "$plain-marker/glyph/is-packaged-app"
+          python3 - "$plain-policy/glyph/distribution/policies.json" <<'PY'
+          import json, sys
+          doc = json.load(open(sys.argv[1]))
+          doc["policies"]["DisableAppUpdate"] = True
+          json.dump(doc, open(sys.argv[1], "w"), indent=2)
+          PY
+          echo "::group::Control: the tarball as it is (the check must see an update request)"
+          python3 tests/runtime/flatpak_check.py --browser "$plain-plain/glyph/glyph" --work "$work/plain" \
+            --updates on --packaged no --policy no || fails=$((fails + 1))
+          echo "::endgroup::"
+          echo "::group::Control: the tarball with is-packaged-app only"
+          python3 tests/runtime/flatpak_check.py --browser "$plain-marker/glyph/glyph" --work "$work/marker" \
+            --updates off --packaged yes --policy no || fails=$((fails + 1))
+          echo "::endgroup::"
+          echo "::group::Control: the tarball with the DisableAppUpdate policy only"
+          python3 tests/runtime/flatpak_check.py --browser "$plain-policy/glyph/glyph" --work "$work/policy" \
+            --updates off --packaged no --policy yes || fails=$((fails + 1))
+          echo "::endgroup::"
+          [ "$fails" = 0 ] || { echo "$fails of the four runs failed." >&2; exit 1; }
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: glyph-flatpak
+          path: ${{ runner.temp }}/flatpak/
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Summary
+        run: |
+          {
+            echo "## Flatpak bundle"
+            echo
+            echo '```'
+            (cd "$RUNNER_TEMP/flatpak" && sha256sum -- *.flatpak && ls -l -- *.flatpak)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
